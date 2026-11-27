@@ -84,14 +84,17 @@ repository. Otherwise call it with its path.
 ### A new box
 
 ```sh
-cp -r template/box ~/boxes/myproject
+agent-containers new ~/boxes/myproject   # copies template/box/, asks for the settings
 cd ~/boxes/myproject
-mv .env.example .env                 # DEV_HOSTNAME, REPO_URL, SIDECARS
-mv gitconfig.example gitconfig       # the coding agent's Git identity
-$EDITOR Dockerfile                   # the project's tools
-agent-containers up                  # BOX_DIR defaults to the current directory
-agent-containers down                # stops the box; volumes and workspace stay
+$EDITOR Dockerfile                       # the project's tools
+agent-containers up                      # BOX_DIR defaults to the current directory
+agent-containers down                    # stops the box; volumes and workspace stay
 ```
+
+`new` asks for the dev container's hostname (default: the directory name),
+the repository to clone and the coding agent's Git name and email, and
+writes `.env` and `gitconfig`. Without a terminal it takes the defaults.
+Edit both files later as needed.
 
 | Box file | Content |
 |---|---|

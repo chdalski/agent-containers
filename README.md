@@ -31,12 +31,9 @@ In the clone of this repository:
 ```sh
 ln -s "$PWD/agent-containers" ~/.local/bin/   # agent-containers in your PATH
 platform/jump/run-jump.sh       # first run asks: local only or network, port
-cp -r template/box ~/boxes/myproject
-cd ~/boxes/myproject
-mv .env.example .env            # set DEV_HOSTNAME and REPO_URL
-mv gitconfig.example gitconfig  # set the coding agent's Git identity
-                                # edit Dockerfile: add the project's tools
-agent-containers up
+agent-containers new ~/boxes/myproject   # asks: hostname, repository, Git identity
+$EDITOR ~/boxes/myproject/Dockerfile     # add the project's tools
+agent-containers up ~/boxes/myproject
 ```
 
 `~/.ssh/config`:

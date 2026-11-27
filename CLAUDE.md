@@ -22,6 +22,7 @@ SSH; check it before trying an alternative).
 
 ```sh
 platform/jump/run-jump.sh [up|down]      # jump host, once per host, start first
+./agent-containers new BOX_DIR           # create a box from template/box/ (asks)
 ./agent-containers up|down [BOX_DIR]     # a box: sidecars, then dev
 ./test-sidecar-network.sh BOX_DIR        # reachability gVisor container <-> sidecar
 ./test-network-matrix.sh BOX_DIR         # published-port variants (evidence in findings.md)
@@ -30,7 +31,8 @@ bash -n <script>                         # syntax check after editing a script
 
 No build system or test suite beyond these scripts. A change is verified by
 running `./agent-containers up <box>` and reading its `OK:`/`ERROR:` lines.
-A throwaway box is a copy of `template/box/`; remove its volumes afterwards.
+A throwaway box comes from `./agent-containers new` (defaults without a
+terminal); remove its volumes afterwards.
 
 ## Layout
 
