@@ -264,13 +264,15 @@ check_keep_id() {
 
 # Logs in through the jump host, the way an SSH client does with ProxyJump.
 test_login() {
-  local endpoint jhost jport name
+  local endpoint jbind jhost jport name
   endpoint="$(podman port jump-jump-1 22 2>/dev/null)" || {
     echo "ERROR: jump host not running ($REPO_DIR/platform/jump/run-jump.sh)" >&2
     exit 1
   }
-  jhost="${endpoint%:*}"; jport="${endpoint##*:}"
-  [ "$jhost" = "0.0.0.0" ] && jhost=127.0.0.1
+  jbind="${endpoint%:*}"; jport="${endpoint##*:}"
+  # The test always connects locally; 0.0.0.0 includes 127.0.0.1. Clients
+  # on other machines use this host's name or address instead.
+  jhost="$jbind"; [ "$jbind" = "0.0.0.0" ] && jhost=127.0.0.1
   name="$(dev config --format json | jq -r '.services.dev.hostname')"
   local opts=(-o BatchMode=yes -o ConnectTimeout=3
     -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$RUN/known_hosts")
@@ -279,7 +281,9 @@ test_login() {
     if ssh -n "${opts[@]}" \
          -o ProxyCommand="ssh ${opts[*]} -W %h:%p -p $jport jump@$jhost" \
          "ubuntu@$name" 'dmesg | head -1; hostname'; then
-      echo "OK: box $BOX_NAME: ProxyJump jump@$jhost:$jport, host $name, user ubuntu"
+      echo "OK: box $BOX_NAME: SSH login through the jump host works (tested via $jhost:$jport)"
+      echo "    ssh_config: HostName $name, User ubuntu, ProxyJump to the jump host on port $jport"
+      [ "$jbind" = "0.0.0.0" ] && echo "    the jump host listens on 0.0.0.0: other machines reach it under this host's name"
       return 0
     fi
     sleep 1
