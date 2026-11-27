@@ -85,10 +85,12 @@ compose() {
 }
 
 test_login() {
-  local endpoint host port
+  local endpoint bind host port where
   endpoint="$(compose port jump 22)"
-  host="${endpoint%:*}"; port="${endpoint##*:}"
-  [ "$host" = "0.0.0.0" ] && host=127.0.0.1
+  bind="${endpoint%:*}"; port="${endpoint##*:}"
+  # The test always connects locally; 0.0.0.0 includes 127.0.0.1.
+  host="$bind"; [ "$bind" = "0.0.0.0" ] && host=127.0.0.1
+  where="$bind:$port"; [ "$host" != "$bind" ] && where="$where (login tested via $host)"
   # A session must be refused (nologin); the key login itself must work.
   for _ in $(seq 20); do
     if out="$(ssh -n -o BatchMode=yes -o ConnectTimeout=3 \
@@ -100,7 +102,7 @@ test_login() {
     fi
     case "$out" in
       *"account is not available"*)
-        echo "OK: jump host at $host:$port, key login works, no shell"
+        echo "OK: jump host listening on $where, key login works, no shell"
         return 0 ;;
     esac
     sleep 1
