@@ -1,0 +1,15 @@
+# Git identity and settings for everything that runs in the dev container.
+# In a new box, rename to gitconfig and set your own. Mounted read-only as
+# /etc/gitconfig. A `git config --global` in the container writes
+# ~/.gitconfig in the home volume and wins over this file.
+#
+# A separate identity for the coding agent keeps its commits recognizable.
+[user]
+	name = Coding Agent
+	email = agent@example.invalid
+[fetch]
+	prune = true
+[pull]
+	rebase = true
+[init]
+	defaultBranch = main

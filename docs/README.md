@@ -1,0 +1,302 @@
+# agent-containers
+
+Sandboxed dev environments for coding agents. Each environment is a **box**:
+a dev container under gVisor (`runsc`) plus optional sidecar containers,
+run by rootless Podman. Clients such as Orca reach a box over SSH through
+the host's **jump host**.
+
+What we tested on the way to this design, about gVisor, Podman and the
+network, is in [findings.md](findings.md).
+
+## Building blocks
+
+| Block | What it is | Where | How it is used |
+|---|---|---|---|
+| **Platform** | Start script, base image, compose file of the dev container, jump host, rules for sidecars | `agent-containers`, `platform/` in this repository | Used directly by every box, never copied. `git pull` updates it for all boxes. |
+| **Template** | Start of a new box | `template/box/` in this repository | Copied once; the copy belongs to the box. |
+| **Box** | One project: its Dockerfile, settings, sidecars and the coding agent's clone | A directory outside this repository, e.g. `~/boxes/<name>/` | Started with `agent-containers up <box>`. |
+| **Jump host** | The host's only SSH port into the boxes | `platform/jump/` | One per host, started once before any box. |
+| **Sidecar** | A further container of a box, e.g. a test database | `<box>/sidecars/<name>/` | Runs without gVisor; reachable only over the box's network. |
+
+Boxes live outside this repository for two reasons. Their files decide what
+runs on the host and what gets mounted, so they must be out of reach of the
+coding agent and of anyone who can change a project repo. And a box holds
+work, which a `git clean -fdx` or a fresh checkout of this repository must
+not touch.
+
+### The dev image of a box
+
+```
+platform/base/      →  agent-containers-base   platform part; updated with this repository
+<box>/Dockerfile    →  <box>-dev               FROM agent-containers-base + the project's tools
+                    →  container <box>-dev-dev-1, with the box's .env, gitconfig, workspace/
+```
+
+`agent-containers-base` holds what the script relies on (its contract is in
+[platform/README.md](../platform/README.md)). The box's Dockerfile adds the
+project's tools and is free to change. Install tools system-wide
+(`/usr/local`, `/opt`), not into `/home/ubuntu`: the home is a volume, and
+once it exists it hides what the image puts there.
+
+### Containers and networks
+
+```
+Host
+│  JUMP_BIND:JUMP_PORT ── rootlessport ──► jump (crun): key login for user jump, forwarding only
+│
+├── network ssh-access (owned by jump): jump and the dev containers of all boxes
+│     └── ssh -J jump@<host>:<port> ubuntu@<DEV_HOSTNAME>
+├── network <box>-egress (bridge, internet): the box's dev container
+└── network <box>-services (internal, no internet): dev and the box's sidecars
+```
+
+| Container | Runtime | Role |
+|---|---|---|
+| `jump` | crun | Only SSH port of the host. User `jump`, no shell (`ForceCommand /sbin/nologin`), forwarding only to port 22 (`PermitOpen *:22`). |
+| `dev` | runsc, gVisor's own netstack | sshd, Orca's server, coding agents, the clone. Named `DEV_HOSTNAME` on `ssh-access`. |
+| Sidecars | crun | Test services, only on `<box>-services`. |
+
+The dev container publishes no port. The jump host reaches its sshd over
+`ssh-access`; SSH logs in and encrypts end to end from the client to the dev
+container, so the jump host sees only encrypted traffic. The dev container
+has no container API: a coding agent in it reaches sidecars only over the
+network and cannot start containers outside gVisor.
+
+## Usage
+
+### Once per host
+
+```sh
+ln -s "$PWD/agent-containers" ~/.local/bin/     # in the clone of this repository
+cd platform/jump && cp .env.example .env         # JUMP_BIND, JUMP_PORT
+./run-jump.sh                                    # up (default) or down
+```
+
+`JUMP_BIND=127.0.0.1` keeps the port local. `0.0.0.0` opens it to the LAN;
+open `JUMP_PORT` only in the firewalld zones of trusted networks.
+
+### A new box
+
+```sh
+cp -r template/box ~/boxes/myproject
+cd ~/boxes/myproject
+mv .env.example .env                 # DEV_HOSTNAME, REPO_URL, SIDECARS
+mv gitconfig.example gitconfig       # the coding agent's Git identity
+$EDITOR Dockerfile                   # the project's tools
+agent-containers up                  # BOX_DIR defaults to the current directory
+agent-containers down                # stops the box; volumes and workspace stay
+```
+
+| Box file | Content |
+|---|---|
+| `Dockerfile` | The dev image: `FROM localhost/agent-containers-base` plus tools |
+| `.env` | `DEV_HOSTNAME` (prompt name and name on `ssh-access`, unique per host), `REPO_URL`, `SIDECARS` |
+| `gitconfig` | The coding agent's Git identity and settings; read-only as `/etc/gitconfig` |
+| `sidecars/<name>/compose.yaml` | Sidecars, started when named in `SIDECARS` (see [platform/sidecars/README.md](../platform/sidecars/README.md)) |
+| `workspace/<name>/` | The coding agent's clone, `/workspace/<name>` in the container |
+| `run/` | Created by the script at each start (see below) |
+
+The box name is the directory name. Images (`<box>-dev`), Compose projects
+(`<box>-dev`, `<box>-sidecars`), volumes (`<box>-dev_home`,
+`<box>-dev_hostkeys`) and networks (`<box>-egress`, `<box>-services`) are
+named after it.
+
+### SSH client and Orca
+
+`~/.ssh/config` on the workstation:
+
+```
+Match originalhost devgw
+  HostName 127.0.0.1                 # or <host>.local for another host
+  Port 2222
+  User jump
+
+Host myproject
+  HostName myproject                 # DEV_HOSTNAME of the box
+  User ubuntu
+  ProxyJump devgw
+  ForwardAgent yes
+```
+
+- The jump host is a `Match originalhost` block, not a `Host` block. OpenSSH
+  treats both alike; Orca imports only `Host` blocks as targets, and the jump
+  host is no target (it has no shell).
+- In Orca, add the box from **Settings → SSH → Add Target → OpenSSH config**.
+  Orca reads the alias at every connect (`ssh -G`), so changes to the config
+  need a reconnect, not a restart. Targets with `ProxyJump` use the system
+  OpenSSH and its `~/.ssh/known_hosts`.
+- The first connect asks for the host key fingerprint. Orca opens several
+  connections at once, so several prompts may appear; one confirmation is
+  enough.
+- A target removed in Orca is not imported again under the same alias.
+  Bring it back with **Restore removed hosts…** or use a new alias.
+- Orca installs its server in the box's home volume. Its pairing survives
+  recreating the container.
+
+### Several hosts
+
+Every host that runs boxes has its own jump host. A workstation connects
+boxes of all hosts at once, one alias per jump host.
+
+On a host whose boxes other machines use, the jump host must be reachable
+from the network, and only from trusted networks:
+
+1. `JUMP_BIND=0.0.0.0` in `platform/jump/.env`, then `./run-jump.sh`.
+2. Open `JUMP_PORT` only in the firewall zone of trusted networks, never in
+   the default zone. With firewalld, if trusted networks have a zone of
+   their own:
+
+   ```sh
+   sudo firewall-cmd --zone=<trusted zone> --add-port=2222/tcp --permanent
+   sudo firewall-cmd --reload
+   ```
+
+   rootless Podman forwards the port in user space, so firewalld's zones
+   apply to it.
+3. Make the host findable by name, e.g. with mDNS (`<host>.local`, Avahi
+   and `nss-mdns`, the `mdns` service open in the trusted zone) and a
+   unique hostname per host.
+
+On the workstation:
+
+```
+Match originalhost devgw-<host>
+  HostName <host>.local
+  Port 2222
+  User jump
+
+Host <box>-<host>
+  HostName <box>-<host>
+  User ubuntu
+  ProxyJump devgw-<host>
+  ForwardAgent yes
+```
+
+- Keep `DEV_HOSTNAME` unique across hosts. OpenSSH stores host keys under
+  the name it connects to; two boxes with one name on two hosts would clash
+  ("host key changed").
+- The scripts authorize the keys from the ssh-agent of the host they run on.
+  A host without the workstation's key in its agent needs that key added
+  another way.
+- The ssh-agent of the workstation is forwarded through the jump host to the
+  dev container; the jump host never gets it.
+
+## How it works
+
+### `agent-containers up [BOX_DIR]`
+
+1. Downloads gVisor into `bin/` of this repository if missing, and checks
+   its checksum.
+2. Writes `run/runsc-rootless` (runsc with `--ignore-cgroups`) and
+   `run/containers.conf` (runsc as default runtime) in the box.
+3. Writes `run/authorized_keys` from `ssh-add -L`.
+4. Clones `REPO_URL` into `workspace/<name>` if the clone is missing (see
+   [Workspace](#workspace)).
+5. Builds `agent-containers-base` from `platform/base/`, then `<box>-dev`
+   from the box's Dockerfile, with `podman build`.
+6. Starts two private Podman services with sockets in `run/`: one with crun
+   for the sidecars, one with runsc as default runtime for `dev`. Podman
+   chooses the runtime per service, not per container.
+7. Creates `<box>-egress` and `<box>-services` (internal); stops if
+   `ssh-access` is missing (the jump host must run first).
+8. Writes `run/sidecars.compose.yaml` with one `include` per name in
+   `SIDECARS` and starts the sidecars with `up --wait`.
+9. Starts `dev` from `platform/dev/compose.yaml`.
+10. Checks that `dev` runs on runsc and that keep-id is in effect, then logs
+    in through the jump host the way a client does.
+11. Stops both Podman services. The containers keep running (conmon holds
+    them).
+
+`down` stops `dev`, then the sidecars, then removes the box's networks.
+
+| `run/` file | Purpose |
+|---|---|
+| `authorized_keys` | Public keys from `ssh-add -L`, mounted read-only |
+| `containers.conf`, `runsc-rootless` | runsc as default runtime of the dev service |
+| `podman-dev.sock`, `podman-sidecars.sock` | Sockets of the two Podman services, only while the script runs |
+| `sidecars.compose.yaml` | The sidecars chosen by `SIDECARS`, as `include` entries |
+| `known_hosts` | Host key of the dev container, for the script's login test |
+
+### Workspace
+
+The coding agent's clone lives on the host in `<box>/workspace/<name>` and
+is bind-mounted to `/workspace`. It is in the host's backup, can be viewed
+and edited locally, and is safe from `podman volume prune`.
+
+- **First clone:** the script clones `REPO_URL` once, with the host's
+  ssh-agent, before the container starts. After that the host never runs
+  git in this clone: it belongs to the coding agent, which can write
+  `.git/config` (e.g. `core.fsmonitor`) and hooks there. View and edit files
+  on the host; if you must run git there, use
+  `git -c core.fsmonitor= -c core.hooksPath=/dev/null`; build and test only
+  in the container.
+- **Owners:** the container runs with `keep-id`. The host user is uid 1000
+  inside (`ubuntu`), so the workspace belongs to `ubuntu` in the container
+  and everything `ubuntu` creates belongs to the host user. Root in the
+  container is a subuid: what root creates in a bind mount does not belong
+  to the host user.
+- **A clone of your own** for host work is separate from the box's clone;
+  the two meet only through the remote.
+
+### Home, host key and volumes
+
+| Volume | Content |
+|---|---|
+| `<box>-dev_home` | `/home/ubuntu`: Orca's server and worktrees (`~/orca/workspaces`), dotfiles, logins |
+| `<box>-dev_hostkeys` | sshd's host key, created once; a new one means a new fingerprint |
+
+Volumes survive `down` and recreating the container. After `down` no
+container uses them, so `podman volume prune` deletes them, including Orca's
+worktrees.
+
+### Forwarded ssh-agent across reconnects
+
+A forwarded ssh-agent socket lives only as long as its SSH connection. Orca's
+server, terminals and coding agents outlive a reconnect, so they use a fixed
+path, `~/.ssh/agent.sock`, a symlink that `ssh-agent-relink` keeps pointing
+at a live socket:
+
+- `/etc/ssh/sshrc` runs it at each SSH session, preferring that session's
+  socket; `/etc/profile.d/ssh-agent-sock.sh` runs it at shell start and sets
+  `SSH_AUTH_SOCK` to the link.
+- A live link stays, so a short second session cannot take it over and
+  leave it dead.
+- A socket counts as live only if `ssh-add -l` reaches it; the file of a
+  dropped connection can stay behind.
+
+Processes Orca starts directly (not through bash) get the link as well.
+
+### Git identity
+
+`<box>/gitconfig` is mounted read-only as `/etc/gitconfig`. A
+`git config --global` in the container writes `~/.gitconfig` in the home
+volume and wins over it.
+
+## Working with Podman by hand
+
+- `podman` on a box's `dev` container (`exec`, `start`, `inspect`) needs
+  `CONTAINERS_CONF_OVERRIDE=<box>/run/containers.conf`; without it Podman
+  does not know runsc and prints "OCI Runtime runsc is in use …".
+- A `podman run` with runsc also needs `--security-opt label=disable`.
+- `podman cp` into `dev` does not work (the file system is inside gVisor);
+  write files with `podman exec -i … sh -c 'cat > …'`.
+- `podman inspect` shows `UsernsMode=private` for `dev` although keep-id is
+  in effect.
+
+## Known limitations
+
+- No CPU or memory limits for `dev`: rootless runsc ignores cgroups.
+  Sidecars (crun) take limits from their compose file.
+- All dev containers share `ssh-access` and can reach each other's port 22.
+- Orca's worktrees are in the home volume and not safe from
+  `podman volume prune`.
+
+## Tests
+
+```sh
+./test-sidecar-network.sh <box>     # gVisor container <-> sidecar, with and without network=host
+./test-network-matrix.sh <box>      # published-port variants for a gVisor container
+```
+
+Both need a box that was started once (for its `run/containers.conf`) and
+the image `agent-containers-base`.

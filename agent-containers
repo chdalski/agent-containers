@@ -1,0 +1,274 @@
+#!/usr/bin/env bash
+# Starts a box: its dev container (gVisor) and its sidecars (crun), with
+# rootless Podman.
+#
+#   agent-containers up   [BOX_DIR]   clone, build, start, test the SSH login
+#   agent-containers down [BOX_DIR]   stop and remove (volumes and workspace stay)
+#
+# BOX_DIR defaults to the current directory. A box is a directory outside
+# this repository (new boxes start as a copy of template/box/):
+#   Dockerfile   the dev image: FROM agent-containers-base + project tools
+#   .env         DEV_HOSTNAME, REPO_URL, SIDECARS (see template/box/.env.example)
+#   gitconfig    the coding agent's Git identity, mounted as /etc/gitconfig
+#   sidecars/    one folder per sidecar, chosen by SIDECARS
+#   workspace/   the coding agent's clone (created here)
+#   run/         generated files (created here)
+# Its directory name is the box name: Compose projects, volumes and networks
+# are named after it, so boxes do not collide.
+#
+# Two Compose projects per box, because Podman ignores a per-container
+# runtime and starts every container of a service with that service's
+# default runtime:
+#   sidecars  through a Podman service with the normal runtime (crun)
+#   dev       through a Podman service whose default runtime is runsc
+# Both services are private to the box (run/*.sock).
+
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+ACTION="${1:-up}"
+BOX_DIR="$(cd "${2:-.}" && pwd)"
+BOX_NAME="$(basename "$BOX_DIR")"
+RUN="$BOX_DIR/run"
+DEV_PROJECT="$BOX_NAME-dev"
+SIDECAR_PROJECT="$BOX_NAME-sidecars"
+NET_EGRESS="$BOX_NAME-egress"
+NET_SERVICES="$BOX_NAME-services"
+GVISOR_URL="https://storage.googleapis.com/gvisor/releases/release/latest/$(uname -m)"
+# Read by the compose files.
+export BOX_DIR BOX_NAME
+
+for f in .env gitconfig Dockerfile; do
+  [ -f "$BOX_DIR/$f" ] || {
+    echo "ERROR: $BOX_DIR has no $f; a box starts as a copy of $REPO_DIR/template/box" >&2
+    exit 2
+  }
+done
+mkdir -p "$RUN" "$REPO_DIR/bin"
+
+ENV_ARGS=(--env-file "$BOX_DIR/.env")
+SIDECARS="$(sed -n 's/^SIDECARS=//p' "$BOX_DIR/.env" | tail -1)"
+REPO_URL="$(sed -n 's/^REPO_URL=//p' "$BOX_DIR/.env" | tail -1)"
+
+install_runsc() {
+  [ -x "$REPO_DIR/bin/runsc" ] && return 0
+  echo "Downloading gVisor into $REPO_DIR/bin"
+  (
+    cd "$REPO_DIR/bin"
+    curl -fsSLO "$GVISOR_URL/gvisor.tar.zstd"
+    curl -fsSLO "$GVISOR_URL/gvisor.tar.zstd.sha512"
+    sha512sum -c gvisor.tar.zstd.sha512
+    # runsc looks for gvisor-bin/ next to itself, so unpack both here.
+    tar --zstd -xf gvisor.tar.zstd
+    rm -f gvisor.tar.zstd gvisor.tar.zstd.sha512
+  )
+}
+
+write_runtime_config() {
+  # Rootless, runsc cannot create cgroups: without --ignore-cgroups the start
+  # fails ("systemd error: Access denied"). Limits for dev would have to come
+  # from outside (systemd-run); see docs/README.md.
+  cat > "$RUN/runsc-rootless" <<EOF
+#!/bin/sh
+exec "$REPO_DIR/bin/runsc" --ignore-cgroups "\$@"
+EOF
+  chmod +x "$RUN/runsc-rootless"
+  # runsc is the default runtime of the dev service: Podman ignores the
+  # `runtime:` key that Compose sends and silently falls back to crun.
+  cat > "$RUN/containers.conf" <<EOF
+[engine]
+runtime = "runsc"
+
+[engine.runtimes]
+runsc = ["$RUN/runsc-rootless"]
+EOF
+}
+
+write_authorized_keys() {
+  # The key comes from the host's ssh-agent.
+  if ! ssh-add -L > "$RUN/authorized_keys" 2>/dev/null; then
+    echo "ERROR: no keys in the ssh-agent (ssh-add -L failed)" >&2
+    exit 1
+  fi
+  chmod 644 "$RUN/authorized_keys"
+}
+
+# Clones REPO_URL once into workspace/<name>, with the host's ssh-agent,
+# before the coding agent ever had access. Never runs git there again: from
+# then on the clone is the coding agent's, and the host executes nothing
+# from it.
+clone_workspace() {
+  mkdir -p "$BOX_DIR/workspace"
+  [ -n "$REPO_URL" ] || return 0
+  local name
+  name="$(basename "$REPO_URL" .git)"
+  [ -d "$BOX_DIR/workspace/$name/.git" ] && return 0
+  echo "Cloning $REPO_URL into workspace/$name"
+  git clone "$REPO_URL" "$BOX_DIR/workspace/$name"
+}
+
+# Builds the platform image, then the box's image on top of it. With podman
+# build, not Compose: docker compose builds in its own BuildKit container,
+# which cannot see Podman's local agent-containers-base. Podman's cache makes
+# an unchanged build cheap.
+build_images() {
+  env -u CONTAINERS_CONF_OVERRIDE \
+    podman build -q -t agent-containers-base "$REPO_DIR/platform/base" >/dev/null
+  env -u CONTAINERS_CONF_OVERRIDE \
+    podman build -q -t "$DEV_PROJECT" "$BOX_DIR" >/dev/null
+  echo "OK: images agent-containers-base and $DEV_PROJECT built"
+}
+
+SERVICE_PIDS=()
+start_service() {  # socket, containers.conf override or ""
+  local sock="$1" conf="$2"
+  rm -f "$sock"
+  if [ -n "$conf" ]; then
+    CONTAINERS_CONF_OVERRIDE="$conf" podman system service --time=0 "unix://$sock" &
+  else
+    env -u CONTAINERS_CONF_OVERRIDE podman system service --time=0 "unix://$sock" &
+  fi
+  SERVICE_PIDS+=($!)
+  for _ in $(seq 50); do
+    [ -S "$sock" ] && return 0
+    sleep 0.1
+  done
+  echo "ERROR: Podman service did not open $sock" >&2
+  exit 1
+}
+
+# Containers keep running without the services (conmon owns them), so the
+# services only live as long as this script.
+stop_services() {
+  for pid in "${SERVICE_PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
+  rm -f "$RUN"/*.sock
+}
+trap stop_services EXIT
+
+# The script owns the networks: Compose only creates a network some service
+# of the project uses, and without sidecars no one uses services.
+create_networks() {
+  podman network exists ssh-access || {
+    echo "ERROR: network ssh-access missing; start the jump host first ($REPO_DIR/platform/jump/run-jump.sh)" >&2
+    exit 1
+  }
+  podman network exists "$NET_EGRESS" || podman network create "$NET_EGRESS" >/dev/null
+  podman network exists "$NET_SERVICES" \
+    || podman network create --internal "$NET_SERVICES" >/dev/null
+}
+
+remove_networks() {
+  podman network rm "$NET_EGRESS" "$NET_SERVICES" >/dev/null 2>&1 || true
+}
+
+# One folder per sidecar in the box. Loaded through `include`, not one -f
+# per file: with several -f files Compose resolves every relative path
+# against the first file's folder, while an included file keeps its own.
+write_sidecars_compose() {
+  local name
+  {
+    echo "# Generated by agent-containers from SIDECARS in .env."
+    echo "include:"
+    for name in $SIDECARS; do
+      [ -f "$BOX_DIR/sidecars/$name/compose.yaml" ] || {
+        echo "ERROR: no sidecars/$name/compose.yaml in $BOX_DIR" >&2
+        exit 2
+      }
+      echo "  - $BOX_DIR/sidecars/$name/compose.yaml"
+    done
+  } > "$RUN/sidecars.compose.yaml"
+}
+
+sidecars() {
+  DOCKER_HOST="unix://$RUN/podman-sidecars.sock" \
+    docker compose -p "$SIDECAR_PROJECT" "${ENV_ARGS[@]}" -f "$RUN/sidecars.compose.yaml" "$@"
+}
+
+dev() {
+  DOCKER_HOST="unix://$RUN/podman-dev.sock" \
+    docker compose -p "$DEV_PROJECT" "${ENV_ARGS[@]}" -f "$REPO_DIR/platform/dev/compose.yaml" "$@"
+}
+
+dev_podman() {
+  CONTAINERS_CONF_OVERRIDE="$RUN/containers.conf" podman "$@"
+}
+
+check_runtime() {
+  local runtime
+  runtime="$(dev_podman inspect "$DEV_PROJECT-dev-1" --format '{{.OCIRuntime}}')"
+  if [ "$runtime" != "runsc" ]; then
+    echo "ERROR: dev runs on '$runtime', not on gVisor (runsc)" >&2
+    exit 1
+  fi
+  echo "OK: dev runs on gVisor (runsc)"
+}
+
+# podman inspect reports UsernsMode "private" even with keep-id; check the
+# effect: the host-owned workspace must belong to uid 1000 inside.
+check_keep_id() {
+  local owner
+  owner="$(dev_podman exec "$DEV_PROJECT-dev-1" stat -c %u /workspace 2>/dev/null)"
+  if [ "$owner" != 1000 ]; then
+    echo "ERROR: keep-id not in effect (/workspace owned by uid '$owner', not 1000)" >&2
+    exit 1
+  fi
+  echo "OK: keep-id in effect (workspace belongs to the container user)"
+}
+
+# Logs in through the jump host, the way an SSH client does with ProxyJump.
+test_login() {
+  local endpoint jhost jport name
+  endpoint="$(podman port jump-jump-1 22 2>/dev/null)" || {
+    echo "ERROR: jump host not running ($REPO_DIR/platform/jump/run-jump.sh)" >&2
+    exit 1
+  }
+  jhost="${endpoint%:*}"; jport="${endpoint##*:}"
+  [ "$jhost" = "0.0.0.0" ] && jhost=127.0.0.1
+  name="$(dev config --format json | jq -r '.services.dev.hostname')"
+  local opts=(-o BatchMode=yes -o ConnectTimeout=3
+    -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$RUN/known_hosts")
+  echo "Testing: ssh -J jump@$jhost:$jport ubuntu@$name"
+  for _ in $(seq 20); do
+    if ssh -n "${opts[@]}" \
+         -o ProxyCommand="ssh ${opts[*]} -W %h:%p -p $jport jump@$jhost" \
+         "ubuntu@$name" 'dmesg | head -1; hostname'; then
+      echo "OK: box $BOX_NAME: ProxyJump jump@$jhost:$jport, host $name, user ubuntu"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "ERROR: SSH login through the jump host failed" >&2
+  exit 1
+}
+
+case "$ACTION" in
+  up)
+    install_runsc
+    write_runtime_config
+    write_authorized_keys
+    write_sidecars_compose
+    clone_workspace
+    build_images
+    start_service "$RUN/podman-sidecars.sock" ""
+    start_service "$RUN/podman-dev.sock" "$RUN/containers.conf"
+    create_networks
+    [ -n "$SIDECARS" ] && sidecars up -d --wait --remove-orphans
+    dev up -d --force-recreate
+    check_runtime
+    check_keep_id
+    test_login
+    ;;
+  down)
+    write_runtime_config
+    write_sidecars_compose
+    start_service "$RUN/podman-sidecars.sock" ""
+    start_service "$RUN/podman-dev.sock" "$RUN/containers.conf"
+    dev down
+    [ -n "$SIDECARS" ] && sidecars down --remove-orphans
+    remove_networks
+    ;;
+  *)
+    echo "usage: $0 up|down [BOX_DIR]" >&2
+    exit 2
+    ;;
+esac

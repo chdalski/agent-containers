@@ -1,0 +1,198 @@
+# Findings
+
+What we tested about the substrate: gVisor, rootless Podman, networking and
+SSH. Each entry says what was tried, what happened, and what the setup does
+because of it. The setup itself is described in [README.md](README.md).
+
+Tested with Podman 6.2.0, crun 1.31, runsc release-20261123.1, Docker
+Compose 5.8 as Compose provider, OpenSSH 10.2 in the container, on Fedora 45
+(kernel 7.3, cgroup v2, SELinux enforcing), rootless.
+
+## gVisor with rootless Podman
+
+- **Works, with two adjustments.** runsc runs rootless under Podman as an
+  OCI runtime ("Method 2" in the gVisor rootless guide).
+- **SELinux:** with Podman's container label, runsc refuses to start
+  ("SELinux is not supported"). → `security_opt: label=disable`; gVisor
+  takes the role of SELinux.
+- **cgroups:** without `--ignore-cgroups`, runsc fails to create the
+  container (see [Resource limits](#resource-limits)). → a wrapper calls
+  runsc with `--ignore-cgroups`.
+- **Release format:** since 2026-07 gVisor ships as `gvisor.tar.zstd` with
+  `runsc` and a `gvisor-bin/` directory that must stay next to it. The old
+  URLs for `runsc` alone return 404.
+- **`podman cp`** into a runsc container fails: its file system lives inside
+  gVisor. → write files with `podman exec -i … sh -c 'cat > …'`.
+
+## Choosing the runtime
+
+- `runtime: runsc` in a compose file is ignored; the container runs on crun.
+- `HostConfig.Runtime` over the Docker-compatible API is ignored as well
+  (tested with `crun` and `runsc`; both ran on the service's default).
+- → A Podman service starts all its containers with its default runtime.
+  The script runs a private service with runsc as default for `dev` and
+  another with crun for the sidecars, and checks the runtime after start.
+
+## Publishing a port to a gVisor container
+
+Can the host reach sshd in a runsc container through a published port?
+Tested from the same machine, via `127.0.0.1` and via the LAN address:
+
+| Network | gVisor network | `127.0.0.1` | LAN address |
+|---|---|---|---|
+| bridge | own netstack (default) | no | no |
+| bridge | `network=host` | yes | yes |
+| pasta | own netstack | no | yes |
+| pasta `--no-splice` | own netstack | yes | yes |
+| pasta | `network=host` | yes | yes |
+
+- On a bridge network, `rootlessport` hands the connection over through the
+  container's loopback, where gVisor's own netstack does not listen. pasta
+  without `--no-splice` takes the same loopback path for connections from
+  `127.0.0.1` (see gVisor issue #9398).
+- `network=host` passes network syscalls to the host kernel, which gVisor
+  documents as weaker isolation.
+- A connection over the container network does reach the own netstack: a
+  `socat` container with crun on the same bridge, publishing the port and
+  forwarding to `dev:22`, worked from `127.0.0.1`.
+- → No port on the dev container. The jump host (crun) reaches it over the
+  container network; gVisor keeps its own netstack.
+
+## A gVisor container and its sidecars
+
+Can a runsc container reach a crun container next to it, without a container
+API?
+
+| Setup | dev → sidecar | host → dev's sshd |
+|---|---|---|
+| bridge, own netstack | yes, by name | no |
+| bridge, `network=host` | yes | yes |
+| shared netns (`container:dev`), own netstack | no, via `127.0.0.1` | no |
+| shared netns, `network=host` | yes, via `127.0.0.1` | yes |
+| bridge, own netstack, plus forwarding over the container network | yes | yes |
+
+- With its own netstack, gVisor has its own loopback; a shared network
+  namespace does not share `127.0.0.1` with it.
+- → Sidecars sit on a per-box bridge network and are reached by name.
+- Outbound DNS and HTTPS work from the own netstack on a bridge network. An
+  `internal` network has no route out: a sidecar on it could not resolve or
+  reach the internet.
+
+## Containers inside gVisor
+
+- Docker in gVisor is documented, but needs `--net-raw`,
+  `--allow-packet-socket-write` (sandboxed code may craft arbitrary
+  packets), `--cap-add all` and a tmpfs for `/var/lib/docker`. Not
+  documented for a rootless outer sandbox.
+- Podman in gVisor works only with the host network and the vfs storage
+  driver (gVisor issue #13944, open).
+- A socket to a Podman outside gVisor lets the sandbox start any container
+  outside gVisor, which bypasses it.
+- → Test services run as sidecars that the dev container reaches only over
+  the network.
+
+## Resource limits
+
+Container with `--memory 512m --cpus 2`, then 900 MB allocated inside:
+
+| Variant | Starts | Limit on the host | What the container sees | 900 MB |
+|---|---|---|---|---|
+| `--ignore-cgroups` | yes | none (`memory.max: max`) | all CPUs, all memory | allowed |
+| fs cgroup driver | no: "systemd error: Access denied" (system bus) | – | – | – |
+| `--systemd-cgroup` | no: same error | – | – | – |
+| `--systemd-cgroup` with the user bus as system bus | no: permission denied on `/sys/fs/cgroup/cgroup.subtree_control` | – | – | – |
+| `--ignore-cgroups` + Podman started in `systemd-run --user --scope -p MemoryMax=512M -p CPUQuota=200%` | yes | 512 MB, 200 % | all CPUs, all memory | whole sandbox OOM-killed |
+
+- The sandbox lands in the cgroup of the process that starts it, so a scope
+  around the Podman service limits it.
+- The guest does not see that limit: tools size themselves to the host
+  (e.g. one build job per host CPU), and hitting the memory limit kills the
+  whole sandbox (sshd, Orca's server, all agents), not one process.
+- → `dev` runs without limits for now. Sidecars (crun) take `cpus` and
+  `mem_limit` from Compose as usual.
+
+## User namespaces and bind mounts
+
+| Variant (under gVisor) | Host file inside | Container user writes | New file on the host |
+|---|---|---|---|
+| default mapping | owned by root | no | – |
+| `--userns=keep-id` | owned by uid 1000 | yes | host user |
+| idmap mount (`:idmap`) | owned by root | no | – |
+
+- keep-id works under gVisor and through Compose (`userns_mode: keep-id`).
+- keep-id starts the container as uid 1000; sshd needs `user: "0"`.
+- Root in the container is a subuid; what it creates in a bind mount is not
+  the host user's.
+- `podman inspect` shows `UsernsMode=private` although keep-id is in
+  effect. → the script checks the effect (`stat -c %u /workspace`).
+- Switching an existing box to keep-id changes who owns its volumes: sshd
+  refused a host key not owned by root, and the user could not write its
+  home. → the entrypoint gives the host key to root and the home to the
+  user (recursively only when needed).
+
+## Volumes
+
+- A named volume copies the image's content and owner on its first mount
+  (used for the home). Later image changes under that path stay hidden.
+- After `down`, no container uses a box's volumes; `podman volume prune`
+  (or `system prune --volumes`) deletes them. → the workspace is a bind
+  mount.
+
+## Compose with Podman
+
+- **Healthchecks fail through Compose** with Podman 6.2.0 and crun 1.31.
+  Compose sends `OomScoreAdj: 0`; rootless Podman starts the container at
+  200 but runs each exec at 0, which crun 1.31 refuses ("write to
+  `/proc/self/oom_score_adj`: Permission denied"). Healthchecks are execs:
+  all fail with empty output, `up --wait` reports unhealthy. A
+  `podman healthcheck run` from a shell succeeds, which hides the cause.
+  Podman issue #30245, fixed in PR 30243. → every sidecar sets
+  `oom_score_adj: 200`.
+- **Builds:** docker compose builds in its own BuildKit container, which
+  cannot see Podman's local images; a `FROM agent-containers-base` tried a
+  registry. → the script builds images with `podman build`; Compose only
+  starts them (`pull_policy: never`).
+- **Networks:** Compose creates a network only if a service of the project
+  uses it. → the script creates the box networks itself.
+- **Several `-f` files** resolve relative paths against the first file's
+  directory; a file loaded with `include` keeps its own. → sidecars are
+  loaded with `include`.
+- A Postgres sidecar needs a healthcheck `start_period`: its first start
+  runs `initdb`, which starts and stops a temporary server.
+
+## Firewall
+
+- `rootlessport` and pasta forward published ports in user space, so the
+  host's firewalld zones apply to them.
+- Rootful Docker forwards published ports past firewalld zones.
+
+## SSH
+
+- **Per-source penalties:** behind `rootlessport`, every client reaches the
+  jump host from the same address. OpenSSH's `PerSourcePenalties` locked all
+  clients out after a few failed logins. → `PerSourcePenalties no` on the
+  jump host.
+- **Alpine sshd** (no PAM) refuses key logins for a locked account (`!` as
+  password). → the jump user's password field is `*`.
+- **SELinux and crun:** a bind-mounted file under the user's home was not
+  readable in the crun jump host. → the mount uses `selinux: z`.
+- **Forwarded ssh-agent:** the socket file of a dropped connection can stay
+  behind and refuse connections, so a file test (`-S`) is not enough. →
+  `ssh-agent-relink` tests with `ssh-add -l`.
+- **OpenSSH 10** places forwarded ssh-agent sockets in `~/.ssh/agent/`.
+
+## Orca
+
+- Orca reads `~/.ssh/config` at every connect (`ssh -G <alias>`) and takes
+  `ForwardAgent` and `ProxyJump` from it. With `ProxyJump` it uses the
+  system OpenSSH; otherwise its built-in client.
+- Orca's server keeps the `SSH_AUTH_SOCK` of the connection that started it;
+  after a reconnect that socket is gone. Processes Orca starts, also without
+  bash, take the environment of a login shell, so `/etc/profile.d` reaches
+  them.
+- Orca imports `Host` blocks, not `Match` blocks.
+- A changed server identity (a new home) blocks the target with "Orca server
+  version is incompatible" (internal reason `server-replaced`); `orca
+  environment forget` and a reconnect repair it.
+- Orca creates worktrees under `workspaceDir` (default `~/orca/workspaces`),
+  not next to the main repository.

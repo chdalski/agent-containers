@@ -1,0 +1,26 @@
+# Jump host: key login for user jump only, and nothing but TCP forwarding
+# to port 22 (ssh -J / ProxyJump opens a direct-tcpip channel, no session).
+HostKey /etc/ssh/hostkeys/ssh_host_ed25519_key
+AuthorizedKeysFile /etc/ssh/authorized_keys/%u
+
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+AllowUsers jump
+
+# Forwarding only to sshd ports. With "*:22" the jump host can reach any
+# host's port 22 its networks route to, but no other service.
+AllowTcpForwarding local
+PermitOpen *:22
+
+# No shell, no terminal, no agent, no tunnels: a session gets nologin.
+ForceCommand /sbin/nologin
+PermitTTY no
+AllowAgentForwarding no
+X11Forwarding no
+PermitTunnel no
+GatewayPorts no
+
+# Every client arrives from the same address (rootlessport's), so penalties
+# per source would lock everyone out after a few failed attempts.
+PerSourcePenalties no

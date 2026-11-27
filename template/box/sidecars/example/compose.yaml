@@ -1,0 +1,23 @@
+# Example project sidecar: a Postgres for tests, reachable from the dev
+# container as postgres:5432. Enable with SIDECARS=example in .env.
+services:
+  postgres:
+    image: docker.io/library/postgres:17-alpine
+    oom_score_adj: 200   # see ../README.md
+    environment:
+      POSTGRES_PASSWORD: test
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 5
+      # The first start runs initdb, which starts and stops a temporary
+      # server; checks during that time do not count.
+      start_period: 60s
+    networks:
+      - services
+
+networks:
+  services:
+    name: ${BOX_NAME}-services
+    external: true

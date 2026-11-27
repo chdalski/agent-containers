@@ -1,0 +1,4 @@
+# shellcheck shell=sh
+# sshd runs this for every session (/etc/ssh/sshrc; no ~/.ssh/rc exists).
+# A new connection that forwards an agent repairs a dead ~/.ssh/agent.sock.
+ssh-agent-relink "${SSH_AUTH_SOCK:-}"

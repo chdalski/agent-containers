@@ -1,0 +1,30 @@
+#!/bin/sh
+# Keeps ~/.ssh/agent.sock pointing at a forwarded agent that answers.
+# A forwarded socket lives only as long as its SSH connection, but Orca's
+# server and its terminals outlive a reconnect; they use the fixed link
+# instead (see /etc/profile.d/ssh-agent-sock.sh).
+#
+#   ssh-agent-relink [preferred-socket]
+#
+# A live link stays, so a short second session cannot steal it from a
+# long-lived one. When the link is dead, take the preferred socket, else any
+# live socket in ~/.ssh/agent/ (sshd's default place for forwarded sockets).
+# Liveness is tested by connecting: the socket file of a dropped connection
+# can stay behind and refuse connections. ssh-add -l exits 2 when it cannot
+# reach an agent.
+link="$HOME/.ssh/agent.sock"
+
+alive() {
+  [ -S "$1" ] || return 1
+  SSH_AUTH_SOCK="$1" ssh-add -l >/dev/null 2>&1
+  [ $? -ne 2 ]
+}
+
+alive "$link" && exit 0
+for sock in "$@" "$HOME"/.ssh/agent/s.*; do
+  if alive "$sock"; then
+    ln -sfn "$sock" "$link"
+    exit 0
+  fi
+done
+exit 1
