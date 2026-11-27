@@ -30,7 +30,7 @@ In the clone of this repository:
 
 ```sh
 ln -s "$PWD/agent-containers" ~/.local/bin/   # agent-containers in your PATH
-cd platform/jump && cp .env.example .env && ./run-jump.sh && cd ../..
+platform/jump/run-jump.sh       # first run asks: local only or network, port
 cp -r template/box ~/boxes/myproject
 cd ~/boxes/myproject
 mv .env.example .env            # set DEV_HOSTNAME and REPO_URL
@@ -55,6 +55,8 @@ Host myproject
 ```
 
 Then `ssh myproject`, or add `myproject` as an SSH target in your client.
+To use the boxes of one host from another machine, see "Several hosts" in
+[docs/README.md](docs/README.md#several-hosts).
 
 ## Documentation
 

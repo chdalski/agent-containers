@@ -4,6 +4,10 @@
 #   ./run-jump.sh [up]   build and start, then test the login
 #   ./run-jump.sh down   stop and remove (host key volume stays)
 #
+# Settings live in .env next to this script (gitignored). If it is missing,
+# the first run asks for them, or uses the defaults without a terminal. To
+# change them, edit .env or delete it and run again.
+#
 # Runs through a private Podman service with the normal runtime (crun);
 # nothing outside this directory changes, apart from the image, the volume
 # and the ssh-access network in Podman's user storage.
@@ -16,8 +20,36 @@ SOCK="$RUN/podman.sock"
 PROJECT=jump
 mkdir -p "$RUN"
 
-ENV_ARGS=()
-[ -f "$DIR/.env" ] && ENV_ARGS=(--env-file "$DIR/.env")
+# Asks for the settings once and writes .env. Without a terminal (e.g. from
+# another script) it takes the defaults, which keep the port local.
+configure() {
+  [ -f "$DIR/.env" ] && return 0
+  local bind=127.0.0.1 port=2222 answer
+  if [ -t 0 ]; then
+    echo "No $DIR/.env yet. Settings for the jump host on this host:"
+    read -r -p "  Reachable from: [1] this host only (127.0.0.1)  [2] the network (0.0.0.0) [1] > " answer
+    [ "$answer" = 2 ] && bind=0.0.0.0
+    read -r -p "  Port [2222] > " answer
+    [ -n "$answer" ] && port="$answer"
+    case "$port" in
+      ''|*[!0-9]*) echo "ERROR: port must be a number" >&2; exit 2 ;;
+    esac
+  fi
+  cat > "$DIR/.env" <<EOF
+# Settings of the jump host on this host, written by run-jump.sh. Edit, or
+# delete this file and run ./run-jump.sh again to be asked.
+
+# The host's only SSH port into the boxes. 127.0.0.1 keeps it local;
+# 0.0.0.0 opens it to the network, where the firewall decides per zone.
+JUMP_BIND=$bind
+JUMP_PORT=$port
+EOF
+  echo "Wrote $DIR/.env."
+  if [ "$bind" = 0.0.0.0 ]; then
+    echo "Open port $port/tcp only in the firewall zone of your trusted networks, e.g.:"
+    echo "  sudo firewall-cmd --zone=<trusted zone> --add-port=$port/tcp --permanent && sudo firewall-cmd --reload"
+  fi
+}
 
 write_authorized_keys() {
   # The key comes from the ssh-agent; there is no .pub file on this host.
@@ -49,7 +81,7 @@ trap stop_service EXIT
 
 compose() {
   DOCKER_HOST="unix://$SOCK" \
-    docker compose -p "$PROJECT" "${ENV_ARGS[@]}" -f "$DIR/compose.yaml" "$@"
+    docker compose -p "$PROJECT" --env-file "$DIR/.env" -f "$DIR/compose.yaml" "$@"
 }
 
 test_login() {
@@ -79,12 +111,14 @@ test_login() {
 
 case "${1:-up}" in
   up)
+    configure
     write_authorized_keys
     start_service
     compose up -d --build
     test_login
     ;;
   down)
+    configure
     start_service
     compose down
     ;;

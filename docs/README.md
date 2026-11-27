@@ -67,13 +67,19 @@ network and cannot start containers outside gVisor.
 ### Once per host
 
 ```sh
-ln -s "$PWD/agent-containers" ~/.local/bin/     # in the clone of this repository
-cd platform/jump && cp .env.example .env         # JUMP_BIND, JUMP_PORT
-./run-jump.sh                                    # up (default) or down
+platform/jump/run-jump.sh          # up (default) or down
 ```
 
-`JUMP_BIND=127.0.0.1` keeps the port local. `0.0.0.0` opens it to the LAN;
-open `JUMP_PORT` only in the firewalld zones of trusted networks.
+The first run asks whether the jump host is reachable from this host only
+(`127.0.0.1`) or from the network (`0.0.0.0`), and for the port (default
+`2222`), and writes `platform/jump/.env`. To change the settings, edit that
+file or delete it and run again. Without a terminal, the defaults apply.
+For the network, open the port only in the firewall zone of trusted
+networks (see [Several hosts](#several-hosts)).
+
+Optional: put `agent-containers` into your `PATH`, e.g.
+`ln -s "$PWD/agent-containers" ~/.local/bin/` in the clone of this
+repository. Otherwise call it with its path.
 
 ### A new box
 
@@ -141,7 +147,8 @@ boxes of all hosts at once, one alias per jump host.
 On a host whose boxes other machines use, the jump host must be reachable
 from the network, and only from trusted networks:
 
-1. `JUMP_BIND=0.0.0.0` in `platform/jump/.env`, then `./run-jump.sh`.
+1. Answer "the network" when `run-jump.sh` asks at its first run
+   (`JUMP_BIND=0.0.0.0` in `platform/jump/.env`).
 2. Open `JUMP_PORT` only in the firewall zone of trusted networks, never in
    the default zone. With firewalld, if trusted networks have a zone of
    their own:
