@@ -16,9 +16,13 @@
 FROM localhost/agent-containers-base:ubuntu-26.04
 
 # Common tools; unzip and xz-utils unpack what mise downloads.
+# build-essential (gcc, g++, make, libc6-dev) and pkg-config: the C compiler
+# and linker that cargo, native Node modules and Python extensions need, and
+# with which the coding agent builds libraries into ~/.local without root.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        fish less nano vim ripgrep fd-find make unzip xz-utils \
+       build-essential pkg-config procps gnupg bind9-dnsutils \
     && rm -rf /var/lib/apt/lists/*
 
 # starship (prompt) and mise (tool versions per project), system-wide.
