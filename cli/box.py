@@ -4,11 +4,14 @@ with rootless Podman.
   box new BOX_DIR      create a box from template/box/, asking for its settings
   box up [BOX_DIR]     clone, build, start, test the SSH login
   box down [BOX_DIR]   stop and remove (volumes and workspace stay)
+  box autostart on|off [BOX_DIR]
+                       start the box at login (podman-restart.service) or not
 
 BOX_DIR defaults to the current directory. A box is a directory outside
 this repository:
   Dockerfile   the dev image: FROM agent-containers-base + project tools
-  .env         DEV_HOSTNAME, REPO_URL, SIDECARS (see template/box/.env.example)
+  .env         DEV_HOSTNAME, REPO_URL, SIDECARS, AUTOSTART
+               (see template/box/.env.example)
   gitconfig    the coding agent's Git identity, mounted as /etc/gitconfig
   sidecars/    one folder per sidecar, chosen by SIDECARS
   workspace/   the coding agent's clone (created here)
@@ -34,6 +37,8 @@ import time
 from contextlib import ExitStack
 from pathlib import Path
 
+from . import autostart
+from . import jump as jump_host
 from .common import (
     PROG,
     REPO_DIR,
@@ -78,6 +83,12 @@ def register(commands) -> None:
         p = actions.add_parser(name, help=text)
         p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
         p.set_defaults(func=func)
+    p = actions.add_parser(
+        "autostart", help="start the box at login (podman-restart.service) or not"
+    )
+    p.add_argument("state", choices=("on", "off"))
+    p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
+    p.set_defaults(func=set_autostart)
 
 
 # --- box new ---------------------------------------------------------------
@@ -148,6 +159,8 @@ class Box:
         self.net_egress = f"{self.name}-egress"
         self.net_services = f"{self.name}-services"
         self.containers_conf = self.run / "containers.conf"
+        self.runtime = self.run / "runsc-rootless"
+        self.dev_container = f"{self.dev_project}-dev-1"
         self.dev_sock = self.run / "podman-dev.sock"
         self.sidecar_sock = self.run / "podman-sidecars.sock"
         settings = read_env_file(self.env_file)
@@ -187,6 +200,12 @@ class Box:
             **kwargs,
         )
 
+    def containers(self) -> list:
+        """dev and the sidecars, as far as they exist."""
+        return autostart.project_containers(
+            self.dev_project
+        ) + autostart.project_containers(self.sidecar_project)
+
     def services(self) -> ExitStack:
         """Both private Podman services; they stop when the block ends."""
         stack = ExitStack()
@@ -213,13 +232,18 @@ def write_runtime_config(box: Box) -> None:
     # Rootless, runsc cannot create cgroups: without --ignore-cgroups the
     # start fails ("systemd error: Access denied"). Limits for dev would
     # have to come from outside (systemd-run); see docs/README.md.
-    wrapper = box.run / "runsc-rootless"
-    wrapper.write_text(f'#!/bin/sh\nexec "{BIN}/runsc" --ignore-cgroups "$@"\n')
-    wrapper.chmod(0o755)
-    # runsc is the default runtime of the dev service: Podman ignores the
-    # `runtime:` key that Compose sends and silently falls back to crun.
+    box.runtime.write_text(f'#!/bin/sh\nexec "{BIN}/runsc" --ignore-cgroups "$@"\n')
+    box.runtime.chmod(0o755)
+    # The wrapper is the default runtime of the dev service: Podman ignores
+    # the `runtime:` key that Compose sends and silently falls back to crun.
+    # As a path, not as a name: a container stores its runtime as given, and
+    # a later plain `podman start` (podman-restart.service at login) knows no
+    # name that only this file defines.
+    # The name runsc stays defined for containers created before, which
+    # stored it: without it the service cannot stop and replace them.
     box.containers_conf.write_text(
-        f'[engine]\nruntime = "runsc"\n\n[engine.runtimes]\nrunsc = ["{wrapper}"]\n'
+        f'[engine]\nruntime = "{box.runtime}"\n\n'
+        f'[engine.runtimes]\nrunsc = ["{box.runtime}"]\n'
     )
 
 
@@ -297,11 +321,11 @@ def write_sidecars_compose(box: Box) -> None:
 
 def check_runtime(box: Box) -> None:
     runtime = box.dev_podman(
-        ["inspect", f"{box.dev_project}-dev-1", "--format", "{{.OCIRuntime}}"],
+        ["inspect", box.dev_container, "--format", "{{.OCIRuntime}}"],
         capture=True,
     ).strip()
-    if runtime != "runsc":
-        raise Fail(f"dev runs on '{runtime}', not on gVisor (runsc)")
+    if runtime != str(box.runtime):
+        raise Fail(f"dev runs on '{runtime}', not on gVisor ({box.runtime})")
     ok("dev runs on gVisor (runsc)")
 
 
@@ -309,7 +333,7 @@ def check_keep_id(box: Box) -> None:
     """podman inspect reports UsernsMode "private" even with keep-id; check
     the effect: the host-owned workspace must belong to uid 1000 inside."""
     owner = box.dev_podman(
-        ["exec", f"{box.dev_project}-dev-1", "stat", "-c", "%u", "/workspace"],
+        ["exec", box.dev_container, "stat", "-c", "%u", "/workspace"],
         capture=True,
         check=False,
     ).strip()
@@ -325,7 +349,7 @@ def test_login(box: Box) -> None:
     ProxyJump. The test always connects locally; clients on other machines
     use this host's name or address instead."""
     published = subprocess.run(
-        ["podman", "port", "jump-jump-1", "22"],
+        ["podman", "port", jump_host.CONTAINER, "22"],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
@@ -387,6 +411,7 @@ def up(args) -> None:
         check_runtime(box)
         check_keep_id(box)
         test_login(box)
+    apply_autostart(box, autostart.enabled_in(box.env_file))
 
 
 def down(args) -> None:
@@ -398,3 +423,46 @@ def down(args) -> None:
         if box.sidecars:
             box.sidecars_compose(["down", "--remove-orphans"])
         remove_networks(box)
+
+
+# --- box autostart ---------------------------------------------------------
+
+
+def check_autostart(box: Box) -> None:
+    """What podman-restart.service needs to start dev under gVisor with a
+    plain `podman start`."""
+    info_ = autostart.inspect(box.dev_container)
+    if not info_:
+        raise Fail(f"box {box.name} has no dev container; run: {PROG} box up {box.dir}")
+    runtime = info_.get("OCIRuntime", "")
+    if runtime != str(box.runtime):
+        raise Fail(
+            f"dev was created with the runtime '{runtime}', which a plain podman "
+            f"start cannot find; recreate it once: {PROG} box up {box.dir}"
+        )
+    if not (box.runtime.is_file() and (BIN / "runsc").is_file()):
+        raise Fail(
+            f"{box.runtime} or {BIN}/runsc missing; run: {PROG} box up {box.dir}"
+        )
+    autostart.check_systemd()
+
+
+def apply_autostart(box: Box, on: bool) -> None:
+    """Sets the restart policy of all containers of the box; with on, also
+    enables podman-restart.service and warns if the jump host stays off."""
+    if on:
+        check_autostart(box)
+    autostart.set_policy(box.containers(), on)
+    if not on:
+        info(f"Autostart of box {box.name}: off ({PROG} box autostart on {box.dir})")
+        return
+    autostart.enable_service()
+    ok(f"box {box.name} starts at login ({autostart.POLICY[True]})")
+    autostart.warn_without_jump(jump_host.CONTAINER, f"{PROG} jump autostart on")
+
+
+def set_autostart(args) -> None:
+    box = Box(args.box_dir)
+    on = args.state == "on"
+    apply_autostart(box, on)
+    autostart.record(box.env_file, on, f"{PROG} box autostart")

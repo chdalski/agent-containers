@@ -32,6 +32,28 @@ Compose 5.8 as Compose provider, OpenSSH 10.2 in the container, on Fedora 45
 - → A Podman service starts all its containers with its default runtime.
   agent-containers runs a private service with runsc as default for `dev` and
   another with crun for the sidecars, and checks the runtime after start.
+- A container stores its runtime as containers.conf gives it: a name
+  (`runtime = "runsc"`) or a full path. A later plain `podman start` without
+  that containers.conf resolves a name only through the user's own
+  configuration; after a reboot every podman call then reports "OCI Runtime
+  runsc is in use by a container, but is not available". With
+  `runtime = "<path>/runsc-rootless"` the container stores the path (also
+  when created through a Podman service and Compose) and a plain
+  `podman start` runs it under gVisor again, with no registration.
+- `podman stop` and `podman kill` mark a container as stopped by the user,
+  so `podman start --all --filter should-start-on-boot=true` (the command of
+  `podman-restart.service`) skips it under `restart: unless-stopped`. Killing
+  conmon from outside leaves the state at "running" and does not imitate a
+  reboot. Not tested: that command after a real reboot.
+- A Podman service whose containers.conf no longer defines the name runsc
+  cannot stop or replace a container that stored that name; `compose up
+  --force-recreate` then fails and can leave the new container under a
+  temporary name. → agent-containers keeps the name defined next to the
+  path.
+- `podman update --restart=…` on a running gVisor container stores the
+  policy and does not restart it, but exits 125: Podman then runs `runsc
+  update --resources`, which fails rootless ("cgroup cannot be nil"). On
+  crun containers it exits 0. → agent-containers reads the policy back.
 
 ## Publishing a port to a gVisor container
 

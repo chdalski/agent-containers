@@ -2,6 +2,8 @@
 
   jump up     build and start, then test the login
   jump down   stop and remove (the host key volume stays)
+  jump autostart on|off
+              start the jump host at login (podman-restart.service) or not
 
 Settings live in platform/jump/.env (gitignored). If it is missing, the
 first run asks for them, or uses the defaults without a terminal. To
@@ -15,7 +17,8 @@ and the ssh-access network in Podman's user storage.
 import subprocess
 import time
 
-from .common import REPO_DIR, Fail, ask, info, interactive, ok
+from . import autostart
+from .common import PROG, REPO_DIR, Fail, ask, info, interactive, ok
 from .podman import compose, podman_service
 from .ssh import client_options, local_endpoint, write_authorized_keys
 
@@ -24,6 +27,7 @@ RUN = DIR / "run"
 SOCK = RUN / "podman.sock"
 ENV_FILE = DIR / ".env"
 PROJECT = "jump"
+CONTAINER = f"{PROJECT}-jump-1"
 
 
 def register(commands) -> None:
@@ -37,6 +41,11 @@ def register(commands) -> None:
         func=up
     )
     actions.add_parser("down", help="stop and remove").set_defaults(func=down)
+    p = actions.add_parser(
+        "autostart", help="start the jump host at login (podman-restart.service) or not"
+    )
+    p.add_argument("state", choices=("on", "off"))
+    p.set_defaults(func=set_autostart)
 
 
 def configure() -> None:
@@ -65,6 +74,10 @@ def configure() -> None:
 # 0.0.0.0 opens it to the network, where the firewall decides per zone.
 JUMP_BIND={bind}
 JUMP_PORT={port}
+
+# Start at login through podman-restart.service: yes or no.
+# Set with `agent-containers jump autostart on|off`.
+AUTOSTART=no
 """)
     info(f"Wrote {ENV_FILE}.")
     if bind == "0.0.0.0":
@@ -121,6 +134,7 @@ def up(_args) -> None:
     with podman_service(SOCK):
         jump_compose(["up", "-d", "--build"])
         test_login()
+    apply_autostart(autostart.enabled_in(ENV_FILE))
 
 
 def down(_args) -> None:
@@ -128,3 +142,24 @@ def down(_args) -> None:
     configure()
     with podman_service(SOCK):
         jump_compose(["down"])
+
+
+def apply_autostart(on: bool) -> None:
+    if on:
+        if not autostart.inspect(CONTAINER):
+            raise Fail(f"the jump host has no container; run: {PROG} jump up")
+        autostart.check_systemd()
+    autostart.set_policy(autostart.project_containers(PROJECT), on)
+    if not on:
+        info(f"Autostart of the jump host: off ({PROG} jump autostart on)")
+        return
+    autostart.enable_service()
+    ok(f"jump host starts at login ({autostart.POLICY[True]})")
+
+
+def set_autostart(args) -> None:
+    RUN.mkdir(exist_ok=True)
+    configure()
+    on = args.state == "on"
+    apply_autostart(on)
+    autostart.record(ENV_FILE, on, f"{PROG} jump autostart")

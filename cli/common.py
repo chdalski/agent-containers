@@ -28,6 +28,10 @@ def info(message: str) -> None:
     print(message, flush=True)
 
 
+def warn(message: str) -> None:
+    print(f"WARNING: {message}", file=sys.stderr, flush=True)
+
+
 def interactive() -> bool:
     """Prompts only with a terminal; without one (e.g. from another
     script) the commands take their defaults."""

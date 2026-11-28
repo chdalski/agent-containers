@@ -24,6 +24,8 @@ SSH; check it before trying an alternative).
 ./agent-containers jump up|down              # jump host, once per host, start first
 ./agent-containers box new BOX_DIR           # create a box from template/box/ (asks)
 ./agent-containers box up|down [BOX_DIR]     # a box: sidecars, then dev
+./agent-containers jump autostart on|off     # start at login (podman-restart.service)
+./agent-containers box autostart on|off [BOX_DIR]
 experiments/sidecar-network.sh BOX_DIR       # reachability gVisor container <-> sidecar
 experiments/network-matrix.sh BOX_DIR        # published-port variants (evidence in findings.md)
 mise run lint                                # ruff check + format check, shellcheck, via hk
@@ -49,7 +51,7 @@ new` (defaults without a terminal) under a short path: a box's sockets in
 - `agent-containers` — the command line; Python 3.10+, standard library
   only, so it runs from the clone without installing anything
 - `cli/` — one module per command group (`box.py`, `jump.py`), shared
-  helpers in `common.py`, `podman.py`, `ssh.py`
+  helpers in `autostart.py`, `common.py`, `podman.py`, `ssh.py`
 - `platform/` — used directly by every box, never copied; see
   `platform/README.md` for the contract of `agent-containers-base`
   - `base/` — the base image; `dev/compose.yaml` — how a dev container starts
@@ -84,9 +86,13 @@ new` (defaults without a terminal) under a short path: a box's sockets in
   docker compose builds in its own BuildKit container, which cannot see
   Podman's local `agent-containers-base`.
 - Podman ignores a per-container runtime (`runtime:`, `HostConfig.Runtime`).
-  The runtime comes from the private Podman service the CLI starts; run
-  `podman` by hand on `dev` only with
-  `CONTAINERS_CONF_OVERRIDE=<box>/run/containers.conf`.
+  The runtime comes from the private Podman service the CLI starts. Its
+  containers.conf names the runsc wrapper by path, so the dev container
+  stores the path and plain `podman start` (podman-restart.service) finds
+  it; the name `runsc` stays defined only to replace older containers.
+- `podman update` on a gVisor container stores the change, then fails
+  ("cgroup cannot be nil"); the CLI checks the stored restart policy, not
+  the exit code.
 - gVisor needs `label=disable`; `podman cp` does not work into `dev`.
 - `podman inspect` shows `UsernsMode=private` even with `keep-id`; check the
   effect, not the field.

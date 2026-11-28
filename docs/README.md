@@ -99,7 +99,7 @@ Edit both files later as needed.
 | Box file | Content |
 |---|---|
 | `Dockerfile` | The dev image: `FROM localhost/agent-containers-base` plus tools |
-| `.env` | `DEV_HOSTNAME` (prompt name and name on `ssh-access`, unique per host), `REPO_URL`, `SIDECARS` |
+| `.env` | `DEV_HOSTNAME` (prompt name and name on `ssh-access`, unique per host), `REPO_URL`, `SIDECARS`, `AUTOSTART` |
 | `gitconfig` | The coding agent's Git identity and settings; read-only as `/etc/gitconfig` |
 | `sidecars/<name>/compose.yaml` | Sidecars, started when named in `SIDECARS` (see [platform/sidecars/README.md](../platform/sidecars/README.md)) |
 | `workspace/<name>/` | The coding agent's clone, `/workspace/<name>` in the container |
@@ -109,6 +109,38 @@ The box name is the directory name. Images (`<box>-dev`), Compose projects
 (`<box>-dev`, `<box>-sidecars`), volumes (`<box>-dev_home`,
 `<box>-dev_hostkeys`) and networks (`<box>-egress`, `<box>-services`) are
 named after it.
+
+### Autostart at login
+
+```sh
+agent-containers jump autostart on           # or off
+agent-containers box autostart on [BOX_DIR]  # or off
+```
+
+`podman-restart.service`, a user unit that comes with Podman, starts every
+container with the restart policy `unless-stopped` when you log in. When you
+log out, systemd ends your services and the containers with them.
+
+- **Off by default**, for the jump host and for every box.
+- **`on`** first checks that a plain `podman start` can run the box: `dev`
+  must have stored its runtime as a path (a box created before needs one
+  `box up`), the wrapper and `bin/runsc` must exist, and a systemd user
+  manager must answer. Then it sets `unless-stopped` on all containers of
+  the box (dev and sidecars) or on the jump host, without restarting them,
+  enables `podman-restart.service` and writes `AUTOSTART=yes` into the
+  `.env`.
+- **`off`** sets the policy `no` and writes `AUTOSTART=no`. The service stays
+  enabled; it starts nothing without a policy.
+- `box up` and `jump up` apply `AUTOSTART` to the containers they create.
+- SSH clients reach a box only through the jump host, so `box autostart on`
+  warns if the jump host stays off. Access through Podman works without it.
+- At login nothing checks the box (runtime, keep-id, login), and sidecars may
+  start after `dev`.
+- A container stopped by hand (`podman stop`) counts as stopped by the user
+  and stays off until it is started again.
+- Docker Compose's build container `buildx_buildkit_default`, created when
+  `jump up` builds the image, has its own `unless-stopped` and starts at
+  login too.
 
 ### SSH client and Orca
 
@@ -198,14 +230,17 @@ Host <box>-<host>
 1. Downloads gVisor into `bin/` of this repository if missing, and checks
    its checksum.
 2. Writes `run/runsc-rootless` (runsc with `--ignore-cgroups`) and
-   `run/containers.conf` (runsc as default runtime) in the box.
+   `run/containers.conf` in the box. It names the wrapper by its path as
+   default runtime: a container stores its runtime as given, and only a path
+   lets a later plain `podman start` find it. The name `runsc` stays defined
+   for containers created before, so the service can replace them.
 3. Writes `run/authorized_keys` from `ssh-add -L`.
 4. Clones `REPO_URL` into `workspace/<name>` if the clone is missing (see
    [Workspace](#workspace)).
 5. Builds `agent-containers-base` from `platform/base/`, then `<box>-dev`
    from the box's Dockerfile, with `podman build`.
 6. Starts two private Podman services with sockets in `run/`: one with crun
-   for the sidecars, one with runsc as default runtime for `dev`. Podman
+   for the sidecars, one with the runsc wrapper as default runtime for `dev`. Podman
    chooses the runtime per service, not per container.
 7. Creates `<box>-egress` and `<box>-services` (internal); stops if
    `ssh-access` is missing (the jump host must run first).
@@ -216,13 +251,15 @@ Host <box>-<host>
     in through the jump host the way a client does.
 11. Stops both Podman services. The containers keep running (conmon holds
     them).
+12. Sets the restart policy from `AUTOSTART` (see
+    [Autostart at login](#autostart-at-login)).
 
 `box down` stops `dev`, then the sidecars, then removes the box's networks.
 
 | `run/` file | Purpose |
 |---|---|
 | `authorized_keys` | Public keys from `ssh-add -L`, mounted read-only |
-| `containers.conf`, `runsc-rootless` | runsc as default runtime of the dev service |
+| `containers.conf`, `runsc-rootless` | The runsc wrapper as default runtime of the dev service; its path is stored in the dev container |
 | `podman-dev.sock`, `podman-sidecars.sock` | Sockets of the two Podman services, only while the command runs |
 | `sidecars.compose.yaml` | The sidecars chosen by `SIDECARS`, as `include` entries |
 | `known_hosts` | Host key of the dev container, for the login test of `box up` |
@@ -284,9 +321,13 @@ volume and wins over it.
 
 ## Working with Podman by hand
 
-- `podman` on a box's `dev` container (`exec`, `start`, `inspect`) needs
-  `CONTAINERS_CONF_OVERRIDE=<box>/run/containers.conf`; without it Podman
-  does not know runsc and prints "OCI Runtime runsc is in use …".
+- `podman exec`, `start`, `inspect` and `logs` on a box's `dev` container
+  work without settings: it stored the path of its runtime. Creating a runsc
+  container by hand needs
+  `CONTAINERS_CONF_OVERRIDE=<box>/run/containers.conf`.
+- `podman update` on `dev` stores its change (e.g. `--restart`) and then
+  fails with "cgroup cannot be nil": rootless runsc has no cgroups to
+  update. Check the result with `podman inspect`.
 - A `podman run` with runsc also needs `--security-opt label=disable`.
 - `podman cp` into `dev` does not work (the file system is inside gVisor);
   write files with `podman exec -i … sh -c 'cat > …'`.
