@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tries every network option for rootless Podman + gVisor and reports
 # whether sshd answers via 127.0.0.1 and via this host's LAN address.
-# Needs the image from ./agent-containers box up (agent-containers-base).
+# Needs the image from ./agent-containers box up (agent-containers-base:ubuntu-26.04).
 #
 # Each case runs a short-lived container with the port on all addresses;
 # firewalld guards it as usual. A LAN test from this host only proves the
@@ -17,7 +17,7 @@ CONTAINERS_CONF_OVERRIDE="$(mktemp -t runsc-conf.XXXXXX)"
 export CONTAINERS_CONF_OVERRIDE
 printf '[engine]\nruntime = "%s"\n' "$RUNTIME" > "$CONTAINERS_CONF_OVERRIDE"
 trap 'rm -f "$CONTAINERS_CONF_OVERRIDE"' EXIT
-IMAGE=agent-containers-base
+IMAGE=localhost/agent-containers-base:ubuntu-26.04
 PORT=2230
 LAN_IP="$(ip -4 route get 1.1.1.1 | awk '{for (i = 1; i <= NF; i++) if ($i == "src") print $(i + 1)}')"
 

@@ -6,7 +6,7 @@
 # keep-id and the agent-containers-ssh-access network. Removes everything at the end.
 #
 # Needs: the jump host running (agent-containers jump up), the image
-# agent-containers-base, bin/runsc, a key in the ssh-agent.
+# agent-containers-base:ubuntu-26.04, bin/runsc, a key in the ssh-agent.
 #
 # Reports per question:
 #   runtime    dev runs under gVisor, started by systemd through plain podman
@@ -78,17 +78,17 @@ $DEPENDENCY=acq-db.service
 After=acq-db.service
 
 [Container]
-Image=localhost/agent-containers-base
+Image=localhost/agent-containers-base:ubuntu-26.04
 ContainerName=acq-dev
 HostName=acq-dev
 # Plain podman honours --runtime per container; only the Compose API ignores it.
 GlobalArgs=--runtime=$WORK/runsc-rootless
 SecurityLabelDisable=true
-UserNS=keep-id
+UserNS=keep-id:uid=1000,gid=1000
 User=0
 Volume=acq-dev-hostkeys:/etc/ssh/hostkeys
 Volume=$WORK/workspace:/workspace
-Volume=$WORK/authorized_keys:/etc/ssh/authorized_keys/ubuntu:ro
+Volume=$WORK/authorized_keys:/etc/ssh/authorized_keys/box-user:ro
 Network=acq-services.network
 Network=agent-containers-ssh-access
 NetworkAlias=acq-dev
@@ -150,11 +150,11 @@ login=""
 for _ in $(seq 20); do
   login="$(ssh -n "${opts[@]}" \
     -o ProxyCommand="ssh ${opts[*]} -W %h:%p -p $jport jump@127.0.0.1" \
-    ubuntu@acq-dev hostname 2>/dev/null)" && break
+    box-user@acq-dev hostname 2>/dev/null)" && break
   sleep 1
 done
 if [ "$login" = acq-dev ]; then
-  result login "OK: ssh -J jump@127.0.0.1:$jport ubuntu@acq-dev"
+  result login "OK: ssh -J jump@127.0.0.1:$jport box-user@acq-dev"
 else
   result login "FAIL: no SSH login through the jump host"
 fi

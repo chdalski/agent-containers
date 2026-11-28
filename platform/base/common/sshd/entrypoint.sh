@@ -12,8 +12,8 @@ fi
 # a recursive chown of a full home takes a while.
 chown root:root /etc/ssh/hostkeys/ssh_host_ed25519_key*
 chmod 600 /etc/ssh/hostkeys/ssh_host_ed25519_key
-if [ "$(stat -c %u /home/ubuntu)" != 1000 ]; then
-  chown -R ubuntu:ubuntu /home/ubuntu
+if [ "$(stat -c %u /home/box-user)" != 1000 ]; then
+  chown -R box-user:box-user /home/box-user
 fi
 
 mkdir -p /run/sshd

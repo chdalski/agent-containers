@@ -10,7 +10,7 @@ under gVisor (`runsc`), run by rootless Podman as systemd units (Quadlet),
 plus optional sidecar containers (crun) for test services. This repository holds the platform
 (used directly, never copied) and the template for new boxes. Boxes live
 outside it (e.g. `~/boxes/<name>/`) and hold their Dockerfile (FROM
-`agent-containers-base`), settings, sidecars and the coding agent's clone.
+`agent-containers-base:<distribution>-<version>`), settings, sidecars and the coding agent's clone.
 Clients such as Orca reach the dev container over SSH through a per-host
 jump host.
 
@@ -59,7 +59,8 @@ and `journalctl --user -u …` show the units. A throwaway box comes from
   `common.py`, `ssh.py`
 - `platform/` — used directly by every box, never copied; see
   `platform/README.md` for the contract of `agent-containers-base`
-  - `base/` — the base image; `dev/` — unit templates of a box (dev, networks)
+  - `base/` — `common/` files and one folder per base distribution (`ubuntu/`);
+    `dev/` — unit templates of a box (dev, networks)
   - `jump/` — jump host image and units (crun); `sidecars/README.md` — rules
     for sidecars
 - `experiments/` — tests of the substrate, not of this code; their results

@@ -7,6 +7,8 @@ from pathlib import Path
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 PROG = "agent-containers"
+# The user in every dev container, uid 1000 on every base (platform/README.md).
+BOX_USER = "box-user"
 
 
 class Fail(Exception):
@@ -79,12 +81,25 @@ def run(
     return result.stdout if capture else result
 
 
-def build_image(tag: str, context: Path) -> None:
+def build_image(
+    tag: str,
+    context: Path,
+    dockerfile: Path | None = None,
+    build_args: dict | None = None,
+) -> None:
     """podman build, quiet unless it fails: a build step's messages on
     stderr (e.g. chpasswd's "password … changed") say nothing when it
     works, and all of it is needed when it does not."""
     result = subprocess.run(
-        ["podman", "build", "-t", tag, str(context)],
+        [
+            "podman",
+            "build",
+            "-t",
+            tag,
+            *(["-f", str(dockerfile)] if dockerfile else []),
+            *[f"--build-arg={k}={v}" for k, v in (build_args or {}).items()],
+            str(context),
+        ],
         env=host_env(),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,

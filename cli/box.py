@@ -11,7 +11,8 @@ with rootless Podman and systemd (Quadlet).
 
 BOX_DIR defaults to the current directory. A box is a directory outside
 this repository:
-  Dockerfile   the dev image: FROM agent-containers-base + project tools
+  Dockerfile   the dev image: FROM agent-containers-base:<distro>-<version>
+               + project tools
   .env         DEV_HOSTNAME, REPO_URL, SIDECARS, AUTOSTART
                (see template/box/.env.example)
   gitconfig    the coding agent's Git identity, mounted as /etc/gitconfig
@@ -38,6 +39,7 @@ from pathlib import Path
 from . import autostart, quadlet
 from . import jump as jump_host
 from .common import (
+    BOX_USER,
     PROG,
     REPO_DIR,
     Fail,
@@ -64,6 +66,12 @@ GVISOR_URL = (
 # The hostname is also the name on the jump host's network and in ssh_config.
 HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?")
 IMAGE_LINE = re.compile(r"^Image=(\S+)", re.MULTILINE)
+BASES = REPO_DIR / "platform" / "base"
+# FROM [localhost/]agent-containers-base[:<distro>-<version>] in a box's Dockerfile.
+BASE_FROM = re.compile(
+    r"^\s*FROM\s+(?:localhost/)?agent-containers-base(?::([a-z]+)-(\S+))?(\s|$)",
+    re.MULTILINE | re.IGNORECASE,
+)
 VOLUME_LINE = re.compile(r"^Volume=([^:\s]+):", re.MULTILINE)
 
 
@@ -259,11 +267,26 @@ def clone_workspace(box: Box) -> None:
 
 
 def build_images(box: Box) -> None:
-    """The platform image, then the box's image on top of it. Podman's
-    cache makes an unchanged build cheap."""
-    build_image("agent-containers-base", REPO_DIR / "platform" / "base")
+    """The base the box's FROM line names, then the box's image on top of
+    it. The tag <distro>-<version> names the folder in platform/base/ and
+    the release passed as VERSION. Podman's cache makes an unchanged build
+    cheap."""
+    bases = []
+    for distro, version, _ in BASE_FROM.findall((box.dir / "Dockerfile").read_text()):
+        if not distro:
+            raise Fail(
+                f"{box.dir}/Dockerfile: FROM agent-containers-base needs a tag "
+                "naming the base, e.g. FROM localhost/agent-containers-base:ubuntu-26.04",
+                2,
+            )
+        if not (BASES / distro / "Dockerfile").is_file():
+            known = ", ".join(sorted(p.parent.name for p in BASES.glob("*/Dockerfile")))
+            raise Fail(f"no base '{distro}' in {BASES} (there are: {known})", 2)
+        tag = f"localhost/agent-containers-base:{distro}-{version}"
+        build_image(tag, BASES, BASES / distro / "Dockerfile", {"VERSION": version})
+        bases.append(tag)
     build_image(box.image, box.dir)
-    ok(f"images agent-containers-base and {box.image} built")
+    ok(f"images {' '.join(bases + [box.image])} built")
 
 
 def pull_sidecar_images(box: Box) -> None:
@@ -324,7 +347,7 @@ def test_login(box: Box) -> None:
     name = box.hostname
     opts = client_options(box.run / "known_hosts")
     proxy = shlex.join(["ssh", *opts, "-W", "%h:%p", "-p", jport, f"jump@{jhost}"])
-    info(f"Testing: ssh -J jump@{jhost}:{jport} ubuntu@{name}")
+    info(f"Testing: ssh -J jump@{jhost}:{jport} {BOX_USER}@{name}")
     for _ in range(20):
         if (
             subprocess.run(
@@ -334,7 +357,7 @@ def test_login(box: Box) -> None:
                     *opts,
                     "-o",
                     f"ProxyCommand={proxy}",
-                    f"ubuntu@{name}",
+                    f"{BOX_USER}@{name}",
                     "dmesg | head -1; hostname",
                 ],
                 check=False,
@@ -345,7 +368,7 @@ def test_login(box: Box) -> None:
                 f"box {box.name}: SSH login through the jump host works (tested via {jhost}:{jport})"
             )
             info(
-                f"    ssh_config: HostName {name}, User ubuntu, ProxyJump to the jump host on port {jport}"
+                f"    ssh_config: HostName {name}, User {BOX_USER}, ProxyJump to the jump host on port {jport}"
             )
             if jbind == "0.0.0.0":
                 info(

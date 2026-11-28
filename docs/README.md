@@ -27,16 +27,23 @@ not touch.
 ### The dev image of a box
 
 ```
-platform/base/      →  agent-containers-base   platform part; updated with this repository
-<box>/Dockerfile    →  agent-containers-<box>-dev   FROM agent-containers-base + the project's tools
-                    →  container agent-containers-<box>-dev, with the box's .env, gitconfig, workspace/
+platform/base/ubuntu/  →  agent-containers-base:ubuntu-<version>   platform part; updated with this repository
+<box>/Dockerfile       →  agent-containers-<box>-dev   FROM agent-containers-base:ubuntu-26.04 + the project's tools
+                       →  container agent-containers-<box>-dev, with the box's .env, gitconfig, workspace/
 ```
 
-`agent-containers-base` holds what agent-containers relies on (its contract is in
+The base holds what agent-containers relies on (its contract is in
 [platform/README.md](../platform/README.md)). The box's Dockerfile adds the
 project's tools and is free to change. Install tools system-wide
-(`/usr/local`, `/opt`), not into `/home/ubuntu`: the home is a volume, and
+(`/usr/local`, `/opt`), not into `/home/box-user`: the home is a volume, and
 once it exists it hides what the image puts there.
+
+The box chooses its base in its `FROM` line:
+`localhost/agent-containers-base:<distribution>-<version>`. The distribution
+is a folder in `platform/base/` (today `ubuntu`); the version is passed to
+its Dockerfile as `VERSION`, e.g. `ubuntu-24.04` builds on `ubuntu:24.04`.
+`box up` builds the base the `FROM` line names and tags it so. A version
+works if the base's Dockerfile does on it.
 
 ### Containers and networks
 
@@ -45,7 +52,7 @@ Host
 │  JUMP_BIND:JUMP_PORT ── rootlessport ──► jump (crun): key login for user jump, forwarding only
 │
 ├── network agent-containers-ssh-access (owned by jump): jump and the dev containers of all boxes
-│     └── ssh -J jump@<host>:<port> ubuntu@<DEV_HOSTNAME>
+│     └── ssh -J jump@<host>:<port> box-user@<DEV_HOSTNAME>
 ├── network agent-containers-<box>-egress (bridge, internet): the box's dev container
 └── network agent-containers-<box>-services (internal, no internet): dev and the box's sidecars
 ```
@@ -100,7 +107,7 @@ Edit both files later as needed.
 
 | Box file | Content |
 |---|---|
-| `Dockerfile` | The dev image: `FROM localhost/agent-containers-base` plus tools |
+| `Dockerfile` | The dev image: `FROM localhost/agent-containers-base:ubuntu-26.04` plus tools |
 | `.env` | `DEV_HOSTNAME` (prompt name and network name for the jump host, unique per host), `REPO_URL`, `SIDECARS`, `AUTOSTART` |
 | `gitconfig` | The coding agent's Git identity and settings; read-only as `/etc/gitconfig` |
 | `sidecars/<name>/<name>.container` | Sidecars as Quadlet units, started when named in `SIDECARS` (see [platform/sidecars/README.md](../platform/sidecars/README.md)) |
@@ -146,7 +153,7 @@ Match originalhost devgw
 
 Host myproject
   HostName myproject                 # DEV_HOSTNAME of the box
-  User ubuntu
+  User box-user
   ProxyJump devgw
   ForwardAgent yes
 ```
@@ -201,7 +208,7 @@ Match originalhost devgw-<host>
 
 Host <box>-<host>
   HostName <box>-<host>
-  User ubuntu
+  User box-user
   ProxyJump devgw-<host>
   ForwardAgent yes
 ```
@@ -225,9 +232,10 @@ Host <box>-<host>
 3. Writes `run/authorized_keys` from `ssh-add -L`.
 4. Clones `REPO_URL` into `workspace/<name>` if the clone is missing (see
    [Workspace](#workspace)).
-5. Builds `agent-containers-base` from `platform/base/`, then
-   `agent-containers-<box>-dev` from the box's Dockerfile, with `podman
-   build`, and pulls missing sidecar images.
+5. Builds the base its `FROM` line names (`platform/base/<distribution>/`
+   with `VERSION`), then `agent-containers-<box>-dev` from the box's
+   Dockerfile, with `podman build`, and pulls missing sidecar images. Build
+   output shows only when a build fails.
 6. Stops if `agent-containers-ssh-access` is missing (the jump host must run
    first).
 7. Writes the box's units (see [Units](#units)) and runs `systemctl --user
@@ -298,9 +306,10 @@ and edited locally, and is safe from `podman volume prune`.
   on the host; if you must run git there, use
   `git -c core.fsmonitor= -c core.hooksPath=/dev/null`; build and test only
   in the container.
-- **Owners:** the container runs with `keep-id`. The host user is uid 1000
-  inside (`ubuntu`), so the workspace belongs to `ubuntu` in the container
-  and everything `ubuntu` creates belongs to the host user. Root in the
+- **Owners:** the container runs with `keep-id:uid=1000,gid=1000`. The host
+  user, whatever its own uid, is uid 1000 inside (`box-user`), so the
+  workspace belongs to `box-user` in the container and everything
+  `box-user` creates belongs to the host user. Root in the
   container is a subuid: what root creates in a bind mount does not belong
   to the host user.
 - **A clone of your own** for host work is separate from the box's clone;
@@ -310,7 +319,7 @@ and edited locally, and is safe from `podman volume prune`.
 
 | Volume | Content |
 |---|---|
-| `agent-containers-<box>-home` | `/home/ubuntu`: Orca's server and worktrees (`~/orca/workspaces`), dotfiles, logins |
+| `agent-containers-<box>-home` | `/home/box-user`: Orca's server and worktrees (`~/orca/workspaces`), dotfiles, logins |
 | `agent-containers-<box>-hostkeys` | sshd's host key, created once; a new one means a new fingerprint |
 
 Volumes survive `down` and every restart: Quadlet creates the container anew
@@ -385,5 +394,5 @@ experiments/quadlet.sh                  # a throwaway box as Quadlet units (syst
 ```
 
 The first two need a box that was started once (for its
-`run/runsc-rootless`) and the image `agent-containers-base`;
+`run/runsc-rootless`) and the image `agent-containers-base:ubuntu-26.04`;
 `quadlet.sh` needs the jump host.

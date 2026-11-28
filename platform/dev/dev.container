@@ -16,7 +16,7 @@ After=${SIDECAR_SERVICES}
 Image=localhost/agent-containers-${BOX_NAME}-dev
 Pull=never
 ContainerName=agent-containers-${BOX_NAME}-dev
-# Shown in the prompt (ubuntu@<name>) and the name the jump host connects to.
+# Shown in the prompt (box-user@<name>) and the name the jump host connects to.
 HostName=${DEV_HOSTNAME}
 # gVisor for this container only. The wrapper adds --ignore-cgroups:
 # rootless, runsc cannot create cgroups ("systemd error: Access denied").
@@ -24,21 +24,22 @@ GlobalArgs=--runtime=${RUNTIME}
 # gVisor does not support SELinux process labels ("SELinux is not
 # supported").
 SecurityLabelDisable=true
-# keep-id maps the host user to uid 1000 (the container's user), so the
-# bind-mounted workspace belongs to that user inside and every file it
-# creates belongs to the host user outside. podman inspect shows UsernsMode
-# "private" even so; agent-containers checks the effect.
-UserNS=keep-id
+# keep-id maps the host user to uid 1000 (box-user, the same on every
+# base), whatever the host user's own uid, so the bind-mounted workspace
+# belongs to box-user inside and every file it creates belongs to the host
+# user outside. podman inspect shows UsernsMode "private" even so;
+# agent-containers checks the effect.
+UserNS=keep-id:uid=1000,gid=1000
 # keep-id starts the container as uid 1000; sshd needs root.
 User=0
 Volume=agent-containers-${BOX_NAME}-hostkeys:/etc/ssh/hostkeys
 # Home (Orca's server and worktrees, dotfiles, logins); it survives
 # restarts, not `podman volume prune`.
-Volume=agent-containers-${BOX_NAME}-home:/home/ubuntu
+Volume=agent-containers-${BOX_NAME}-home:/home/box-user
 # The coding agent's clone lives in the box on the host; agent-containers
 # clones it there once with the host's key.
 Volume=${BOX_DIR}/workspace:/workspace
-Volume=${BOX_DIR}/run/authorized_keys:/etc/ssh/authorized_keys/ubuntu:ro
+Volume=${BOX_DIR}/run/authorized_keys:/etc/ssh/authorized_keys/box-user:ro
 Volume=${BOX_DIR}/gitconfig:/etc/gitconfig:ro
 Network=${EGRESS_NETWORK}
 Network=${SERVICES_NETWORK}

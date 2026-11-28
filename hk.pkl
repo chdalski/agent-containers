@@ -8,7 +8,7 @@ local linters = new Mapping<String, Step> {
   ["ruff_format"] = Builtins.ruff_format
   ["shellcheck"] = (Builtins.shellcheck) {
     // sshrc has neither a suffix nor a shebang: sshd reads it with sh.
-    match_any = super.match_any + List(new FileSelector { glob = List("platform/base/sshd/sshrc") })
+    match_any = super.match_any + List(new FileSelector { glob = List("platform/base/common/sshd/sshrc") })
   }
 }
 

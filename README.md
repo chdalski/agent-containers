@@ -15,7 +15,7 @@ Sandboxed dev environments for coding agents, reachable over SSH.
   `podman volume prune`.
 - **Platform and boxes:** this repository holds the platform and a box
   template. A box is a directory outside it with its own Dockerfile
-  (`FROM agent-containers-base`), settings, sidecars and workspace. The
+  (`FROM agent-containers-base:ubuntu-26.04`), settings, sidecars and workspace. The
   platform is used, not copied, so `git pull` updates every box.
 
 ## Requirements
@@ -46,7 +46,7 @@ Match originalhost devgw
 
 Host myproject
   HostName myproject          # DEV_HOSTNAME
-  User ubuntu
+  User box-user
   ProxyJump devgw
   ForwardAgent yes
 ```
