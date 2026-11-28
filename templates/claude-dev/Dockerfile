@@ -1,4 +1,4 @@
-# claude-dev: fish with starship in terminals, mise for project tools.
+# claude-dev: Claude Code, fish with starship in terminals, mise for project tools.
 #
 # The dev container image of this box. It is yours: add what the project
 # needs. The platform (sshd, user box-user with uid 1000, entrypoint,
@@ -25,11 +25,24 @@ RUN apt-get update \
 RUN curl -fsSL https://starship.rs/install.sh | sh -s -- --yes --bin-dir /usr/local/bin \
     && curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh
 
-# fish: starship and mise in every interactive shell.
+# Claude Code, installed for box-user into its home (~/.local/bin/claude),
+# where it updates itself. The home is a volume, and Podman copies the
+# image's home into it only when the volume is new: a box gets Claude Code
+# from this step on its first start, not after an image change. To add it
+# to an existing box, recreate its home (box remove, box up) or run the
+# installer in the box.
+USER box-user
+RUN curl -fsSL https://claude.ai/install.sh | bash
+USER root
+
+# fish: starship and mise in every interactive shell, and ~/.local/bin on
+# PATH (claude). bash execs fish from /etc/bash.bashrc, which /etc/profile
+# reads before /etc/profile.d/ and ~/.profile, so fish gets neither.
 RUN mkdir -p /etc/fish/conf.d \
     && printf '%s\n' 'if status is-interactive' '    starship init fish | source' 'end' \
        > /etc/fish/conf.d/starship.fish \
-    && printf '%s\n' 'mise activate fish | source' > /etc/fish/conf.d/mise.fish
+    && printf '%s\n' 'mise activate fish | source' > /etc/fish/conf.d/mise.fish \
+    && printf '%s\n' 'fish_add_path -g $HOME/.local/bin' > /etc/fish/conf.d/local-bin.fish
 
 # bash: mise's tools on PATH for login shells, e.g. commands over SSH.
 RUN printf '%s\n' 'eval "$(mise activate bash --shims)"' > /etc/profile.d/mise.sh

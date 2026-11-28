@@ -111,11 +111,16 @@ defaults. Edit both files later as needed.
 |---|---|
 | `minimal` | Ubuntu 26.04 with common command-line tools |
 | `postgres` | `minimal` plus a Postgres sidecar (`SIDECARS=postgres`), the example of a test service |
-| `claude-dev` | fish with starship in terminals, mise for project tools (in the home volume, so they survive rebuilds) |
+| `claude-dev` | Claude Code (in the home of `box-user`, where it updates itself), fish with starship in terminals, mise for project tools (in the home volume, so they survive rebuilds) |
 
 A template is a folder in `templates/` with a `Dockerfile` (its first
 comment line is the description `box templates` shows), optionally
 `sidecars/` and a `defaults.env` that presets values of `.env`.
+
+What a template installs into the home reaches a box only when its home
+volume is new: Podman copies the image's home into a volume on first use
+only. An existing box gets Claude Code from `claude-dev` after `box remove`
+and `box up`, or by running its installer in the box.
 
 In `claude-dev` the login shell stays bash and interactive terminals switch
 to fish: commands over SSH (`ssh box 'cmd'`), Orca's installer and scripts
