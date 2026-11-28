@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 REPO_DIR = Path(__file__).resolve().parent.parent
@@ -89,7 +90,11 @@ def build_image(
 ) -> None:
     """podman build, quiet unless it fails: a build step's messages on
     stderr (e.g. chpasswd's "password … changed") say nothing when it
-    works, and all of it is needed when it does not."""
+    works, and all of it is needed when it does not. A line before and
+    after, because a first build or a changed Dockerfile can take minutes
+    with no other sign of progress."""
+    info(f"Building {tag} (a first build or a changed Dockerfile can take minutes)")
+    started = time.monotonic()
     result = subprocess.run(
         [
             "podman",
@@ -109,6 +114,8 @@ def build_image(
     if result.returncode != 0:
         print(result.stdout, file=sys.stderr, end="")
         raise Fail(f"podman build of {tag} failed (exit {result.returncode})")
+    seconds = round(time.monotonic() - started)
+    ok(f"{tag} built in {seconds // 60}m {seconds % 60:02d}s")
 
 
 def succeeds(cmd: list, *, env: dict | None = None) -> bool:

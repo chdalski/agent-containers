@@ -320,7 +320,6 @@ def build_images(box: Box) -> None:
     it. The tag <distro>-<version> names the folder in platform/base/ and
     the release passed as VERSION. Podman's cache makes an unchanged build
     cheap."""
-    bases = []
     for distro, version, _ in BASE_FROM.findall((box.dir / "Dockerfile").read_text()):
         if not distro:
             raise Fail(
@@ -333,9 +332,7 @@ def build_images(box: Box) -> None:
             raise Fail(f"no base '{distro}' in {BASES} (there are: {known})", 2)
         tag = f"localhost/agent-containers-base:{distro}-{version}"
         build_image(tag, BASES, BASES / distro / "Dockerfile", {"VERSION": version})
-        bases.append(tag)
     build_image(box.image, box.dir)
-    ok(f"images {' '.join(bases + [box.image])} built")
 
 
 def pull_sidecar_images(box: Box) -> None:
