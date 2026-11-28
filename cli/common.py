@@ -89,8 +89,8 @@ def succeeds(cmd: list, *, env: dict | None = None) -> bool:
 
 
 def read_env_file(path: Path) -> dict:
-    """KEY=VALUE lines of a Compose .env file; the last one wins, as in
-    Compose. Values are taken as written."""
+    """KEY=VALUE lines of an .env file; the last one wins. Values are taken
+    as written."""
     values = {}
     for line in path.read_text().splitlines():
         if line.startswith("#") or "=" not in line:

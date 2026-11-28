@@ -20,9 +20,9 @@ Sandboxed dev environments for coding agents, reachable over SSH.
 
 ## Requirements
 
-Linux with rootless Podman (cgroup v2), Docker Compose v2 as the Compose
-provider, OpenSSH with an ssh-agent, Python 3.10 or newer, `git`, `curl`, `zstd`. gVisor is
-downloaded on first start.
+Linux with systemd and rootless Podman 5 or newer (cgroup v2, Quadlet),
+OpenSSH with an ssh-agent, Python 3.10 or newer, `git`, `curl`, `zstd`.
+gVisor is downloaded on first start.
 
 ## Quick start
 

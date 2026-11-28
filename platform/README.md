@@ -7,8 +7,8 @@ a box. A `git pull` updates the platform for every box at its next start.
 | Part | What it does |
 |---|---|
 | `base/` | Builds `agent-containers-base`, the image every box's Dockerfile starts `FROM` |
-| `dev/compose.yaml` | How a box's dev container starts: gVisor, keep-id, mounts, networks |
-| `jump/` | The jump host: one per host, the only SSH port for all boxes |
+| `dev/` | Unit templates of a box: `dev.container` (gVisor, keep-id, mounts, networks) and its two networks |
+| `jump/` | The jump host: image and unit templates; one per host, the only SSH port for all boxes |
 | `sidecars/README.md` | Rules for the sidecars of a box |
 
 ## The contract of agent-containers-base

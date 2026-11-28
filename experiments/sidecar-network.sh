@@ -10,14 +10,19 @@
 
 set -uo pipefail
 
-# The runsc config of any box that was started once.
+# The runsc wrapper of any box that was started once, as default runtime
+# of every podman call in this script (the sidecar asks for crun itself).
 BOX_DIR="$(cd "${1:?usage: $0 BOX_DIR}" && pwd)"
-export CONTAINERS_CONF_OVERRIDE="$BOX_DIR/run/containers.conf"
+RUNTIME="$BOX_DIR/run/runsc-rootless"
+CONTAINERS_CONF_OVERRIDE="$(mktemp -t runsc-conf.XXXXXX)"
+export CONTAINERS_CONF_OVERRIDE
+printf '[engine]\nruntime = "%s"\n' "$RUNTIME" > "$CONTAINERS_CONF_OVERRIDE"
+trap 'rm -f "$CONTAINERS_CONF_OVERRIDE"' EXIT
 IMAGE=agent-containers-base
 NET=sidecar-test
 PORT=2240
 
-[ -f "$CONTAINERS_CONF_OVERRIDE" ] || { echo "Run ./agent-containers box up BOX_DIR first" >&2; exit 1; }
+[ -x "$RUNTIME" ] || { echo "Run ./agent-containers box up BOX_DIR first" >&2; exit 1; }
 
 SIDECAR_CMD='mkdir -p /etc/ssh/hostkeys /run/sshd
 ssh-keygen -q -t ed25519 -N "" -f /etc/ssh/hostkeys/ssh_host_ed25519_key

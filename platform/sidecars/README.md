@@ -1,40 +1,46 @@
 # Sidecars
 
-Containers beside the dev container that run WITHOUT gVisor (crun).
-agent-containers starts them through their own Podman service,
-before the dev container. The dev container reaches them only over the
-network; it has no container API, so nothing in it can start containers
-outside gVisor.
+Containers beside the dev container that run WITHOUT gVisor (crun). The dev
+container reaches them only over the network; it has no container API, so
+nothing in it can start containers outside gVisor.
 
 ## One folder per sidecar
 
 Sidecars belong to a box, not to this repository: `<box>/sidecars/<name>/`
-holds `compose.yaml` plus any files the sidecar needs (Dockerfile, seeds,
-config). `template/sidecars/example/` shows the pattern. agent-containers loads
-each folder through Compose `include`, so relative paths in a sidecar's
-compose.yaml resolve against its own folder.
+holds `<name>.container`, a Quadlet unit (see `podman-systemd.unit(5)`),
+plus any files the sidecar needs (seeds, config).
+`template/box/sidecars/postgres/` shows the pattern.
 
 - A sidecar runs when named in `SIDECARS` in `.env`, e.g.
-  `SIDECARS=example`. SSH access is not a sidecar: the host's jump host
+  `SIDECARS=postgres`. SSH access is not a sidecar: the host's jump host
   (platform/jump/) provides it.
+- agent-containers installs the file as
+  `agent-containers-<box>-<name>.container` next to the box's other units and
+  fills in these values; other text stays as written:
+
+| Value | Content |
+|---|---|
+| `${BOX_NAME}` | the box name, e.g. for `ContainerName=agent-containers-${BOX_NAME}-<name>` |
+| `${BOX_DIR}` | the box directory, for files of the sidecar: `Volume=${BOX_DIR}/sidecars/<name>/seed.sql:…` (relative paths would point into the unit directory) |
+| `${SERVICES_NETWORK}` | the box's internal network unit, for `Network=` |
+
+- `NetworkAlias=` sets the name dev uses, e.g. `postgres`.
+- With a `HealthCmd=` and `Notify=healthy`, dev starts only after the sidecar
+  is healthy. Without them dev starts once the container runs.
+- dev wants the sidecars (`Wants=`), so restarting a sidecar leaves dev
+  running.
+- Leave out `[Install]`: dev pulls its sidecars in, also at login.
+- agent-containers pulls the image of every `Image=` line before it starts
+  the units.
 
 ## Networks
 
-Created per box by agent-containers; declare them `external: true` with
-these names (`BOX_NAME` is set by agent-containers):
+Created per box from `platform/dev/`:
 
 | Network | Name | Who | Internet |
 |---|---|---|---|
-| egress | `${BOX_NAME}-egress` | dev | yes |
-| services | `${BOX_NAME}-services` | dev, sidecars of the box | no (internal) |
+| egress | `agent-containers-<box>-egress` | dev | yes |
+| services | `agent-containers-<box>-services` | dev, sidecars of the box | no (internal) |
 
-Sidecars join `services` only, so they reach nothing outside.
-
-## oom_score_adj: 200 in every sidecar
-
-docker compose sends `OomScoreAdj: 0`. Rootless Podman starts the container
-at 200 anyway but runs each exec at 0, which crun 1.31 refuses ("write to
-/proc/self/oom_score_adj: Permission denied"). Healthchecks are execs, so
-they all fail and `up --wait` reports the sidecar unhealthy. Podman issue
-#30245, fixed in PR 30243; drop the setting once the installed Podman has
-the fix.
+Sidecars join `services` only (`Network=${SERVICES_NETWORK}`), so they reach
+nothing outside.

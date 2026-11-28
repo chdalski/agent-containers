@@ -30,8 +30,10 @@ Compose 5.8 as Compose provider, OpenSSH 10.2 in the container, on Fedora 45
 - `HostConfig.Runtime` over the Docker-compatible API is ignored as well
   (tested with `crun` and `runsc`; both ran on the service's default).
 - → A Podman service starts all its containers with its default runtime.
-  agent-containers runs a private service with runsc as default for `dev` and
-  another with crun for the sidecars, and checks the runtime after start.
+  With Compose, a box needed a private service with runsc as default for
+  `dev` and another with crun for the sidecars. agent-containers now runs
+  boxes as Quadlet units, where plain `podman run --runtime` chooses the
+  runtime per container (see [A box as Quadlet units](#a-box-as-quadlet-units)).
 - A container stores its runtime as containers.conf gives it: a name
   (`runtime = "runsc"`) or a full path. A later plain `podman start` without
   that containers.conf resolves a name only through the user's own
@@ -48,12 +50,13 @@ Compose 5.8 as Compose provider, OpenSSH 10.2 in the container, on Fedora 45
 - A Podman service whose containers.conf no longer defines the name runsc
   cannot stop or replace a container that stored that name; `compose up
   --force-recreate` then fails and can leave the new container under a
-  temporary name. → agent-containers keeps the name defined next to the
-  path.
+  temporary name. → agent-containers defines the name once when it removes
+  such containers of the Compose setup (`cli/legacy.py`).
 - `podman update --restart=…` on a running gVisor container stores the
   policy and does not restart it, but exits 125: Podman then runs `runsc
   update --resources`, which fails rootless ("cgroup cannot be nil"). On
-  crun containers it exits 0. → agent-containers reads the policy back.
+  crun containers it exits 0. The Compose setup read the policy back; the
+  Quadlet setup uses no restart policy.
 
 ## Publishing a port to a gVisor container
 
@@ -130,8 +133,8 @@ Container with `--memory 512m --cpus 2`, then 900 MB allocated inside:
 - The guest does not see that limit: tools size themselves to the host
   (e.g. one build job per host CPU), and hitting the memory limit kills the
   whole sandbox (sshd, Orca's server, all agents), not one process.
-- → `dev` runs without limits for now. Sidecars (crun) take `cpus` and
-  `mem_limit` from Compose as usual.
+- → `dev` runs without limits for now. Sidecars (crun) take limits from
+  their unit as usual.
 
 ## User namespaces and bind mounts
 
@@ -141,7 +144,8 @@ Container with `--memory 512m --cpus 2`, then 900 MB allocated inside:
 | `--userns=keep-id` | owned by uid 1000 | yes | host user |
 | idmap mount (`:idmap`) | owned by root | no | – |
 
-- keep-id works under gVisor and through Compose (`userns_mode: keep-id`).
+- keep-id works under gVisor, through Compose (`userns_mode: keep-id`) and
+  through Quadlet (`UserNS=keep-id`).
 - keep-id starts the container as uid 1000; sshd needs `user: "0"`.
 - Root in the container is a subuid; what it creates in a bind mount is not
   the host user's.
@@ -162,18 +166,22 @@ Container with `--memory 512m --cpus 2`, then 900 MB allocated inside:
 
 ## Compose with Podman
 
+agent-containers used Compose until it moved to Quadlet; the arrows say what
+the Compose setup did.
+
 - **Healthchecks fail through Compose** with Podman 6.2.0 and crun 1.31.
   Compose sends `OomScoreAdj: 0`; rootless Podman starts the container at
   200 but runs each exec at 0, which crun 1.31 refuses ("write to
   `/proc/self/oom_score_adj`: Permission denied"). Healthchecks are execs:
   all fail with empty output, `up --wait` reports unhealthy. A
   `podman healthcheck run` from a shell succeeds, which hides the cause.
-  Podman issue #30245, fixed in PR 30243. → every sidecar sets
-  `oom_score_adj: 200`.
+  Podman issue #30245, fixed in PR 30243. → every sidecar set
+  `oom_score_adj: 200`. Without Compose it is not needed: a Quadlet sidecar
+  with the same healthcheck became healthy with `OomScoreAdj` 0.
 - **Builds:** docker compose builds in its own BuildKit container, which
   cannot see Podman's local images; a `FROM agent-containers-base` tried a
-  registry. → agent-containers builds images with `podman build`; Compose only
-  starts them (`pull_policy: never`).
+  registry. → agent-containers builds images with `podman build` (still
+  so with Quadlet, `Pull=never`).
 - **Networks:** Compose creates a network only if a service of the project
   uses it. → agent-containers creates the box networks itself.
 - **Several `-f` files** resolve relative paths against the first file's
@@ -232,8 +240,8 @@ and `Notify=healthy`, and `dev` from `agent-containers-base`.
 - **Order:** with `After=` on the sidecar and `Notify=healthy` there, `dev`
   started 70–560 ms after the sidecar became healthy.
 - **keep-id** (`UserNS=keep-id`, `User=0`), the internal network, the
-  `ssh-access` network with `NetworkAlias=` and the SSH login through the
-  jump host work as with Compose.
+  shared network with `NetworkAlias=` and the SSH login through the jump
+  host work as with Compose.
 - **Autostart:** with `[Install] WantedBy=default.target` the generator puts
   the unit into `default.target`; systemd starts it at login, without
   `podman-restart.service`.
@@ -242,4 +250,5 @@ and `Notify=healthy`, and `dev` from `agent-containers-base`.
 - **Coupling:** with `Requires=` on the sidecar, restarting the sidecar
   restarts `dev` too. With `Wants=` (plus `After=`) `dev` keeps running and
   the start order still holds.
-
+- → agent-containers runs every box and the jump host as Quadlet units,
+  with `Wants=` from `dev` to its sidecars.

@@ -1,0 +1,53 @@
+# The dev container of a box: sshd, Orca's server, coding agents, repos.
+# agent-containers renders this file into the box's unit directory
+# (~/.config/containers/systemd/agent-containers/<box>/) and fills in the
+# ${...} values; systemd runs it as agent-containers-<box>-dev.service.
+
+[Unit]
+Description=agent-containers ${BOX_NAME}: dev container (gVisor)
+# Start after the sidecars are up (healthy, if they say Notify=healthy).
+# Wants=, not Requires=: restarting a sidecar must not restart dev and the
+# coding agents running in it.
+Wants=${SIDECAR_SERVICES}
+After=${SIDECAR_SERVICES}
+
+[Container]
+# Built by agent-containers with podman build from the box's Dockerfile.
+Image=localhost/agent-containers-${BOX_NAME}-dev
+Pull=never
+ContainerName=agent-containers-${BOX_NAME}-dev
+# Shown in the prompt (ubuntu@<name>) and the name the jump host connects to.
+HostName=${DEV_HOSTNAME}
+# gVisor for this container only. The wrapper adds --ignore-cgroups:
+# rootless, runsc cannot create cgroups ("systemd error: Access denied").
+GlobalArgs=--runtime=${RUNTIME}
+# gVisor does not support SELinux process labels ("SELinux is not
+# supported").
+SecurityLabelDisable=true
+# keep-id maps the host user to uid 1000 (the container's user), so the
+# bind-mounted workspace belongs to that user inside and every file it
+# creates belongs to the host user outside. podman inspect shows UsernsMode
+# "private" even so; agent-containers checks the effect.
+UserNS=keep-id
+# keep-id starts the container as uid 1000; sshd needs root.
+User=0
+Volume=agent-containers-${BOX_NAME}-hostkeys:/etc/ssh/hostkeys
+# Home (Orca's server and worktrees, dotfiles, logins); it survives
+# restarts, not `podman volume prune`.
+Volume=agent-containers-${BOX_NAME}-home:/home/ubuntu
+# The coding agent's clone lives in the box on the host; agent-containers
+# clones it there once with the host's key.
+Volume=${BOX_DIR}/workspace:/workspace
+Volume=${BOX_DIR}/run/authorized_keys:/etc/ssh/authorized_keys/ubuntu:ro
+Volume=${BOX_DIR}/gitconfig:/etc/gitconfig:ro
+Network=${EGRESS_NETWORK}
+Network=${SERVICES_NETWORK}
+# Owned by the jump host, which must run first (a plain network name, so
+# the box does not depend on the jump host's units). No published port:
+# rootlessport cannot reach sshd inside gVisor's own netstack; the jump
+# host connects to this name instead.
+Network=agent-containers-ssh-access
+NetworkAlias=${DEV_HOSTNAME}
+
+[Service]
+Restart=on-failure

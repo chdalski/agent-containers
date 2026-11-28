@@ -2,8 +2,8 @@
 
 Sandboxed dev environments for coding agents. Each environment is a **box**:
 a dev container under gVisor (`runsc`) plus optional sidecar containers,
-run by rootless Podman. Clients such as Orca reach a box over SSH through
-the host's **jump host**.
+run by rootless Podman as systemd units (Quadlet). Clients such as Orca
+reach a box over SSH through the host's **jump host**.
 
 What we tested on the way to this design, about gVisor, Podman and the
 network, is in [findings.md](findings.md).
@@ -12,11 +12,11 @@ network, is in [findings.md](findings.md).
 
 | Block | What it is | Where | How it is used |
 |---|---|---|---|
-| **Platform** | Command line, base image, compose file of the dev container, jump host, rules for sidecars | `agent-containers`, `cli/`, `platform/` in this repository | Used directly by every box, never copied. `git pull` updates it for all boxes. |
+| **Platform** | Command line, base image, unit templates of the dev container and the jump host, rules for sidecars | `agent-containers`, `cli/`, `platform/` in this repository | Used directly by every box, never copied. `git pull` updates it for all boxes. |
 | **Template** | Start of a new box | `template/box/` in this repository | Copied once; the copy belongs to the box. |
 | **Box** | One project: its Dockerfile, settings, sidecars and the coding agent's clone | A directory outside this repository, e.g. `~/boxes/<name>/` | Started with `agent-containers box up <box>`. |
 | **Jump host** | The host's only SSH port into the boxes | `platform/jump/` | One per host, started once before any box. |
-| **Sidecar** | A further container of a box, e.g. a test database | `<box>/sidecars/<name>/` | Runs without gVisor; reachable only over the box's network. |
+| **Sidecar** | A further container of a box, e.g. a test database | `<box>/sidecars/<name>/<name>.container` | A Quadlet unit; runs without gVisor; reachable only over the box's network. |
 
 Boxes live outside this repository for two reasons. Their files decide what
 runs on the host and what gets mounted, so they must be out of reach of the
@@ -28,8 +28,8 @@ not touch.
 
 ```
 platform/base/      →  agent-containers-base   platform part; updated with this repository
-<box>/Dockerfile    →  <box>-dev               FROM agent-containers-base + the project's tools
-                    →  container <box>-dev-dev-1, with the box's .env, gitconfig, workspace/
+<box>/Dockerfile    →  agent-containers-<box>-dev   FROM agent-containers-base + the project's tools
+                    →  container agent-containers-<box>-dev, with the box's .env, gitconfig, workspace/
 ```
 
 `agent-containers-base` holds what agent-containers relies on (its contract is in
@@ -44,21 +44,21 @@ once it exists it hides what the image puts there.
 Host
 │  JUMP_BIND:JUMP_PORT ── rootlessport ──► jump (crun): key login for user jump, forwarding only
 │
-├── network ssh-access (owned by jump): jump and the dev containers of all boxes
+├── network agent-containers-ssh-access (owned by jump): jump and the dev containers of all boxes
 │     └── ssh -J jump@<host>:<port> ubuntu@<DEV_HOSTNAME>
-├── network <box>-egress (bridge, internet): the box's dev container
-└── network <box>-services (internal, no internet): dev and the box's sidecars
+├── network agent-containers-<box>-egress (bridge, internet): the box's dev container
+└── network agent-containers-<box>-services (internal, no internet): dev and the box's sidecars
 ```
 
 | Container | Runtime | Role |
 |---|---|---|
 | `jump` | crun | Only SSH port of the host. User `jump`, no shell (`ForceCommand /sbin/nologin`), forwarding only to port 22 (`PermitOpen *:22`). |
-| `dev` | runsc, gVisor's own netstack | sshd, Orca's server, coding agents, the clone. Named `DEV_HOSTNAME` on `ssh-access`. |
-| Sidecars | crun | Test services, only on `<box>-services`. |
+| `dev` | runsc, gVisor's own netstack | sshd, Orca's server, coding agents, the clone. Named `DEV_HOSTNAME` on `agent-containers-ssh-access`. |
+| Sidecars | crun | Test services, only on `agent-containers-<box>-services`. |
 
 The dev container publishes no port. The jump host reaches its sshd over
-`ssh-access`; SSH logs in and encrypts end to end from the client to the dev
-container, so the jump host sees only encrypted traffic. The dev container
+`agent-containers-ssh-access`; SSH logs in and encrypts end to end from the
+client to the dev container, so the jump host sees only encrypted traffic. The dev container
 has no container API: a coding agent in it reaches sidecars only over the
 network and cannot start containers outside gVisor.
 
@@ -99,16 +99,17 @@ Edit both files later as needed.
 | Box file | Content |
 |---|---|
 | `Dockerfile` | The dev image: `FROM localhost/agent-containers-base` plus tools |
-| `.env` | `DEV_HOSTNAME` (prompt name and name on `ssh-access`, unique per host), `REPO_URL`, `SIDECARS`, `AUTOSTART` |
+| `.env` | `DEV_HOSTNAME` (prompt name and network name for the jump host, unique per host), `REPO_URL`, `SIDECARS`, `AUTOSTART` |
 | `gitconfig` | The coding agent's Git identity and settings; read-only as `/etc/gitconfig` |
-| `sidecars/<name>/compose.yaml` | Sidecars, started when named in `SIDECARS` (see [platform/sidecars/README.md](../platform/sidecars/README.md)) |
+| `sidecars/<name>/<name>.container` | Sidecars as Quadlet units, started when named in `SIDECARS` (see [platform/sidecars/README.md](../platform/sidecars/README.md)) |
 | `workspace/<name>/` | The coding agent's clone, `/workspace/<name>` in the container |
 | `run/` | Created by `box up` at each start (see below) |
 
-The box name is the directory name. Images (`<box>-dev`), Compose projects
-(`<box>-dev`, `<box>-sidecars`), volumes (`<box>-dev_home`,
-`<box>-dev_hostkeys`) and networks (`<box>-egress`, `<box>-services`) are
-named after it.
+The box name is the directory name. Everything of a box is named
+`agent-containers-<box>-…`: units and their services (`-dev`, `-<sidecar>`,
+`-egress`, `-services`), the image (`-dev`), containers, volumes (`-home`,
+`-hostkeys`) and networks (`-egress`, `-services`). The jump host's are
+`agent-containers-jump…` and the shared network `agent-containers-ssh-access`.
 
 ### Autostart at login
 
@@ -117,30 +118,19 @@ agent-containers jump autostart on           # or off
 agent-containers box autostart on [BOX_DIR]  # or off
 ```
 
-`podman-restart.service`, a user unit that comes with Podman, starts every
-container with the restart policy `unless-stopped` when you log in. When you
-log out, systemd ends your services and the containers with them.
-
 - **Off by default**, for the jump host and for every box.
-- **`on`** first checks that a plain `podman start` can run the box: `dev`
-  must have stored its runtime as a path (a box created before needs one
-  `box up`), the wrapper and `bin/runsc` must exist, and a systemd user
-  manager must answer. Then it sets `unless-stopped` on all containers of
-  the box (dev and sidecars) or on the jump host, without restarting them,
-  enables `podman-restart.service` and writes `AUTOSTART=yes` into the
-  `.env`.
-- **`off`** sets the policy `no` and writes `AUTOSTART=no`. The service stays
-  enabled; it starts nothing without a policy.
-- `box up` and `jump up` apply `AUTOSTART` to the containers they create.
-- SSH clients reach a box only through the jump host, so `box autostart on`
-  warns if the jump host stays off. Access through Podman works without it.
-- At login nothing checks the box (runtime, keep-id, login), and sidecars may
-  start after `dev`.
-- A container stopped by hand (`podman stop`) counts as stopped by the user
-  and stays off until it is started again.
-- Docker Compose's build container `buildx_buildkit_default`, created when
-  `jump up` builds the image, has its own `unless-stopped` and starts at
-  login too.
+- **`on`** adds `[Install] WantedBy=default.target` to the unit of the jump
+  host, or to the dev unit of the box, and writes `AUTOSTART=yes` into the
+  `.env`. systemd then starts it at login; a box's dev unit pulls in its
+  sidecars and networks. Nothing restarts: `daemon-reload` only rewires what
+  starts at login.
+- **`off`** removes the section and writes `AUTOSTART=no`.
+- `box up` and `jump up` write the units with the `AUTOSTART` of the `.env`.
+- When you log out, systemd stops the units again.
+- SSH clients reach a box only through the jump host, so a box on autostart
+  warns if the jump host is not. Access through Podman works without it.
+- At login nothing checks the box (runtime, keep-id, login); the logs are in
+  the journal (see [Units](#units)).
 
 ### SSH client and Orca
 
@@ -229,40 +219,58 @@ Host <box>-<host>
 
 1. Downloads gVisor into `bin/` of this repository if missing, and checks
    its checksum.
-2. Writes `run/runsc-rootless` (runsc with `--ignore-cgroups`) and
-   `run/containers.conf` in the box. It names the wrapper by its path as
-   default runtime: a container stores its runtime as given, and only a path
-   lets a later plain `podman start` find it. The name `runsc` stays defined
-   for containers created before, so the service can replace them.
+2. Writes `run/runsc-rootless` (runsc with `--ignore-cgroups`) in the box.
 3. Writes `run/authorized_keys` from `ssh-add -L`.
 4. Clones `REPO_URL` into `workspace/<name>` if the clone is missing (see
    [Workspace](#workspace)).
-5. Builds `agent-containers-base` from `platform/base/`, then `<box>-dev`
-   from the box's Dockerfile, with `podman build`.
-6. Starts two private Podman services with sockets in `run/`: one with crun
-   for the sidecars, one with the runsc wrapper as default runtime for `dev`. Podman
-   chooses the runtime per service, not per container.
-7. Creates `<box>-egress` and `<box>-services` (internal); stops if
-   `ssh-access` is missing (the jump host must run first).
-8. Writes `run/sidecars.compose.yaml` with one `include` per name in
-   `SIDECARS` and starts the sidecars with `up --wait`.
-9. Starts `dev` from `platform/dev/compose.yaml`.
-10. Checks that `dev` runs on runsc and that keep-id is in effect, then logs
-    in through the jump host the way a client does.
-11. Stops both Podman services. The containers keep running (conmon holds
-    them).
-12. Sets the restart policy from `AUTOSTART` (see
-    [Autostart at login](#autostart-at-login)).
+5. Builds `agent-containers-base` from `platform/base/`, then
+   `agent-containers-<box>-dev` from the box's Dockerfile, with `podman
+   build`, and pulls missing sidecar images.
+6. Stops if `agent-containers-ssh-access` is missing (the jump host must run
+   first).
+7. Writes the box's units (see [Units](#units)) and runs `systemctl --user
+   daemon-reload`.
+8. Restarts the box's services. systemd starts the networks, then the
+   sidecars, then `dev`: `dev` waits for sidecars that declare
+   `Notify=healthy` until they are healthy.
+9. Checks that `dev` runs on runsc and that keep-id is in effect, then logs
+   in through the jump host the way a client does.
 
-`box down` stops `dev`, then the sidecars, then removes the box's networks.
+`box down` stops the services, removes the units and the box's networks.
+Volumes and the workspace stay.
 
 | `run/` file | Purpose |
 |---|---|
 | `authorized_keys` | Public keys from `ssh-add -L`, mounted read-only |
-| `containers.conf`, `runsc-rootless` | The runsc wrapper as default runtime of the dev service; its path is stored in the dev container |
-| `podman-dev.sock`, `podman-sidecars.sock` | Sockets of the two Podman services, only while the command runs |
-| `sidecars.compose.yaml` | The sidecars chosen by `SIDECARS`, as `include` entries |
+| `runsc-rootless` | runsc with `--ignore-cgroups`; the dev unit's runtime (`--runtime`) |
 | `known_hosts` | Host key of the dev container, for the login test of `box up` |
+
+### Units
+
+Each box is a directory of Quadlet units in
+`~/.config/containers/systemd/agent-containers/<box>/`, the jump host in
+`…/agent-containers/jump/`. They are generated from `platform/dev/`,
+`platform/jump/` and the box's `sidecars/`; edit those and run `up` again,
+not the units. Podman's generator turns each `X.container` into
+`X.service` and each `X.network` into `X-network.service`.
+
+| Unit | From | Role |
+|---|---|---|
+| `agent-containers-<box>-dev.container` | `platform/dev/dev.container` | dev under gVisor (`--runtime`), keep-id, mounts, networks; `Wants=` and `After=` on the sidecars |
+| `agent-containers-<box>-<name>.container` | `<box>/sidecars/<name>/<name>.container` | a sidecar (crun) |
+| `agent-containers-<box>-egress.network`, `-services.network` | `platform/dev/*.network` | the box's networks |
+| `agent-containers-jump.container`, `agent-containers-jump-ssh-access.network` | `platform/jump/` | the jump host and the shared network |
+
+- `Wants=`, not `Requires=`: restarting a sidecar leaves `dev` and the
+  coding agents in it running.
+- The prefix keeps a unit from hiding a system unit of the same name.
+
+```sh
+systemctl --user list-units 'agent-containers-*'
+systemctl --user status agent-containers-<box>-dev
+journalctl --user -u agent-containers-<box>-dev
+podman quadlet list
+```
 
 ### Workspace
 
@@ -289,10 +297,11 @@ and edited locally, and is safe from `podman volume prune`.
 
 | Volume | Content |
 |---|---|
-| `<box>-dev_home` | `/home/ubuntu`: Orca's server and worktrees (`~/orca/workspaces`), dotfiles, logins |
-| `<box>-dev_hostkeys` | sshd's host key, created once; a new one means a new fingerprint |
+| `agent-containers-<box>-home` | `/home/ubuntu`: Orca's server and worktrees (`~/orca/workspaces`), dotfiles, logins |
+| `agent-containers-<box>-hostkeys` | sshd's host key, created once; a new one means a new fingerprint |
 
-Volumes survive `down` and recreating the container. After `down` no
+Volumes survive `down` and every restart: Quadlet creates the container anew
+at each start. After `down` no
 container uses them, so `podman volume prune` deletes them, including Orca's
 worktrees.
 
@@ -321,14 +330,14 @@ volume and wins over it.
 
 ## Working with Podman by hand
 
-- `podman exec`, `start`, `inspect` and `logs` on a box's `dev` container
-  work without settings: it stored the path of its runtime. Creating a runsc
-  container by hand needs
-  `CONTAINERS_CONF_OVERRIDE=<box>/run/containers.conf`.
-- `podman update` on `dev` stores its change (e.g. `--restart`) and then
-  fails with "cgroup cannot be nil": rootless runsc has no cgroups to
-  update. Check the result with `podman inspect`.
-- A `podman run` with runsc also needs `--security-opt label=disable`.
+- Start and stop boxes with agent-containers or `systemctl --user`, not with
+  `podman start/stop`: systemd owns the containers.
+- `podman exec`, `inspect` and `logs` on `agent-containers-<box>-dev` work as
+  usual; the container stored the path of its runtime.
+- A runsc container by hand: `podman --runtime <box>/run/runsc-rootless run
+  --security-opt label=disable …`.
+- `podman update` on `dev` stores its change and then fails with "cgroup
+  cannot be nil": rootless runsc has no cgroups to update.
 - `podman cp` into `dev` does not work (the file system is inside gVisor);
   write files with `podman exec -i … sh -c 'cat > …'`.
 - `podman inspect` shows `UsernsMode=private` for `dev` although keep-id is
@@ -336,9 +345,11 @@ volume and wins over it.
 
 ## Known limitations
 
-- No CPU or memory limits for `dev`: rootless runsc ignores cgroups.
-  Sidecars (crun) take limits from their compose file.
-- All dev containers share `ssh-access` and can reach each other's port 22.
+- No CPU or memory limits for `dev` yet: rootless runsc ignores cgroups.
+  Sidecars (crun) take limits from their unit (e.g. `MemoryMax=` in
+  `[Service]`, or `PodmanArgs=--memory`).
+- All dev containers share `agent-containers-ssh-access` and can reach each
+  other's port 22.
 - Orca's worktrees are in the home volume and not safe from
   `podman volume prune`.
 
@@ -355,5 +366,6 @@ experiments/network-matrix.sh <box>    # published-port variants for a gVisor co
 experiments/quadlet.sh                  # a throwaway box as Quadlet units (systemd)
 ```
 
-The first two need a box that was started once (for its `run/containers.conf`) and
-the image `agent-containers-base`.
+The first two need a box that was started once (for its
+`run/runsc-rootless`) and the image `agent-containers-base`;
+`quadlet.sh` needs the jump host.

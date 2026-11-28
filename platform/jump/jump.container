@@ -1,0 +1,27 @@
+# Jump host, one per host, independent of the boxes. Runs with crun:
+# rootlessport can reach its sshd (unlike sshd inside gVisor's netstack).
+# agent-containers renders this file into
+# ~/.config/containers/systemd/agent-containers/jump/; systemd runs it as
+# agent-containers-jump.service.
+
+[Unit]
+Description=agent-containers: jump host
+
+[Container]
+# Built by agent-containers with podman build from this directory.
+Image=localhost/agent-containers-jump
+Pull=never
+ContainerName=agent-containers-jump
+HostName=jump
+# The only SSH port on the host. 127.0.0.1 keeps it local; 0.0.0.0 opens
+# it to the LAN (rootlessport forwards in user space, so firewalld decides
+# per zone).
+PublishPort=${JUMP_BIND}:${JUMP_PORT}:22
+Volume=agent-containers-jump-hostkeys:/etc/ssh/hostkeys
+# Relabel for SELinux (z): this container runs with crun and its label, and
+# the file under run/ carries the label of the home directory.
+Volume=${JUMP_DIR}/run/authorized_keys:/etc/ssh/authorized_keys/jump:ro,z
+Network=${SSH_ACCESS_NETWORK}
+
+[Service]
+Restart=on-failure

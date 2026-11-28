@@ -3,7 +3,7 @@
 # Builds a throwaway box from units in ~/.config/containers/systemd/ (prefix
 # acq-): an internal network, a Postgres sidecar with a healthcheck and
 # Notify=healthy, and a dev container under gVisor with --runtime as a path,
-# keep-id and the ssh-access network. Removes everything at the end.
+# keep-id and the agent-containers-ssh-access network. Removes everything at the end.
 #
 # Needs: the jump host running (agent-containers jump up), the image
 # agent-containers-base, bin/runsc, a key in the ssh-agent.
@@ -42,7 +42,7 @@ cleanup() {
 trap cleanup EXIT
 
 [ -x "$REPO/bin/runsc" ] || { echo "bin/runsc missing: run agent-containers box up once" >&2; exit 1; }
-podman port jump-jump-1 22 >/dev/null 2>&1 || { echo "jump host not running: agent-containers jump up" >&2; exit 1; }
+podman port agent-containers-jump 22 >/dev/null 2>&1 || { echo "jump host not running: agent-containers jump up" >&2; exit 1; }
 ssh-add -L > "$WORK/authorized_keys" 2>/dev/null || { echo "no key in the ssh-agent" >&2; exit 1; }
 chmod 644 "$WORK/authorized_keys"
 mkdir -p "$UNITS" "$WORK/workspace"
@@ -90,7 +90,7 @@ Volume=acq-dev-hostkeys:/etc/ssh/hostkeys
 Volume=$WORK/workspace:/workspace
 Volume=$WORK/authorized_keys:/etc/ssh/authorized_keys/ubuntu:ro
 Network=acq-services.network
-Network=ssh-access
+Network=agent-containers-ssh-access
 NetworkAlias=acq-dev
 
 [Install]
@@ -142,7 +142,7 @@ else
   result sidecar "FAIL: dev does not reach postgres:5432"
 fi
 
-endpoint="$(podman port jump-jump-1 22)"
+endpoint="$(podman port agent-containers-jump 22)"
 jport="${endpoint##*:}"
 opts=(-o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=accept-new
   -o UserKnownHostsFile="$WORK/known_hosts")

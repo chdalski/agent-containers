@@ -6,8 +6,8 @@ repository.
 ## Project
 
 Sandboxed dev environments for coding agents. Each box is a dev container
-under gVisor (`runsc`), run by rootless Podman, plus optional sidecar
-containers (crun) for test services. This repository holds the platform
+under gVisor (`runsc`), run by rootless Podman as systemd units (Quadlet),
+plus optional sidecar containers (crun) for test services. This repository holds the platform
 (used directly, never copied) and the template for new boxes. Boxes live
 outside it (e.g. `~/boxes/<name>/`) and hold their Dockerfile (FROM
 `agent-containers-base`), settings, sidecars and the coding agent's clone.
@@ -24,7 +24,7 @@ SSH; check it before trying an alternative).
 ./agent-containers jump up|down              # jump host, once per host, start first
 ./agent-containers box new BOX_DIR           # create a box from template/box/ (asks)
 ./agent-containers box up|down [BOX_DIR]     # a box: sidecars, then dev
-./agent-containers jump autostart on|off     # start at login (podman-restart.service)
+./agent-containers jump autostart on|off     # start at login (systemd)
 ./agent-containers box autostart on|off [BOX_DIR]
 experiments/sidecar-network.sh BOX_DIR       # reachability gVisor container <-> sidecar
 experiments/network-matrix.sh BOX_DIR        # published-port variants (evidence in findings.md)
@@ -43,20 +43,25 @@ the push is refused.
 
 No build system or test suite beyond these commands. A change is verified
 by running `./agent-containers box up <box>` and reading its
-`OK:`/`ERROR:` lines. A throwaway box comes from `./agent-containers box
-new` (defaults without a terminal) under a short path: a box's sockets in
-`run/` must stay within 107 bytes. Remove its volumes afterwards.
+`OK:`/`ERROR:` lines; `systemctl --user status agent-containers-<box>-dev`
+and `journalctl --user -u …` show the units. A throwaway box comes from
+`./agent-containers box new` (defaults without a terminal); after `box down`
+remove its volumes (`podman volume rm agent-containers-<box>-home
+agent-containers-<box>-hostkeys`) and its image.
 
 ## Layout
 
 - `agent-containers` — the command line; Python 3.10+, standard library
   only, so it runs from the clone without installing anything
 - `cli/` — one module per command group (`box.py`, `jump.py`), shared
-  helpers in `autostart.py`, `common.py`, `podman.py`, `ssh.py`
+  helpers in `quadlet.py` (render, install, start units), `autostart.py`,
+  `common.py`, `ssh.py`; `legacy.py` removes leftovers of the former
+  Compose setup
 - `platform/` — used directly by every box, never copied; see
   `platform/README.md` for the contract of `agent-containers-base`
-  - `base/` — the base image; `dev/compose.yaml` — how a dev container starts
-  - `jump/` — jump host (crun); `sidecars/README.md` — rules for sidecars
+  - `base/` — the base image; `dev/` — unit templates of a box (dev, networks)
+  - `jump/` — jump host image and units (crun); `sidecars/README.md` — rules
+    for sidecars
 - `experiments/` — tests of the substrate, not of this code; their results
   are the evidence in `docs/findings.md`
 - `template/box/` — copied once into a new box (Dockerfile, `.env`,
@@ -73,31 +78,31 @@ new` (defaults without a terminal) under a short path: a box's sockets in
   Personal values go into gitignored files with a tracked `.example`.
 - Comments explain why, especially for workarounds; each workaround names
   its cause (for example the Podman issue number).
-- Keep the CLI small: settings belong in `.env` or compose files, not in
-  code. Real work stays with Podman, Compose and ssh; the CLI orders the
-  steps and checks the results.
-- Nothing box-specific in the platform: box values reach the compose files
-  through `BOX_DIR`, `BOX_NAME` and the box's `.env`.
+- Keep the CLI small: settings belong in `.env` or unit templates, not in
+  code. Real work stays with Podman, systemd and ssh; the CLI renders the
+  units, orders the steps and checks the results.
+- Every unit, container, image, volume and network is named
+  `agent-containers-…`, so nothing hides a system unit or collides.
+- Nothing box-specific in the platform: box values reach the unit
+  templates as `${BOX_DIR}`, `${BOX_NAME}` etc., filled in by
+  `quadlet.render`. Units are generated: edit the templates, not
+  `~/.config/containers/systemd/agent-containers/`.
 - What the CLI relies on belongs in `platform/base/`; tools a project
   may change belong in the box's Dockerfile (template: `template/box/`).
 
 ## Gotchas
 
-- Images are built with `podman build` by the CLI, not by Compose:
-  docker compose builds in its own BuildKit container, which cannot see
-  Podman's local `agent-containers-base`.
-- Podman ignores a per-container runtime (`runtime:`, `HostConfig.Runtime`).
-  The runtime comes from the private Podman service the CLI starts. Its
-  containers.conf names the runsc wrapper by path, so the dev container
-  stores the path and plain `podman start` (podman-restart.service) finds
-  it; the name `runsc` stays defined only to replace older containers.
-- `podman update` on a gVisor container stores the change, then fails
-  ("cgroup cannot be nil"); the CLI checks the stored restart policy, not
-  the exit code.
-- gVisor needs `label=disable`; `podman cp` does not work into `dev`.
+- Images are built with `podman build` by the CLI; units use them with
+  `Pull=never`.
+- `--runtime` works per container only through the plain podman CLI, which
+  Quadlet uses (`GlobalArgs=--runtime=…`); the Docker-compatible API ignores
+  `runtime:` and `HostConfig.Runtime`.
+- dev wants its sidecars with `Wants=`, not `Requires=`: `Requires=` restarts
+  dev, and the coding agents in it, whenever a sidecar restarts.
+- gVisor needs `SecurityLabelDisable=true`; `podman cp` does not work into
+  `dev`; `podman update` on `dev` fails after storing its change ("cgroup
+  cannot be nil").
 - `podman inspect` shows `UsernsMode=private` even with `keep-id`; check the
   effect, not the field.
-- Every sidecar sets `oom_score_adj: 200` (Podman issue #30245); without it
-  healthchecks fail and `up --wait` reports unhealthy.
 - The host never runs git in `<box>/workspace/` after the first clone: the
   coding agent can write `.git/config` and hooks there.

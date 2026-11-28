@@ -1,33 +1,46 @@
 """agent-containers jump: the jump host, one per host, before any box.
 
   jump up     build and start, then test the login
-  jump down   stop and remove (the host key volume stays)
+  jump down   stop and remove its units (the host key volume stays)
   jump autostart on|off
-              start the jump host at login (podman-restart.service) or not
+              start the jump host at login or not
 
 Settings live in platform/jump/.env (gitignored). If it is missing, the
 first run asks for them, or uses the defaults without a terminal. To
 change them, edit .env or delete it and run again.
 
-Runs through a private Podman service with the normal runtime (crun);
-nothing outside platform/jump/ changes, apart from the image, the volume
-and the ssh-access network in Podman's user storage.
+Runs as the Quadlet unit agent-containers-jump.service with the normal
+runtime (crun); it owns the ssh-access network that the dev containers
+join.
 """
 
 import subprocess
 import time
 
-from . import autostart
-from .common import PROG, REPO_DIR, Fail, ask, info, interactive, ok
-from .podman import compose, podman_service
+from . import autostart, legacy, quadlet
+from .common import (
+    PROG,
+    REPO_DIR,
+    Fail,
+    ask,
+    host_env,
+    info,
+    interactive,
+    ok,
+    read_env_file,
+    run,
+)
 from .ssh import client_options, local_endpoint, write_authorized_keys
 
 DIR = REPO_DIR / "platform" / "jump"
 RUN = DIR / "run"
-SOCK = RUN / "podman.sock"
 ENV_FILE = DIR / ".env"
-PROJECT = "jump"
-CONTAINER = f"{PROJECT}-jump-1"
+IMAGE = "localhost/agent-containers-jump"
+CONTAINER = "agent-containers-jump"
+UNIT_DIR = quadlet.ROOT / "jump"
+UNIT = f"{quadlet.PREFIX}jump.container"
+NETWORK_UNIT = f"{quadlet.PREFIX}jump-ssh-access.network"
+SERVICE = quadlet.service(UNIT)
 
 
 def register(commands) -> None:
@@ -40,10 +53,8 @@ def register(commands) -> None:
     actions.add_parser("up", help="build and start, then test the login").set_defaults(
         func=up
     )
-    actions.add_parser("down", help="stop and remove").set_defaults(func=down)
-    p = actions.add_parser(
-        "autostart", help="start the jump host at login (podman-restart.service) or not"
-    )
+    actions.add_parser("down", help="stop and remove its units").set_defaults(func=down)
+    p = actions.add_parser("autostart", help="start the jump host at login or not")
     p.add_argument("state", choices=("on", "off"))
     p.set_defaults(func=set_autostart)
 
@@ -75,7 +86,7 @@ def configure() -> None:
 JUMP_BIND={bind}
 JUMP_PORT={port}
 
-# Start at login through podman-restart.service: yes or no.
+# Start at login (systemd): yes or no.
 # Set with `agent-containers jump autostart on|off`.
 AUTOSTART=no
 """)
@@ -90,15 +101,47 @@ AUTOSTART=no
         )
 
 
-def jump_compose(args: list, **kwargs):
-    return compose(SOCK, PROJECT, DIR / "compose.yaml", ENV_FILE, args, **kwargs)
+def install_units(on: bool) -> None:
+    settings = read_env_file(ENV_FILE)
+    values = {
+        "JUMP_DIR": str(DIR),
+        "JUMP_BIND": settings.get("JUMP_BIND", "127.0.0.1"),
+        "JUMP_PORT": settings.get("JUMP_PORT", "2222"),
+        "SSH_ACCESS_NETWORK": NETWORK_UNIT,
+    }
+    quadlet.install(
+        UNIT_DIR,
+        {
+            UNIT: quadlet.render(DIR / "jump.container", values, on),
+            NETWORK_UNIT: quadlet.render(DIR / "ssh-access.network", values),
+        },
+    )
+
+
+def has_autostart() -> bool:
+    return quadlet.has_autostart(UNIT_DIR / UNIT)
+
+
+def published_port() -> str:
+    """`podman port` output of the jump host, e.g. 127.0.0.1:2222; empty
+    if it does not run."""
+    result = subprocess.run(
+        ["podman", "port", CONTAINER, "22"],
+        env=host_env(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
+    )
+    return result.stdout.strip() if result.returncode == 0 else ""
 
 
 def test_login() -> None:
     """A session must be refused (nologin); the key login itself must work."""
-    bind, port, host = local_endpoint(
-        jump_compose(["port", "jump", "22"], capture=True)
-    )
+    published = published_port()
+    if not published:
+        raise Fail(f"{CONTAINER} publishes no port 22")
+    bind, port, host = local_endpoint(published)
     where = f"{bind}:{port}" + (f" (login tested via {host})" if host != bind else "")
     out = ""
     for _ in range(20):
@@ -127,39 +170,48 @@ def test_login() -> None:
     raise Fail(f"jump host login failed: {out}")
 
 
+def remove_legacy() -> None:
+    legacy.remove_compose_leftovers(
+        projects=["jump"],
+        networks=["ssh-access"],
+        volumes=["jump_hostkeys"],
+        known_hosts=RUN / "known_hosts",
+    )
+
+
+def report_autostart(on: bool) -> None:
+    if on:
+        ok("jump host starts at login")
+    else:
+        info(f"Autostart of the jump host: off ({PROG} jump autostart on)")
+
+
 def up(_args) -> None:
+    quadlet.check_systemd()
     RUN.mkdir(exist_ok=True)
     configure()
     write_authorized_keys(RUN / "authorized_keys")
-    with podman_service(SOCK):
-        jump_compose(["up", "-d", "--build"])
-        test_login()
-    apply_autostart(autostart.enabled_in(ENV_FILE))
+    run(["podman", "build", "-q", "-t", IMAGE, str(DIR)], env=host_env(), quiet=True)
+    remove_legacy()
+    on = autostart.enabled_in(ENV_FILE)
+    install_units(on)
+    quadlet.restart([SERVICE])
+    test_login()
+    report_autostart(on)
 
 
 def down(_args) -> None:
-    RUN.mkdir(exist_ok=True)
-    configure()
-    with podman_service(SOCK):
-        jump_compose(["down"])
-
-
-def apply_autostart(on: bool) -> None:
-    if on:
-        if not autostart.inspect(CONTAINER):
-            raise Fail(f"the jump host has no container; run: {PROG} jump up")
-        autostart.check_systemd()
-    autostart.set_policy(autostart.project_containers(PROJECT), on)
-    if not on:
-        info(f"Autostart of the jump host: off ({PROG} jump autostart on)")
-        return
-    autostart.enable_service()
-    ok(f"jump host starts at login ({autostart.POLICY[True]})")
+    quadlet.stop([SERVICE, quadlet.service(NETWORK_UNIT)])
+    quadlet.uninstall(UNIT_DIR)
+    remove_legacy()
+    info("Jump host stopped; its units are removed (host key volume and network stay).")
 
 
 def set_autostart(args) -> None:
-    RUN.mkdir(exist_ok=True)
-    configure()
+    quadlet.check_systemd()
+    if not (UNIT_DIR / UNIT).is_file():
+        raise Fail(f"the jump host has no units yet; run: {PROG} jump up")
     on = args.state == "on"
-    apply_autostart(on)
+    install_units(on)
     autostart.record(ENV_FILE, on, f"{PROG} jump autostart")
+    report_autostart(on)

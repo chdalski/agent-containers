@@ -1,11 +1,11 @@
 """agent-containers box: a dev container (gVisor) and its sidecars (crun),
-with rootless Podman.
+with rootless Podman and systemd (Quadlet).
 
   box new BOX_DIR      create a box from template/box/, asking for its settings
   box up [BOX_DIR]     clone, build, start, test the SSH login
-  box down [BOX_DIR]   stop and remove (volumes and workspace stay)
+  box down [BOX_DIR]   stop and remove its units (volumes and workspace stay)
   box autostart on|off [BOX_DIR]
-                       start the box at login (podman-restart.service) or not
+                       start the box at login or not
 
 BOX_DIR defaults to the current directory. A box is a directory outside
 this repository:
@@ -13,31 +13,27 @@ this repository:
   .env         DEV_HOSTNAME, REPO_URL, SIDECARS, AUTOSTART
                (see template/box/.env.example)
   gitconfig    the coding agent's Git identity, mounted as /etc/gitconfig
-  sidecars/    one folder per sidecar, chosen by SIDECARS
+  sidecars/    one folder per sidecar with <name>.container, chosen by SIDECARS
   workspace/   the coding agent's clone (created here)
   run/         generated files (created here)
-Its directory name is the box name: Compose projects, volumes and networks
-are named after it, so boxes do not collide.
+Its directory name is the box name. Units, containers, images, volumes and
+networks are named agent-containers-<box>-..., so boxes do not collide.
 
-Two Compose projects per box, because Podman ignores a per-container
-runtime and starts every container of a service with that service's
-default runtime:
-  sidecars  through a Podman service with the normal runtime (crun)
-  dev       through a Podman service whose default runtime is runsc
-Both services are private to the box (run/*.sock).
+Each box is a set of Quadlet units in
+~/.config/containers/systemd/agent-containers/<box>/: dev (from
+platform/dev/dev.container), its networks and its sidecars. dev gets gVisor
+through --runtime; the sidecars run with the normal runtime (crun).
 """
 
-import json
 import platform
 import re
 import shlex
 import shutil
 import subprocess
 import time
-from contextlib import ExitStack
 from pathlib import Path
 
-from . import autostart
+from . import autostart, legacy, quadlet
 from . import jump as jump_host
 from .common import (
     PROG,
@@ -51,17 +47,19 @@ from .common import (
     read_env_file,
     run,
     succeeds,
+    warn,
 )
-from .podman import compose, podman_service
 from .ssh import client_options, local_endpoint, write_authorized_keys
 
 BIN = REPO_DIR / "bin"
+PLATFORM = REPO_DIR / "platform" / "dev"
 GVISOR_URL = (
     "https://storage.googleapis.com/gvisor/releases/release/latest/"
     + platform.machine()
 )
-# The hostname is also the name on the ssh-access network and in ssh_config.
+# The hostname is also the name on the jump host's network and in ssh_config.
 HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?")
+IMAGE_LINE = re.compile(r"^Image=(\S+)", re.MULTILINE)
 
 
 def register(commands) -> None:
@@ -78,14 +76,12 @@ def register(commands) -> None:
     new_parser.set_defaults(func=new)
     for name, func, text in (
         ("up", up, "clone, build, start, test the SSH login"),
-        ("down", down, "stop and remove (volumes and workspace stay)"),
+        ("down", down, "stop and remove its units (volumes and workspace stay)"),
     ):
         p = actions.add_parser(name, help=text)
         p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
         p.set_defaults(func=func)
-    p = actions.add_parser(
-        "autostart", help="start the box at login (podman-restart.service) or not"
-    )
+    p = actions.add_parser("autostart", help="start the box at login or not")
     p.add_argument("state", choices=("on", "off"))
     p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
     p.set_defaults(func=set_autostart)
@@ -100,6 +96,8 @@ def new(args) -> None:
     box = Path(args.box_dir)
     if box.exists():
         raise Fail(f"{box} exists already", 2)
+    if not quadlet.UNIT_NAME.fullmatch(box.name):
+        raise Fail(f"box name '{box.name}': letters, digits, '.', '_' and '-' only", 2)
     host, repo = box.name, ""
     gname, gmail = "Coding Agent", "agent@example.invalid"
     if interactive():
@@ -135,7 +133,7 @@ def new(args) -> None:
     )
 
 
-# --- box up / down ---------------------------------------------------------
+# --- the box and its units -------------------------------------------------
 
 
 class Box:
@@ -152,66 +150,70 @@ class Box:
                     2,
                 )
         self.name = self.dir.name
+        if not quadlet.UNIT_NAME.fullmatch(self.name):
+            raise Fail(
+                f"box name '{self.name}': letters, digits, '.', '_' and '-' only", 2
+            )
         self.run = self.dir / "run"
         self.env_file = self.dir / ".env"
-        self.dev_project = f"{self.name}-dev"
-        self.sidecar_project = f"{self.name}-sidecars"
-        self.net_egress = f"{self.name}-egress"
-        self.net_services = f"{self.name}-services"
-        self.containers_conf = self.run / "containers.conf"
         self.runtime = self.run / "runsc-rootless"
-        self.dev_container = f"{self.dev_project}-dev-1"
-        self.dev_sock = self.run / "podman-dev.sock"
-        self.sidecar_sock = self.run / "podman-sidecars.sock"
+        prefix = f"{quadlet.PREFIX}{self.name}"
+        self.image = f"localhost/{prefix}-dev"
+        self.container = f"{prefix}-dev"
+        self.unit_dir = quadlet.ROOT / self.name
+        self.dev_unit = f"{prefix}-dev.container"
+        self.egress_unit = f"{prefix}-egress.network"
+        self.services_unit = f"{prefix}-services.network"
         settings = read_env_file(self.env_file)
-        self.sidecars = settings.get("SIDECARS", "").split()
+        self.hostname = settings.get("DEV_HOSTNAME", "")
+        if not HOSTNAME.fullmatch(self.hostname):
+            raise Fail(
+                f"{self.env_file}: DEV_HOSTNAME='{self.hostname}' is not valid", 2
+            )
         self.repo_url = settings.get("REPO_URL", "")
+        # Sidecar name -> (its unit file name, its source file in the box).
+        self.sidecars = {}
+        for name in settings.get("SIDECARS", "").split():
+            source = self.dir / "sidecars" / name / f"{name}.container"
+            if not source.is_file():
+                raise Fail(f"no sidecars/{name}/{name}.container in {self.dir}", 2)
+            self.sidecars[name] = (f"{prefix}-{name}.container", source)
         self.run.mkdir(exist_ok=True)
 
-    # Read by the compose files.
-    def compose_env(self) -> dict:
-        return {"BOX_DIR": str(self.dir), "BOX_NAME": self.name}
+    def sidecar_services(self) -> list:
+        return [quadlet.service(unit) for unit, _ in self.sidecars.values()]
 
-    def dev(self, args: list, **kwargs):
-        return compose(
-            self.dev_sock,
-            self.dev_project,
-            REPO_DIR / "platform" / "dev" / "compose.yaml",
-            self.env_file,
-            args,
-            env=self.compose_env(),
-            **kwargs,
+    def services(self) -> list:
+        """Sidecars first, then dev; systemd orders them anyway."""
+        return [*self.sidecar_services(), quadlet.service(self.dev_unit)]
+
+    def units(self, on: bool) -> dict:
+        values = {
+            "BOX_NAME": self.name,
+            "BOX_DIR": str(self.dir),
+            "DEV_HOSTNAME": self.hostname,
+            "RUNTIME": str(self.runtime),
+            "EGRESS_NETWORK": self.egress_unit,
+            "SERVICES_NETWORK": self.services_unit,
+            "SIDECAR_SERVICES": " ".join(self.sidecar_services()),
+        }
+        units = {
+            self.egress_unit: quadlet.render(PLATFORM / "egress.network", values),
+            self.services_unit: quadlet.render(PLATFORM / "services.network", values),
+            self.dev_unit: quadlet.render(PLATFORM / "dev.container", values, on),
+        }
+        for unit, source in self.sidecars.values():
+            units[unit] = quadlet.render(source, values)
+        return units
+
+    def remove_legacy(self) -> None:
+        legacy.remove_compose_leftovers(
+            projects=[f"{self.name}-dev", f"{self.name}-sidecars"],
+            networks=[f"{self.name}-egress", f"{self.name}-services"],
+            volumes=[f"{self.name}-dev_home", f"{self.name}-dev_hostkeys"],
+            known_hosts=self.run / "known_hosts",
+            runtime=self.runtime,
         )
-
-    def sidecars_compose(self, args: list):
-        return compose(
-            self.sidecar_sock,
-            self.sidecar_project,
-            self.run / "sidecars.compose.yaml",
-            self.env_file,
-            args,
-            env=self.compose_env(),
-        )
-
-    def dev_podman(self, args: list, **kwargs):
-        return run(
-            ["podman", *args],
-            env=host_env(CONTAINERS_CONF_OVERRIDE=str(self.containers_conf)),
-            **kwargs,
-        )
-
-    def containers(self) -> list:
-        """dev and the sidecars, as far as they exist."""
-        return autostart.project_containers(
-            self.dev_project
-        ) + autostart.project_containers(self.sidecar_project)
-
-    def services(self) -> ExitStack:
-        """Both private Podman services; they stop when the block ends."""
-        stack = ExitStack()
-        stack.enter_context(podman_service(self.sidecar_sock))
-        stack.enter_context(podman_service(self.dev_sock, self.containers_conf))
-        return stack
 
 
 def install_runsc() -> None:
@@ -228,23 +230,12 @@ def install_runsc() -> None:
         (BIN / f).unlink()
 
 
-def write_runtime_config(box: Box) -> None:
+def write_runtime_wrapper(box: Box) -> None:
     # Rootless, runsc cannot create cgroups: without --ignore-cgroups the
     # start fails ("systemd error: Access denied"). Limits for dev would
-    # have to come from outside (systemd-run); see docs/README.md.
+    # have to come from systemd outside gVisor; see docs/README.md.
     box.runtime.write_text(f'#!/bin/sh\nexec "{BIN}/runsc" --ignore-cgroups "$@"\n')
     box.runtime.chmod(0o755)
-    # The wrapper is the default runtime of the dev service: Podman ignores
-    # the `runtime:` key that Compose sends and silently falls back to crun.
-    # As a path, not as a name: a container stores its runtime as given, and
-    # a later plain `podman start` (podman-restart.service at login) knows no
-    # name that only this file defines.
-    # The name runsc stays defined for containers created before, which
-    # stored it: without it the service cannot stop and replace them.
-    box.containers_conf.write_text(
-        f'[engine]\nruntime = "{box.runtime}"\n\n'
-        f'[engine.runtimes]\nrunsc = ["{box.runtime}"]\n'
-    )
 
 
 def clone_workspace(box: Box) -> None:
@@ -264,10 +255,8 @@ def clone_workspace(box: Box) -> None:
 
 
 def build_images(box: Box) -> None:
-    """The platform image, then the box's image on top of it. With podman
-    build, not Compose: docker compose builds in its own BuildKit
-    container, which cannot see Podman's local agent-containers-base.
-    Podman's cache makes an unchanged build cheap."""
+    """The platform image, then the box's image on top of it. Podman's
+    cache makes an unchanged build cheap."""
     run(
         [
             "podman",
@@ -281,47 +270,37 @@ def build_images(box: Box) -> None:
         quiet=True,
     )
     run(
-        ["podman", "build", "-q", "-t", box.dev_project, str(box.dir)],
+        ["podman", "build", "-q", "-t", box.image, str(box.dir)],
         env=host_env(),
         quiet=True,
     )
-    ok(f"images agent-containers-base and {box.dev_project} built")
+    ok(f"images agent-containers-base and {box.image} built")
 
 
-def create_networks(box: Box) -> None:
-    """The command owns the networks: Compose only creates a network some
-    service of the project uses, and without sidecars no one uses
-    services."""
-    if not succeeds(["podman", "network", "exists", "ssh-access"]):
+def pull_sidecar_images(box: Box) -> None:
+    """Pulls missing sidecar images before the units start: a pull inside a
+    unit counts against systemd's start timeout and shows no progress."""
+    for _, source in box.sidecars.values():
+        for image in IMAGE_LINE.findall(source.read_text()):
+            if not succeeds(["podman", "image", "exists", image], env=host_env()):
+                info(f"Pulling {image}")
+                run(["podman", "pull", "-q", image], env=host_env(), quiet=True)
+
+
+def check_ssh_access() -> None:
+    if not succeeds(
+        ["podman", "network", "exists", "agent-containers-ssh-access"], env=host_env()
+    ):
         raise Fail(
-            f"network ssh-access missing; start the jump host first ({PROG} jump up)"
+            "network agent-containers-ssh-access missing; "
+            f"start the jump host first ({PROG} jump up)"
         )
-    if not succeeds(["podman", "network", "exists", box.net_egress]):
-        run(["podman", "network", "create", box.net_egress], quiet=True)
-    if not succeeds(["podman", "network", "exists", box.net_services]):
-        run(["podman", "network", "create", "--internal", box.net_services], quiet=True)
-
-
-def remove_networks(box: Box) -> None:
-    succeeds(["podman", "network", "rm", box.net_egress, box.net_services])
-
-
-def write_sidecars_compose(box: Box) -> None:
-    """One folder per sidecar in the box. Loaded through `include`, not one
-    -f per file: with several -f files Compose resolves every relative path
-    against the first file's folder, while an included file keeps its own."""
-    lines = ["# Generated by agent-containers from SIDECARS in .env.", "include:"]
-    for name in box.sidecars:
-        f = box.dir / "sidecars" / name / "compose.yaml"
-        if not f.is_file():
-            raise Fail(f"no sidecars/{name}/compose.yaml in {box.dir}", 2)
-        lines.append(f"  - {f}")
-    (box.run / "sidecars.compose.yaml").write_text("\n".join(lines) + "\n")
 
 
 def check_runtime(box: Box) -> None:
-    runtime = box.dev_podman(
-        ["inspect", box.dev_container, "--format", "{{.OCIRuntime}}"],
+    runtime = run(
+        ["podman", "inspect", box.container, "--format", "{{.OCIRuntime}}"],
+        env=host_env(),
         capture=True,
     ).strip()
     if runtime != str(box.runtime):
@@ -332,8 +311,9 @@ def check_runtime(box: Box) -> None:
 def check_keep_id(box: Box) -> None:
     """podman inspect reports UsernsMode "private" even with keep-id; check
     the effect: the host-owned workspace must belong to uid 1000 inside."""
-    owner = box.dev_podman(
-        ["exec", box.dev_container, "stat", "-c", "%u", "/workspace"],
+    owner = run(
+        ["podman", "exec", box.container, "stat", "-c", "%u", "/workspace"],
+        env=host_env(),
         capture=True,
         check=False,
     ).strip()
@@ -348,19 +328,11 @@ def test_login(box: Box) -> None:
     """Logs in through the jump host, the way an SSH client does with
     ProxyJump. The test always connects locally; clients on other machines
     use this host's name or address instead."""
-    published = subprocess.run(
-        ["podman", "port", jump_host.CONTAINER, "22"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        check=False,
-    )
-    if published.returncode != 0 or not published.stdout.strip():
+    published = jump_host.published_port()
+    if not published:
         raise Fail(f"jump host not running ({PROG} jump up)")
-    jbind, jport, jhost = local_endpoint(published.stdout)
-    name = json.loads(box.dev(["config", "--format", "json"], capture=True))[
-        "services"
-    ]["dev"]["hostname"]
+    jbind, jport, jhost = local_endpoint(published)
+    name = box.hostname
     opts = client_options(box.run / "known_hosts")
     proxy = shlex.join(["ssh", *opts, "-W", "%h:%p", "-p", jport, f"jump@{jhost}"])
     info(f"Testing: ssh -J jump@{jhost}:{jport} ubuntu@{name}")
@@ -395,74 +367,67 @@ def test_login(box: Box) -> None:
     raise Fail("SSH login through the jump host failed")
 
 
+def report_autostart(box: Box, on: bool) -> None:
+    if not on:
+        info(f"Autostart of box {box.name}: off ({PROG} box autostart on {box.dir})")
+        return
+    ok(f"box {box.name} starts at login")
+    if not jump_host.has_autostart():
+        # Access through Podman (e.g. attaching an editor) works without it.
+        warn(
+            "the jump host does not start at login, so SSH clients cannot reach "
+            f"this box until it runs. To start it too: {PROG} jump autostart on"
+        )
+
+
+# --- box up / down / autostart ---------------------------------------------
+
+
 def up(args) -> None:
+    quadlet.check_systemd()
     box = Box(args.box_dir)
     install_runsc()
-    write_runtime_config(box)
+    write_runtime_wrapper(box)
     write_authorized_keys(box.run / "authorized_keys")
-    write_sidecars_compose(box)
     clone_workspace(box)
     build_images(box)
-    with box.services():
-        create_networks(box)
-        if box.sidecars:
-            box.sidecars_compose(["up", "-d", "--wait", "--remove-orphans"])
-        box.dev(["up", "-d", "--force-recreate"])
-        check_runtime(box)
-        check_keep_id(box)
-        test_login(box)
-    apply_autostart(box, autostart.enabled_in(box.env_file))
+    pull_sidecar_images(box)
+    check_ssh_access()
+    box.remove_legacy()
+    on = autostart.enabled_in(box.env_file)
+    quadlet.install(box.unit_dir, box.units(on))
+    quadlet.restart(box.services())
+    check_runtime(box)
+    check_keep_id(box)
+    test_login(box)
+    report_autostart(box, on)
 
 
 def down(args) -> None:
     box = Box(args.box_dir)
-    write_runtime_config(box)
-    write_sidecars_compose(box)
-    with box.services():
-        box.dev(["down"])
-        if box.sidecars:
-            box.sidecars_compose(["down", "--remove-orphans"])
-        remove_networks(box)
-
-
-# --- box autostart ---------------------------------------------------------
-
-
-def check_autostart(box: Box) -> None:
-    """What podman-restart.service needs to start dev under gVisor with a
-    plain `podman start`."""
-    info_ = autostart.inspect(box.dev_container)
-    if not info_:
-        raise Fail(f"box {box.name} has no dev container; run: {PROG} box up {box.dir}")
-    runtime = info_.get("OCIRuntime", "")
-    if runtime != str(box.runtime):
-        raise Fail(
-            f"dev was created with the runtime '{runtime}', which a plain podman "
-            f"start cannot find; recreate it once: {PROG} box up {box.dir}"
-        )
-    if not (box.runtime.is_file() and (BIN / "runsc").is_file()):
-        raise Fail(
-            f"{box.runtime} or {BIN}/runsc missing; run: {PROG} box up {box.dir}"
-        )
-    autostart.check_systemd()
-
-
-def apply_autostart(box: Box, on: bool) -> None:
-    """Sets the restart policy of all containers of the box; with on, also
-    enables podman-restart.service and warns if the jump host stays off."""
-    if on:
-        check_autostart(box)
-    autostart.set_policy(box.containers(), on)
-    if not on:
-        info(f"Autostart of box {box.name}: off ({PROG} box autostart on {box.dir})")
-        return
-    autostart.enable_service()
-    ok(f"box {box.name} starts at login ({autostart.POLICY[True]})")
-    autostart.warn_without_jump(jump_host.CONTAINER, f"{PROG} jump autostart on")
+    # The network units too: they stay "active (exited)" otherwise.
+    quadlet.stop(
+        box.services()
+        + [quadlet.service(u) for u in (box.egress_unit, box.services_unit)]
+    )
+    quadlet.uninstall(box.unit_dir)
+    for network in (
+        f"agent-containers-{box.name}-egress",
+        f"agent-containers-{box.name}-services",
+    ):
+        succeeds(["podman", "network", "rm", network], env=host_env())
+    box.remove_legacy()
+    info(f"Box {box.name} stopped; its units are removed (volumes and workspace stay).")
 
 
 def set_autostart(args) -> None:
+    quadlet.check_systemd()
     box = Box(args.box_dir)
+    if not (box.unit_dir / box.dev_unit).is_file():
+        raise Fail(f"box {box.name} has no units yet; run: {PROG} box up {box.dir}")
     on = args.state == "on"
-    apply_autostart(box, on)
+    # A unit change takes effect without a restart: daemon-reload only
+    # rewires what starts at login.
+    quadlet.install(box.unit_dir, box.units(on))
     autostart.record(box.env_file, on, f"{PROG} box autostart")
+    report_autostart(box, on)
