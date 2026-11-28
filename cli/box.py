@@ -4,6 +4,8 @@ with rootless Podman and systemd (Quadlet).
   box new BOX_DIR      create a box from template/box/, asking for its settings
   box up [BOX_DIR]     clone, build, start, test the SSH login
   box down [BOX_DIR]   stop and remove its units (volumes and workspace stay)
+  box remove [BOX_DIR] [--yes]
+                       down, then delete its volumes, image and run/ (asks)
   box autostart on|off [BOX_DIR]
                        start the box at login or not
 
@@ -41,6 +43,7 @@ from .common import (
     Fail,
     ask,
     build_image,
+    confirm,
     host_env,
     info,
     interactive,
@@ -61,6 +64,7 @@ GVISOR_URL = (
 # The hostname is also the name on the jump host's network and in ssh_config.
 HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?")
 IMAGE_LINE = re.compile(r"^Image=(\S+)", re.MULTILINE)
+VOLUME_LINE = re.compile(r"^Volume=([^:\s]+):", re.MULTILINE)
 
 
 def register(commands) -> None:
@@ -82,6 +86,14 @@ def register(commands) -> None:
         p = actions.add_parser(name, help=text)
         p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
         p.set_defaults(func=func)
+    p = actions.add_parser(
+        "remove", help="down, then delete its volumes, image and run/ (asks)"
+    )
+    p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
+    p.add_argument(
+        "--yes", action="store_true", help="do not ask (the directory stays)"
+    )
+    p.set_defaults(func=remove)
     p = actions.add_parser("autostart", help="start the box at login or not")
     p.add_argument("state", choices=("on", "off"))
     p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
@@ -379,8 +391,8 @@ def up(args) -> None:
     report_autostart(box, on)
 
 
-def down(args) -> None:
-    box = Box(args.box_dir)
+def stop(box: Box) -> None:
+    """Stops the box and removes its units and networks."""
     # The network units too: they stay "active (exited)" otherwise.
     quadlet.stop(
         box.services()
@@ -392,7 +404,62 @@ def down(args) -> None:
         f"agent-containers-{box.name}-services",
     ):
         succeeds(["podman", "network", "rm", network], env=host_env())
+
+
+def down(args) -> None:
+    box = Box(args.box_dir)
+    stop(box)
     info(f"Box {box.name} stopped; its units are removed (volumes and workspace stay).")
+
+
+def volumes(box: Box) -> list:
+    """The box's named volumes: home, host key and those its sidecars name
+    (Volume=<name>:… without a path). Taken from the units, never from a
+    name pattern: agent-containers-rlsp-* would also match the box
+    rlsp-tuxedo."""
+    names = [f"{quadlet.PREFIX}{box.name}-home", f"{quadlet.PREFIX}{box.name}-hostkeys"]
+    for unit, text in box.units(False).items():
+        if unit.endswith(".container"):
+            for source in VOLUME_LINE.findall(text):
+                if "/" not in source and source not in names:
+                    names.append(source)
+    return names
+
+
+def remove(args) -> None:
+    box = Box(args.box_dir)
+    if not args.yes:
+        if not interactive():
+            raise Fail("box remove deletes data; run it in a terminal or pass --yes", 2)
+        if not confirm(
+            f"Remove box {box.name}: containers, volumes (home with Orca's "
+            "worktrees, host key) and image?"
+        ):
+            info("Nothing removed.")
+            return
+    stop(box)
+    for volume in volumes(box):
+        succeeds(["podman", "volume", "rm", volume], env=host_env())
+    succeeds(["podman", "rmi", box.image], env=host_env())
+    shutil.rmtree(box.run, ignore_errors=True)
+    ok(f"box {box.name} removed: units, containers, volumes, image, run/")
+    # The directory holds the coding agent's clone, which may have work that
+    # was never pushed; the host does not run git there to find out.
+    if interactive() and confirm(
+        f"Also delete {box.dir} (Dockerfile, .env, gitconfig, sidecars/, "
+        "workspace/ with the coding agent's clone)?"
+    ):
+        try:
+            shutil.rmtree(box.dir)
+        except OSError as e:
+            # Files root created in the container belong to a subuid.
+            raise Fail(
+                f"could not delete everything in {box.dir} ({e}); "
+                f"the rest: podman unshare rm -rf {box.dir}"
+            ) from e
+        ok(f"deleted {box.dir}")
+    else:
+        info(f"{box.dir} stays; {PROG} box up {box.dir} starts the box again.")
 
 
 def set_autostart(args) -> None:

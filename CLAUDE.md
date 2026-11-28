@@ -24,6 +24,7 @@ SSH; check it before trying an alternative).
 ./agent-containers jump up|down              # jump host, once per host, start first
 ./agent-containers box new BOX_DIR           # create a box from template/box/ (asks)
 ./agent-containers box up|down [BOX_DIR]     # a box: sidecars, then dev
+./agent-containers box|jump remove [--yes]   # down, then delete volumes, image, run/
 ./agent-containers jump autostart on|off     # start at login (systemd)
 ./agent-containers box autostart on|off [BOX_DIR]
 experiments/sidecar-network.sh BOX_DIR       # reachability gVisor container <-> sidecar
@@ -45,9 +46,9 @@ No build system or test suite beyond these commands. A change is verified
 by running `./agent-containers box up <box>` and reading its
 `OK:`/`ERROR:` lines; `systemctl --user status agent-containers-<box>-dev`
 and `journalctl --user -u …` show the units. A throwaway box comes from
-`./agent-containers box new` (defaults without a terminal); after `box down`
-remove its volumes (`podman volume rm agent-containers-<box>-home
-agent-containers-<box>-hostkeys`) and its image.
+`./agent-containers box new` (defaults without a terminal); remove it with
+`./agent-containers box remove --yes <box>` and `rm -rf <box>` (or
+`podman unshare rm -rf <box>` if root wrote in its workspace).
 
 ## Layout
 

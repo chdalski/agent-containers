@@ -43,6 +43,11 @@ def ask(prompt: str, default: str = "") -> str:
     return answer or default
 
 
+def confirm(question: str) -> bool:
+    """A yes/no question; anything but y or yes counts as no."""
+    return input(f"{question} [y/N] > ").strip().lower() in ("y", "yes")
+
+
 def host_env(**extra: str) -> dict:
     """The environment for host commands, without CONTAINERS_CONF_OVERRIDE:
     a runsc override in the caller's shell would otherwise make every

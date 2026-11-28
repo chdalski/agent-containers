@@ -72,6 +72,7 @@ repository. Otherwise call it with its path.
 
 ```sh
 agent-containers jump up           # or: jump down
+agent-containers jump remove       # down, then delete host key volume, image, run/ (asks)
 ```
 
 The first run asks whether the jump host is reachable from this host only
@@ -89,6 +90,7 @@ cd ~/boxes/myproject
 $EDITOR Dockerfile                       # the project's tools
 agent-containers box up                      # BOX_DIR defaults to the current directory
 agent-containers box down                    # stops the box; volumes and workspace stay
+agent-containers box remove                  # down, then delete volumes, image, run/ (asks)
 ```
 
 `box new` asks for the dev container's hostname (default: the directory name),
@@ -237,7 +239,18 @@ Host <box>-<host>
    in through the jump host the way a client does.
 
 `box down` stops the services, removes the units and the box's networks.
-Volumes and the workspace stay.
+Volumes and the workspace stay; `box up` brings the box back as it was.
+
+`box remove` does the same and then deletes the box's volumes (home, host
+key, and those its sidecars name), its image and `run/`. It asks first,
+default no; without a terminal it needs `--yes`. Then it asks whether to
+delete the box directory too, again default no, and never without a
+terminal: the directory holds `workspace/`, whose clone may have work that
+was never pushed (the host runs no git there to check). Folders root created
+in the container belong to a subuid; remove what is left with
+`podman unshare rm -rf <box>`. `jump remove` deletes the jump host's units,
+host key volume, image and `run/`, and the shared network once no box uses
+it; `platform/jump/.env` stays.
 
 | `run/` file | Purpose |
 |---|---|

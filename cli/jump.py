@@ -2,6 +2,8 @@
 
   jump up     build and start, then test the login
   jump down   stop and remove its units (the host key volume stays)
+  jump remove [--yes]
+              down, then delete its host key volume, image and run/ (asks)
   jump autostart on|off
               start the jump host at login or not
 
@@ -14,6 +16,7 @@ runtime (crun); it owns the ssh-access network that the dev containers
 join.
 """
 
+import shutil
 import subprocess
 import time
 
@@ -24,11 +27,13 @@ from .common import (
     Fail,
     ask,
     build_image,
+    confirm,
     host_env,
     info,
     interactive,
     ok,
     read_env_file,
+    succeeds,
 )
 from .ssh import client_options, local_endpoint, write_authorized_keys
 
@@ -37,6 +42,7 @@ RUN = DIR / "run"
 ENV_FILE = DIR / ".env"
 IMAGE = "localhost/agent-containers-jump"
 CONTAINER = "agent-containers-jump"
+HOSTKEYS = "agent-containers-jump-hostkeys"
 UNIT_DIR = quadlet.ROOT / "jump"
 UNIT = f"{quadlet.PREFIX}jump.container"
 NETWORK_UNIT = f"{quadlet.PREFIX}jump-ssh-access.network"
@@ -54,6 +60,11 @@ def register(commands) -> None:
         func=up
     )
     actions.add_parser("down", help="stop and remove its units").set_defaults(func=down)
+    p = actions.add_parser(
+        "remove", help="down, then delete its host key volume, image and run/ (asks)"
+    )
+    p.add_argument("--yes", action="store_true", help="do not ask")
+    p.set_defaults(func=remove)
     p = actions.add_parser("autostart", help="start the jump host at login or not")
     p.add_argument("state", choices=("on", "off"))
     p.set_defaults(func=set_autostart)
@@ -190,10 +201,41 @@ def up(_args) -> None:
     report_autostart(on)
 
 
-def down(_args) -> None:
+def stop() -> None:
     quadlet.stop([SERVICE, quadlet.service(NETWORK_UNIT)])
     quadlet.uninstall(UNIT_DIR)
+
+
+def down(_args) -> None:
+    stop()
     info("Jump host stopped; its units are removed (host key volume and network stay).")
+
+
+def remove(args) -> None:
+    if not args.yes:
+        if not interactive():
+            raise Fail(
+                "jump remove deletes data; run it in a terminal or pass --yes", 2
+            )
+        if not confirm(
+            "Remove the jump host: container, host key volume (clients will see "
+            "a new fingerprint) and image?"
+        ):
+            info("Nothing removed.")
+            return
+    stop()
+    succeeds(["podman", "volume", "rm", HOSTKEYS], env=host_env())
+    succeeds(["podman", "rmi", IMAGE], env=host_env())
+    shutil.rmtree(RUN, ignore_errors=True)
+    ok(f"jump host removed: units, container, {HOSTKEYS}, image, run/")
+    # Boxes still attached keep the network; it goes with the last of them.
+    if succeeds(
+        ["podman", "network", "rm", "agent-containers-ssh-access"], env=host_env()
+    ):
+        ok("network agent-containers-ssh-access removed")
+    else:
+        info("network agent-containers-ssh-access stays: boxes still use it.")
+    info(f"{ENV_FILE} stays with your settings.")
 
 
 def set_autostart(args) -> None:
