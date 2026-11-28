@@ -50,8 +50,7 @@ Compose 5.8 as Compose provider, OpenSSH 10.2 in the container, on Fedora 45
 - A Podman service whose containers.conf no longer defines the name runsc
   cannot stop or replace a container that stored that name; `compose up
   --force-recreate` then fails and can leave the new container under a
-  temporary name. → agent-containers defines the name once when it removes
-  such containers of the Compose setup (`cli/legacy.py`).
+  temporary name.
 - `podman update --restart=…` on a running gVisor container stores the
   policy and does not restart it, but exits 125: Podman then runs `runsc
   update --resources`, which fails rootless ("cgroup cannot be nil"). On

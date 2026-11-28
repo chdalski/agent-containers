@@ -33,7 +33,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import autostart, legacy, quadlet
+from . import autostart, quadlet
 from . import jump as jump_host
 from .common import (
     PROG,
@@ -207,15 +207,6 @@ class Box:
             units[unit] = quadlet.render(source, values)
         return units
 
-    def remove_legacy(self) -> None:
-        legacy.remove_compose_leftovers(
-            projects=[f"{self.name}-dev", f"{self.name}-sidecars"],
-            networks=[f"{self.name}-egress", f"{self.name}-services"],
-            volumes=[f"{self.name}-dev_home", f"{self.name}-dev_hostkeys"],
-            known_hosts=self.run / "known_hosts",
-            runtime=self.runtime,
-        )
-
 
 def install_runsc() -> None:
     if (BIN / "runsc").exists():
@@ -379,7 +370,6 @@ def up(args) -> None:
     build_images(box)
     pull_sidecar_images(box)
     check_ssh_access()
-    box.remove_legacy()
     on = autostart.enabled_in(box.env_file)
     quadlet.install(box.unit_dir, box.units(on))
     quadlet.restart(box.services())
@@ -402,7 +392,6 @@ def down(args) -> None:
         f"agent-containers-{box.name}-services",
     ):
         succeeds(["podman", "network", "rm", network], env=host_env())
-    box.remove_legacy()
     info(f"Box {box.name} stopped; its units are removed (volumes and workspace stay).")
 
 

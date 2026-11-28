@@ -17,7 +17,7 @@ join.
 import subprocess
 import time
 
-from . import autostart, legacy, quadlet
+from . import autostart, quadlet
 from .common import (
     PROG,
     REPO_DIR,
@@ -170,15 +170,6 @@ def test_login() -> None:
     raise Fail(f"jump host login failed: {out}")
 
 
-def remove_legacy() -> None:
-    legacy.remove_compose_leftovers(
-        projects=["jump"],
-        networks=["ssh-access"],
-        volumes=["jump_hostkeys"],
-        known_hosts=RUN / "known_hosts",
-    )
-
-
 def report_autostart(on: bool) -> None:
     if on:
         ok("jump host starts at login")
@@ -192,7 +183,6 @@ def up(_args) -> None:
     configure()
     write_authorized_keys(RUN / "authorized_keys")
     build_image(IMAGE, DIR)
-    remove_legacy()
     on = autostart.enabled_in(ENV_FILE)
     install_units(on)
     quadlet.restart([SERVICE])
@@ -203,7 +193,6 @@ def up(_args) -> None:
 def down(_args) -> None:
     quadlet.stop([SERVICE, quadlet.service(NETWORK_UNIT)])
     quadlet.uninstall(UNIT_DIR)
-    remove_legacy()
     info("Jump host stopped; its units are removed (host key volume and network stay).")
 
 

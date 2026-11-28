@@ -55,8 +55,7 @@ agent-containers-<box>-hostkeys`) and its image.
   only, so it runs from the clone without installing anything
 - `cli/` — one module per command group (`box.py`, `jump.py`), shared
   helpers in `quadlet.py` (render, install, start units), `autostart.py`,
-  `common.py`, `ssh.py`; `legacy.py` removes leftovers of the former
-  Compose setup
+  `common.py`, `ssh.py`
 - `platform/` — used directly by every box, never copied; see
   `platform/README.md` for the contract of `agent-containers-base`
   - `base/` — the base image; `dev/` — unit templates of a box (dev, networks)
