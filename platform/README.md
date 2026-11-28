@@ -19,13 +19,14 @@ Dockerfile may add anything, but must not undo them:
 - sshd on port 22, login by key only, only for the user `box-user` (uid 1000)
 - the entrypoint: creates the host key on its volume, fixes owners after
   keep-id, starts sshd; keep `ENTRYPOINT`
-- `ssh-agent-relink`, `/etc/ssh/sshrc` and `/etc/profile.d/ssh-agent-sock.sh`:
-  a forwarded ssh-agent that survives reconnects
+- `ssh-agent-relink`, `/etc/ssh/sshrc`, `/etc/profile.d/ssh-agent-sock.sh` and
+  its fish version in `/etc/fish/conf.d/`: a forwarded ssh-agent that
+  survives reconnects
 - `/workspace` for the bind-mounted clone
 - git, curl and tar: Orca creates worktrees and installs its server
 
 Tools a project may change (editors, toolchains, CLIs) belong in the box's
-Dockerfile, which starts as a copy of `template/box/Dockerfile`.
+Dockerfile, which starts as a copy of a template's (`templates/`).
 
 ## A new base
 

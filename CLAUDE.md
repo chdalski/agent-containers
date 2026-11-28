@@ -22,7 +22,8 @@ SSH; check it before trying an alternative).
 
 ```sh
 ./agent-containers jump up|down              # jump host, once per host, start first
-./agent-containers box new BOX_DIR           # create a box from template/box/ (asks)
+./agent-containers box new BOX_DIR [--template NAME]   # from templates/ (asks)
+./agent-containers box templates             # list the templates
 ./agent-containers box up|down [BOX_DIR]     # a box: sidecars, then dev
 ./agent-containers box|jump remove [--yes]   # down, then delete volumes, image, run/
 ./agent-containers jump autostart on|off     # start at login (systemd)
@@ -65,8 +66,10 @@ and `journalctl --user -u …` show the units. A throwaway box comes from
     for sidecars
 - `experiments/` — tests of the substrate, not of this code; their results
   are the evidence in `docs/findings.md`
-- `template/box/` — copied once into a new box (Dockerfile, `.env`,
-  `gitconfig`, example sidecar), then owned by the box
+- `templates/` — copied once into a new box, then owned by the box:
+  `common/` (`.env`, `gitconfig`) plus one template folder (`Dockerfile`,
+  optional `sidecars/` and `defaults.env`): `minimal`, `postgres`,
+  `claude-dev`
 - `bin/`, `platform/jump/.env`, `platform/jump/run/` — generated or
   personal, gitignored
 
@@ -89,7 +92,7 @@ and `journalctl --user -u …` show the units. A throwaway box comes from
   `quadlet.render`. Units are generated: edit the templates, not
   `~/.config/containers/systemd/agent-containers/`.
 - What the CLI relies on belongs in `platform/base/`; tools a project
-  may change belong in the box's Dockerfile (template: `template/box/`).
+  may change belong in the box's Dockerfile (templates: `templates/`).
 
 ## Gotchas
 

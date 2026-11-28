@@ -31,7 +31,7 @@ In the clone of this repository:
 ```sh
 ln -s "$PWD/agent-containers" ~/.local/bin/   # agent-containers in your PATH
 agent-containers jump up        # first run asks: local only or network, port
-agent-containers box new ~/boxes/myproject   # asks: hostname, repository, Git identity
+agent-containers box new ~/boxes/myproject   # asks: hostname, repository, Git identity; --template, see box templates
 $EDITOR ~/boxes/myproject/Dockerfile     # add the project's tools
 agent-containers box up ~/boxes/myproject
 ```

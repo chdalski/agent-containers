@@ -1,7 +1,10 @@
 """agent-containers box: a dev container (gVisor) and its sidecars (crun),
 with rootless Podman and systemd (Quadlet).
 
-  box new BOX_DIR      create a box from template/box/, asking for its settings
+  box new BOX_DIR [--template NAME]
+                       create a box from templates/ (default: minimal), asking
+                       for its settings
+  box templates        list the templates
   box up [BOX_DIR]     clone, build, start, test the SSH login
   box down [BOX_DIR]   stop and remove its units (volumes and workspace stay)
   box remove [BOX_DIR] [--yes]
@@ -14,7 +17,7 @@ this repository:
   Dockerfile   the dev image: FROM agent-containers-base:<distro>-<version>
                + project tools
   .env         DEV_HOSTNAME, REPO_URL, SIDECARS, AUTOSTART
-               (see template/box/.env.example)
+               (see templates/common/.env.example)
   gitconfig    the coding agent's Git identity, mounted as /etc/gitconfig
   sidecars/    one folder per sidecar with <name>.container, chosen by SIDECARS
   workspace/   the coding agent's clone (created here)
@@ -67,6 +70,7 @@ GVISOR_URL = (
 HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?")
 IMAGE_LINE = re.compile(r"^Image=(\S+)", re.MULTILINE)
 BASES = REPO_DIR / "platform" / "base"
+TEMPLATES = REPO_DIR / "templates"
 # FROM [localhost/]agent-containers-base[:<distro>-<version>] in a box's Dockerfile.
 BASE_FROM = re.compile(
     r"^\s*FROM\s+(?:localhost/)?agent-containers-base(?::([a-z]+)-(\S+))?(\s|$)",
@@ -82,11 +86,18 @@ def register(commands) -> None:
         description=__doc__.split("\n\n", 1)[0],
     )
     actions = parser.add_subparsers(dest="action", required=True, metavar="ACTION")
-    new_parser = actions.add_parser(
-        "new", help="create a box from template/box/ (asks)"
-    )
+    new_parser = actions.add_parser("new", help="create a box from a template (asks)")
     new_parser.add_argument("box_dir", metavar="BOX_DIR")
+    new_parser.add_argument(
+        "--template",
+        default="minimal",
+        metavar="NAME",
+        help="a folder in templates/ (default: minimal; see: box templates)",
+    )
     new_parser.set_defaults(func=new)
+    actions.add_parser("templates", help="list the templates").set_defaults(
+        func=list_templates
+    )
     for name, func, text in (
         ("up", up, "clone, build, start, test the SSH login"),
         ("down", down, "stop and remove its units (volumes and workspace stay)"),
@@ -111,44 +122,82 @@ def register(commands) -> None:
 # --- box new ---------------------------------------------------------------
 
 
+def templates() -> dict:
+    """Template name -> description, the first comment line of its
+    Dockerfile without the leading "<name>:"."""
+    found = {}
+    for dockerfile in sorted(TEMPLATES.glob("*/Dockerfile")):
+        name = dockerfile.parent.name
+        first = (
+            dockerfile.read_text().splitlines()[0] if dockerfile.stat().st_size else ""
+        )
+        found[name] = first.lstrip("# ").removeprefix(f"{name}:").strip()
+    return found
+
+
+def list_templates(_args) -> None:
+    for name, description in templates().items():
+        info(f"{name:12} {description}")
+
+
 def new(args) -> None:
-    """Copies template/box/, asks for the settings (or takes the defaults
-    without a terminal) and writes .env and gitconfig."""
+    """Copies templates/common/ and the template over it, asks for the
+    settings (or takes the defaults without a terminal) and writes .env and
+    gitconfig. The template's defaults.env presets values of .env."""
     box = Path(args.box_dir)
     if box.exists():
         raise Fail(f"{box} exists already", 2)
     if not quadlet.UNIT_NAME.fullmatch(box.name):
         raise Fail(f"box name '{box.name}': letters, digits, '.', '_' and '-' only", 2)
-    host, repo = box.name, ""
+    if args.template not in templates():
+        raise Fail(
+            f"no template '{args.template}' (there are: {', '.join(templates())})", 2
+        )
+    template = TEMPLATES / args.template
+    settings = {"REPO_URL": ""}
+    if (template / "defaults.env").is_file():
+        settings.update(read_env_file(template / "defaults.env"))
+    settings["DEV_HOSTNAME"] = box.name
     gname, gmail = "Coding Agent", "agent@example.invalid"
     if interactive():
-        info(f"New box {box}:")
-        host = ask(f"Hostname of the dev container, unique per host [{host}]", host)
-        repo = ask(
+        info(f"New box {box} from template {args.template}:")
+        settings["DEV_HOSTNAME"] = ask(
+            f"Hostname of the dev container, unique per host [{box.name}]", box.name
+        )
+        settings["REPO_URL"] = ask(
             "Repository to clone, e.g. git@github.com:me/project.git (empty: none)"
         )
         gname = ask(f"Git name of the coding agent [{gname}]", gname)
         gmail = ask(f"Git email of the coding agent [{gmail}]", gmail)
+    host = settings["DEV_HOSTNAME"]
     if not HOSTNAME.fullmatch(host):
         raise Fail(
             f"hostname '{host}': lowercase letters, digits and inner hyphens only", 2
         )
 
     box.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(REPO_DIR / "template" / "box", box)
-    settings = {"DEV_HOSTNAME": host, "REPO_URL": repo}
-    lines = []
+    shutil.copytree(TEMPLATES / "common", box)
+    shutil.copytree(
+        template, box, dirs_exist_ok=True, ignore=shutil.ignore_patterns("defaults.env")
+    )
+    lines, written = [], set()
     for line in (box / ".env.example").read_text().splitlines(keepends=True):
         key = line.split("=", 1)[0]
-        lines.append(
-            f"{key}={settings[key]}\n" if "=" in line and key in settings else line
-        )
+        if "=" in line and not line.startswith("#") and key in settings:
+            lines.append(f"{key}={settings[key]}\n")
+            written.add(key)
+        else:
+            lines.append(line)
+    # Keys a template sets that templates/common/.env.example does not know.
+    for key, value in settings.items():
+        if key not in written:
+            lines.append(f"{key}={value}\n")
     (box / ".env").write_text("".join(lines))
     (box / ".env.example").unlink()
     (box / "gitconfig.example").rename(box / "gitconfig")
     run(["git", "config", "--file", str(box / "gitconfig"), "user.name", gname])
     run(["git", "config", "--file", str(box / "gitconfig"), "user.email", gmail])
-    info(f"Created {box} (DEV_HOSTNAME={host}).")
+    info(f"Created {box} from template {args.template} (DEV_HOSTNAME={host}).")
     info(
         f"Next: add the project's tools to {box}/Dockerfile, then: {PROG} box up {box}"
     )

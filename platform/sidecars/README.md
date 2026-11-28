@@ -9,7 +9,7 @@ nothing in it can start containers outside gVisor.
 Sidecars belong to a box, not to this repository: `<box>/sidecars/<name>/`
 holds `<name>.container`, a Quadlet unit (see `podman-systemd.unit(5)`),
 plus any files the sidecar needs (seeds, config).
-`template/box/sidecars/postgres/` shows the pattern.
+`templates/postgres/sidecars/postgres/` shows the pattern.
 
 - A sidecar runs when named in `SIDECARS` in `.env`, e.g.
   `SIDECARS=postgres`. SSH access is not a sidecar: the host's jump host

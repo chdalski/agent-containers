@@ -13,7 +13,7 @@ network, is in [findings.md](findings.md).
 | Block | What it is | Where | How it is used |
 |---|---|---|---|
 | **Platform** | Command line, base image, unit templates of the dev container and the jump host, rules for sidecars | `agent-containers`, `cli/`, `platform/` in this repository | Used directly by every box, never copied. `git pull` updates it for all boxes. |
-| **Template** | Start of a new box | `template/box/` in this repository | Copied once; the copy belongs to the box. |
+| **Template** | Start of a new box | `templates/<name>/` in this repository, on top of `templates/common/` | Copied once; the copy belongs to the box. |
 | **Box** | One project: its Dockerfile, settings, sidecars and the coding agent's clone | A directory outside this repository, e.g. `~/boxes/<name>/` | Started with `agent-containers box up <box>`. |
 | **Jump host** | The host's only SSH port into the boxes | `platform/jump/` | One per host, started once before any box. |
 | **Sidecar** | A further container of a box, e.g. a test database | `<box>/sidecars/<name>/<name>.container` | A Quadlet unit; runs without gVisor; reachable only over the box's network. |
@@ -92,7 +92,8 @@ networks (see [Several hosts](#several-hosts)).
 ### A new box
 
 ```sh
-agent-containers box new ~/boxes/myproject   # copies template/box/, asks for the settings
+agent-containers box templates               # minimal, postgres, claude-dev, …
+agent-containers box new ~/boxes/myproject --template claude-dev   # default: minimal; asks for the settings
 cd ~/boxes/myproject
 $EDITOR Dockerfile                       # the project's tools
 agent-containers box up                      # BOX_DIR defaults to the current directory
@@ -100,10 +101,26 @@ agent-containers box down                    # stops the box; volumes and worksp
 agent-containers box remove                  # down, then delete volumes, image, run/ (asks)
 ```
 
-`box new` asks for the dev container's hostname (default: the directory name),
-the repository to clone and the coding agent's Git name and email, and
-writes `.env` and `gitconfig`. Without a terminal it takes the defaults.
-Edit both files later as needed.
+`box new` copies `templates/common/` (`.env`, `gitconfig`) and the chosen
+template over it, asks for the dev container's hostname (default: the
+directory name), the repository to clone and the coding agent's Git name and
+email, and writes `.env` and `gitconfig`. Without a terminal it takes the
+defaults. Edit both files later as needed.
+
+| Template | Content |
+|---|---|
+| `minimal` | Ubuntu 26.04 with common command-line tools |
+| `postgres` | `minimal` plus a Postgres sidecar (`SIDECARS=postgres`), the example of a test service |
+| `claude-dev` | fish with starship in terminals, mise for project tools (in the home volume, so they survive rebuilds) |
+
+A template is a folder in `templates/` with a `Dockerfile` (its first
+comment line is the description `box templates` shows), optionally
+`sidecars/` and a `defaults.env` that presets values of `.env`.
+
+In `claude-dev` the login shell stays bash and interactive terminals switch
+to fish: commands over SSH (`ssh box 'cmd'`), Orca's installer and scripts
+send sh syntax, which fish as login shell rejects (tested: `if [ … ]; then`
+fails with "Missing end to balance this if statement").
 
 | Box file | Content |
 |---|---|
@@ -341,7 +358,8 @@ at a live socket:
 
 - `/etc/ssh/sshrc` runs it at each SSH session, preferring that session's
   socket; `/etc/profile.d/ssh-agent-sock.sh` runs it at shell start and sets
-  `SSH_AUTH_SOCK` to the link.
+  `SSH_AUTH_SOCK` to the link, and `/etc/fish/conf.d/` does the same for
+  fish, which does not read `/etc/profile`.
 - A live link stays, so a short second session cannot take it over and
   leave it dead.
 - A socket counts as live only if `ssh-add -l` reaches it; the file of a
