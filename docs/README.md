@@ -271,16 +271,19 @@ Host <box>-<host>
 `box down` stops the services, removes the units and the box's networks.
 Volumes and the workspace stay; `box up` brings the box back as it was.
 
-`box remove` does the same and then deletes the box's volumes (home, host
-key, and those its sidecars name), its image and `run/`. It asks first,
-default no; without a terminal it needs `--yes`. Then it asks whether to
-delete the box directory too, again default no, and never without a
-terminal: the directory holds `workspace/`, whose clone may have work that
+`box remove` does the same and then deletes the box's home, the volumes its
+sidecars name, its image and `run/`. It asks first, default no; without a
+terminal it needs `--yes`. Then it asks whether to delete the SSH host key
+too, default no: kept, the box comes back with `box up` with a fresh home
+and the same fingerprint, so clients notice nothing (`--hostkey` deletes it
+without asking). Last it asks whether to delete the box directory, again
+default no, and never without a terminal: the directory holds `workspace/`, whose clone may have work that
 was never pushed (the host runs no git there to check). Folders root created
 in the container belong to a subuid; remove what is left with
 `podman unshare rm -rf <box>`. `jump remove` deletes the jump host's units,
-host key volume, image and `run/`, and the shared network once no box uses
-it; `platform/jump/.env` stays.
+image and `run/`, and the shared network once no box uses it; it asks about
+its host key the same way (a new one changes the fingerprint for every
+client); `platform/jump/.env` stays.
 
 | `run/` file | Purpose |
 |---|---|

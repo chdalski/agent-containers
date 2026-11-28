@@ -2,8 +2,9 @@
 
   jump up     build and start, then test the login
   jump down   stop and remove its units (the host key volume stays)
-  jump remove [--yes]
-              down, then delete its host key volume, image and run/ (asks)
+  jump remove [--yes] [--hostkey]
+              down, then delete its image and run/; asks about the host key
+              (default: keep)
   jump autostart on|off
               start the jump host at login or not
 
@@ -60,10 +61,13 @@ def register(commands) -> None:
         func=up
     )
     actions.add_parser("down", help="stop and remove its units").set_defaults(func=down)
-    p = actions.add_parser(
-        "remove", help="down, then delete its host key volume, image and run/ (asks)"
+    p = actions.add_parser("remove", help="down, then delete its image and run/ (asks)")
+    p.add_argument("--yes", action="store_true", help="do not ask (the host key stays)")
+    p.add_argument(
+        "--hostkey",
+        action="store_true",
+        help="also delete the SSH host key (clients see a new fingerprint)",
     )
-    p.add_argument("--yes", action="store_true", help="do not ask")
     p.set_defaults(func=remove)
     p = actions.add_parser("autostart", help="start the jump host at login or not")
     p.add_argument("state", choices=("on", "off"))
@@ -212,22 +216,30 @@ def down(_args) -> None:
 
 
 def remove(args) -> None:
+    delete_key = args.hostkey
     if not args.yes:
         if not interactive():
             raise Fail(
                 "jump remove deletes data; run it in a terminal or pass --yes", 2
             )
-        if not confirm(
-            "Remove the jump host: container, host key volume (clients will see "
-            "a new fingerprint) and image?"
-        ):
+        if not confirm("Remove the jump host: container, image and run/?"):
             info("Nothing removed.")
             return
+        # A new jump host key means a new fingerprint for every client of
+        # every box on this host.
+        if not delete_key:
+            delete_key = confirm(
+                "Also delete its SSH host key? Every client will see a new fingerprint."
+            )
     stop()
-    succeeds(["podman", "volume", "rm", HOSTKEYS], env=host_env())
+    if delete_key:
+        succeeds(["podman", "volume", "rm", HOSTKEYS], env=host_env())
     succeeds(["podman", "rmi", IMAGE], env=host_env())
     shutil.rmtree(RUN, ignore_errors=True)
-    ok(f"jump host removed: units, container, {HOSTKEYS}, image, run/")
+    ok(
+        "jump host removed: units, container, image, run/"
+        + (f"; host key deleted ({HOSTKEYS})" if delete_key else "; host key kept")
+    )
     # Boxes still attached keep the network; it goes with the last of them.
     if succeeds(
         ["podman", "network", "rm", "agent-containers-ssh-access"], env=host_env()

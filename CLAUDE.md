@@ -25,7 +25,7 @@ SSH; check it before trying an alternative).
 ./agent-containers box new BOX_DIR [--template NAME]   # from templates/ (asks)
 ./agent-containers box templates             # list the templates
 ./agent-containers box up|down [BOX_DIR]     # a box: sidecars, then dev
-./agent-containers box|jump remove [--yes]   # down, then delete volumes, image, run/
+./agent-containers box|jump remove [--yes] [--hostkey]   # down, then delete home, image, run/
 ./agent-containers jump autostart on|off     # start at login (systemd)
 ./agent-containers box autostart on|off [BOX_DIR]
 experiments/sidecar-network.sh BOX_DIR       # reachability gVisor container <-> sidecar

@@ -7,8 +7,9 @@ with rootless Podman and systemd (Quadlet).
   box templates        list the templates
   box up [BOX_DIR]     clone, build, start, test the SSH login
   box down [BOX_DIR]   stop and remove its units (volumes and workspace stay)
-  box remove [BOX_DIR] [--yes]
-                       down, then delete its volumes, image and run/ (asks)
+  box remove [BOX_DIR] [--yes] [--hostkey]
+                       down, then delete its home, volumes, image and run/;
+                       asks about the host key (default: keep) and the directory
   box autostart on|off [BOX_DIR]
                        start the box at login or not
 
@@ -110,7 +111,14 @@ def register(commands) -> None:
     )
     p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
     p.add_argument(
-        "--yes", action="store_true", help="do not ask (the directory stays)"
+        "--yes",
+        action="store_true",
+        help="do not ask (the host key and the directory stay)",
+    )
+    p.add_argument(
+        "--hostkey",
+        action="store_true",
+        help="also delete the SSH host key (clients see a new fingerprint)",
     )
     p.set_defaults(func=remove)
     p = actions.add_parser("autostart", help="start the box at login or not")
@@ -481,37 +489,54 @@ def down(args) -> None:
     info(f"Box {box.name} stopped; its units are removed (volumes and workspace stay).")
 
 
+def hostkey_volume(box: Box) -> str:
+    return f"{quadlet.PREFIX}{box.name}-hostkeys"
+
+
 def volumes(box: Box) -> list:
-    """The box's named volumes: home, host key and those its sidecars name
-    (Volume=<name>:… without a path). Taken from the units, never from a
-    name pattern: agent-containers-rlsp-* would also match the box
-    rlsp-tuxedo."""
-    names = [f"{quadlet.PREFIX}{box.name}-home", f"{quadlet.PREFIX}{box.name}-hostkeys"]
+    """The box's named volumes except the host key: home and those its
+    sidecars name (Volume=<name>:… without a path). Taken from the units,
+    never from a name pattern: agent-containers-rlsp-* would also match the
+    box rlsp-tuxedo."""
+    names = [f"{quadlet.PREFIX}{box.name}-home"]
     for unit, text in box.units(False).items():
         if unit.endswith(".container"):
             for source in VOLUME_LINE.findall(text):
-                if "/" not in source and source not in names:
+                if "/" not in source and source not in names + [hostkey_volume(box)]:
                     names.append(source)
     return names
 
 
 def remove(args) -> None:
     box = Box(args.box_dir)
+    # All questions first, so nothing is half done when one is declined.
+    delete_key = args.hostkey
     if not args.yes:
         if not interactive():
             raise Fail("box remove deletes data; run it in a terminal or pass --yes", 2)
         if not confirm(
-            f"Remove box {box.name}: containers, volumes (home with Orca's "
-            "worktrees, host key) and image?"
+            f"Remove box {box.name}: containers, home (Orca's worktrees, "
+            "dotfiles, logins), sidecar volumes and image?"
         ):
             info("Nothing removed.")
             return
+        # The host key is the box's identity for SSH clients; keeping it lets
+        # the box come back with a fresh home and the same fingerprint.
+        if not delete_key:
+            delete_key = confirm(
+                "Also delete its SSH host key? Clients will see a new fingerprint."
+            )
     stop(box)
     for volume in volumes(box):
         succeeds(["podman", "volume", "rm", volume], env=host_env())
+    if delete_key:
+        succeeds(["podman", "volume", "rm", hostkey_volume(box)], env=host_env())
     succeeds(["podman", "rmi", box.image], env=host_env())
     shutil.rmtree(box.run, ignore_errors=True)
-    ok(f"box {box.name} removed: units, containers, volumes, image, run/")
+    ok(
+        f"box {box.name} removed: units, containers, home and sidecar volumes, "
+        "image, run/" + ("; host key deleted" if delete_key else "; host key kept")
+    )
     # The directory holds the coding agent's clone, which may have work that
     # was never pushed; the host does not run git there to find out.
     if interactive() and confirm(
@@ -527,6 +552,12 @@ def remove(args) -> None:
                 f"the rest: podman unshare rm -rf {box.dir}"
             ) from e
         ok(f"deleted {box.dir}")
+        if not delete_key:
+            info(
+                f"The host key stays in the volume {hostkey_volume(box)}: a new box "
+                f"named {box.name} takes it over; to delete it: "
+                f"podman volume rm {hostkey_volume(box)}"
+            )
     else:
         info(f"{box.dir} stays; {PROG} box up {box.dir} starts the box again.")
 
