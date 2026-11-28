@@ -352,7 +352,8 @@ Podman.
 ```sh
 experiments/sidecar-network.sh <box>   # gVisor container <-> sidecar, with and without network=host
 experiments/network-matrix.sh <box>    # published-port variants for a gVisor container
+experiments/quadlet.sh                  # a throwaway box as Quadlet units (systemd)
 ```
 
-Both need a box that was started once (for its `run/containers.conf`) and
+The first two need a box that was started once (for its `run/containers.conf`) and
 the image `agent-containers-base`.

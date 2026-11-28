@@ -28,6 +28,7 @@ SSH; check it before trying an alternative).
 ./agent-containers box autostart on|off [BOX_DIR]
 experiments/sidecar-network.sh BOX_DIR       # reachability gVisor container <-> sidecar
 experiments/network-matrix.sh BOX_DIR        # published-port variants (evidence in findings.md)
+experiments/quadlet.sh                       # a box as Quadlet units (needs the jump host)
 mise run lint                                # ruff check + format check, shellcheck, via hk
 mise run fix                                 # apply ruff fixes and formatting
 hk install --mise                            # once per clone: pre-push hook (or --global once per machine)

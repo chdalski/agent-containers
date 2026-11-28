@@ -218,3 +218,28 @@ Container with `--memory 512m --cpus 2`, then 900 MB allocated inside:
   environment forget` and a reconnect repair it.
 - Orca creates worktrees under `workspaceDir` (default `~/orca/workspaces`),
   not next to the main repository.
+
+## A box as Quadlet units
+
+Can a box run as Quadlet units (systemd, `~/.config/containers/systemd/`)
+instead of two Compose projects? Tested with `experiments/quadlet.sh`
+(Podman 6.2.1): an internal network, a Postgres sidecar with a healthcheck
+and `Notify=healthy`, and `dev` from `agent-containers-base`.
+
+- **Runtime per container:** `GlobalArgs=--runtime=<path>/runsc-rootless`
+  runs `dev` under gVisor. Quadlet calls plain `podman run`, which honours
+  `--runtime`; only the Compose API ignores it. No private Podman service.
+- **Order:** with `After=` on the sidecar and `Notify=healthy` there, `dev`
+  started 70–560 ms after the sidecar became healthy.
+- **keep-id** (`UserNS=keep-id`, `User=0`), the internal network, the
+  `ssh-access` network with `NetworkAlias=` and the SSH login through the
+  jump host work as with Compose.
+- **Autostart:** with `[Install] WantedBy=default.target` the generator puts
+  the unit into `default.target`; systemd starts it at login, without
+  `podman-restart.service`.
+- **Isolation:** a unit that fails to start (missing image) leaves the other
+  units running; each unit is its own service.
+- **Coupling:** with `Requires=` on the sidecar, restarting the sidecar
+  restarts `dev` too. With `Wants=` (plus `After=`) `dev` keeps running and
+  the start order still holds.
+
