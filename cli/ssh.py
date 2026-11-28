@@ -10,7 +10,7 @@ def write_authorized_keys(path: Path) -> None:
     """Writes the keys of the host's ssh-agent; there is no .pub file on
     the host."""
     result = subprocess.run(["ssh-add", "-L"], stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, text=True)
+                            stderr=subprocess.DEVNULL, text=True, check=False)
     if result.returncode != 0:
         raise Fail("no keys in the ssh-agent (ssh-add -L failed)")
     path.write_text(result.stdout)

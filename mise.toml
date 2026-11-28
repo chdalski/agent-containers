@@ -1,0 +1,11 @@
+# Tools for developing agent-containers; using it needs none of them.
+#   mise install      install the tools below
+#   mise run lint     lint the CLI
+
+[tools]
+# A fixed version, so everyone gets the same findings.
+ruff = "0.17.6"
+
+[tasks.lint]
+description = "Lint the CLI"
+run = "ruff check"

@@ -34,8 +34,19 @@ import time
 from contextlib import ExitStack
 from pathlib import Path
 
-from .common import (PROG, REPO_DIR, Fail, ask, host_env, info, interactive,
-                     ok, read_env_file, run, succeeds)
+from .common import (
+    PROG,
+    REPO_DIR,
+    Fail,
+    ask,
+    host_env,
+    info,
+    interactive,
+    ok,
+    read_env_file,
+    run,
+    succeeds,
+)
 from .podman import compose, podman_service
 from .ssh import client_options, local_endpoint, write_authorized_keys
 
@@ -257,7 +268,8 @@ def test_login(box: Box) -> None:
     ProxyJump. The test always connects locally; clients on other machines
     use this host's name or address instead."""
     published = subprocess.run(["podman", "port", "jump-jump-1", "22"],
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                               check=False)
     if published.returncode != 0 or not published.stdout.strip():
         raise Fail(f"jump host not running ({PROG} jump up)")
     jbind, jport, jhost = local_endpoint(published.stdout)
@@ -267,7 +279,8 @@ def test_login(box: Box) -> None:
     info(f"Testing: ssh -J jump@{jhost}:{jport} ubuntu@{name}")
     for _ in range(20):
         if subprocess.run(["ssh", "-n", *opts, "-o", f"ProxyCommand={proxy}",
-                           f"ubuntu@{name}", "dmesg | head -1; hostname"]).returncode == 0:
+                           f"ubuntu@{name}", "dmesg | head -1; hostname"],
+                          check=False).returncode == 0:
             ok(f"box {box.name}: SSH login through the jump host works (tested via {jhost}:{jport})")
             info(f"    ssh_config: HostName {name}, User ubuntu, ProxyJump to the jump host on port {jport}")
             if jbind == "0.0.0.0":

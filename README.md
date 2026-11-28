@@ -63,6 +63,16 @@ To use the boxes of one host from another machine, see "Several hosts" in
   rootless Podman, networking and SSH, and what the setup does because of it.
 - [platform/README.md](platform/README.md): the contract of the base image.
 
+## Development
+
+Using agent-containers needs only the requirements above. To work on the
+CLI, install the development tools with [mise](https://mise.jdx.dev):
+
+```sh
+mise install      # ruff, pinned in mise.toml
+mise run lint     # ruff check
+```
+
 ## License
 
 MIT, see `LICENSE`.

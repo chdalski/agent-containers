@@ -1,0 +1,4 @@
+# Same as the version check in agent-containers.
+target-version = "py310"
+# The entry point has no .py suffix: it is a command.
+extend-include = ["agent-containers"]

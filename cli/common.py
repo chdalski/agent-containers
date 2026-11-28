@@ -55,7 +55,8 @@ def run(cmd: list, *, env: dict | None = None, cwd: Path | None = None,
     stderr always reaches the terminal, so a failing tool explains itself.
     """
     stdout = subprocess.PIPE if capture else (subprocess.DEVNULL if quiet else None)
-    result = subprocess.run(cmd, env=env, cwd=cwd, stdout=stdout, text=True)
+    result = subprocess.run(cmd, env=env, cwd=cwd, stdout=stdout, text=True,
+                            check=False)
     if check and result.returncode != 0:
         raise Fail(f"{' '.join(map(str, cmd[:3]))} failed (exit {result.returncode})")
     return result.stdout if capture else result
@@ -64,7 +65,7 @@ def run(cmd: list, *, env: dict | None = None, cwd: Path | None = None,
 def succeeds(cmd: list, *, env: dict | None = None) -> bool:
     """True if the command exits 0; its output is dropped."""
     return subprocess.run(cmd, env=env, stdout=subprocess.DEVNULL,
-                          stderr=subprocess.DEVNULL).returncode == 0
+                          stderr=subprocess.DEVNULL, check=False).returncode == 0
 
 
 def read_env_file(path: Path) -> dict:

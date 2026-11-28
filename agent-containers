@@ -10,9 +10,12 @@ The commands live in cli/, next to this file; see `agent-containers -h`.
 
 import sys
 
-if sys.version_info < (3, 10):
+# ruff assumes Python 3.10+ (target-version) and calls this check outdated
+# (UP036); it gives an older Python a clear message instead of an error
+# from cli/.
+if sys.version_info < (3, 10):  # noqa: UP036
     sys.exit("ERROR: agent-containers needs Python 3.10 or newer")
 
-from cli import main  # noqa: E402  (after the version check)
+from cli import main
 
 sys.exit(main())

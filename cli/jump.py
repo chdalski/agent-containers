@@ -77,7 +77,7 @@ def test_login() -> None:
         result = subprocess.run(
             ["ssh", "-n", *client_options(RUN / "known_hosts"),
              "-p", port, f"jump@{host}", "true"],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
         out = result.stdout.strip()
         if result.returncode == 0:
             raise Fail("jump host ran a command; it must refuse sessions")

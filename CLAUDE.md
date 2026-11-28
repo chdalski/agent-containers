@@ -26,9 +26,12 @@ SSH; check it before trying an alternative).
 ./agent-containers box up|down [BOX_DIR]     # a box: sidecars, then dev
 ./test-sidecar-network.sh BOX_DIR            # reachability gVisor container <-> sidecar
 ./test-network-matrix.sh BOX_DIR             # published-port variants (evidence in findings.md)
-python3 -m py_compile cli/*.py               # syntax check after editing the CLI
+mise install && mise run lint                # ruff on the CLI (development only)
 bash -n <script>                             # syntax check after editing a shell script
 ```
+
+Development tools come from `mise.toml` (ruff, pinned); using the CLI needs
+none of them, only Python 3.10+. ruff settings are in `ruff.toml`.
 
 No build system or test suite beyond these commands. A change is verified
 by running `./agent-containers box up <box>` and reading its
