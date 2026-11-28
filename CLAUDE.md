@@ -26,12 +26,17 @@ SSH; check it before trying an alternative).
 ./agent-containers box up|down [BOX_DIR]     # a box: sidecars, then dev
 ./test-sidecar-network.sh BOX_DIR            # reachability gVisor container <-> sidecar
 ./test-network-matrix.sh BOX_DIR             # published-port variants (evidence in findings.md)
-mise install && mise run lint                # ruff on the CLI (development only)
+mise run lint                                # ruff check + format check, via hk
+mise run fix                                 # apply ruff fixes and formatting
+hk install --mise                            # once per clone: pre-push hook (or --global once per machine)
 bash -n <script>                             # syntax check after editing a shell script
 ```
 
-Development tools come from `mise.toml` (ruff, pinned); using the CLI needs
-none of them, only Python 3.10+. ruff settings are in `ruff.toml`.
+Development tools come from `mise.toml` (ruff, hk, pinned); using the CLI
+needs none of them, only Python 3.10+. ruff settings are in `ruff.toml`;
+the checks and the pre-push hook in `hk.pkl` (its schema URL is pinned to
+the hk version in `mise.toml`: bump both together). Run `mise run fix`
+before committing Python changes, or the push is refused.
 
 No build system or test suite beyond these commands. A change is verified
 by running `./agent-containers box up <box>` and reading its

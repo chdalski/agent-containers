@@ -69,9 +69,21 @@ Using agent-containers needs only the requirements above. To work on the
 CLI, install the development tools with [mise](https://mise.jdx.dev):
 
 ```sh
-mise install      # ruff, pinned in mise.toml
-mise run lint     # ruff check
+mise install      # ruff and hk, pinned in mise.toml
+mise run lint     # ruff check and ruff format --check
+mise run fix      # fix what ruff can, format
 ```
+
+[hk](https://hk.jdx.dev) runs the same checks before every `git push`
+(`hk.pkl`). Git never takes hooks from a clone, so install them once:
+
+```sh
+hk install --global --mise   # once per machine (Git 2.54+): every repo with an hk.pkl
+hk install --mise            # or once per clone
+```
+
+With `--mise`, the hook starts hk through `mise x`, which installs missing
+tools on the first run. A new clone needs `mise trust` first.
 
 ## License
 

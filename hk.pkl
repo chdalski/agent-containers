@@ -1,0 +1,23 @@
+// Git hooks and checks, run by hk (https://hk.jdx.dev). The schema is
+// pinned to the hk version in mise.toml; bump both together.
+amends "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Builtins.pkl"
+
+local linters = new Mapping<String, Step> {
+  ["ruff"] = Builtins.ruff
+  ["ruff_format"] = Builtins.ruff_format
+}
+
+hooks {
+  // Before every push: check only, nothing is changed or staged.
+  ["pre-push"] {
+    steps = linters
+  }
+  ["check"] {
+    steps = linters
+  }
+  ["fix"] {
+    fix = true
+    steps = linters
+  }
+}
