@@ -21,7 +21,7 @@ Sandboxed dev environments for coding agents, reachable over SSH.
 ## Requirements
 
 Linux with rootless Podman (cgroup v2), Docker Compose v2 as the Compose
-provider, OpenSSH with an ssh-agent, `git`, `jq`, `curl`, `zstd`. gVisor is
+provider, OpenSSH with an ssh-agent, Python 3.10 or newer, `git`, `curl`, `zstd`. gVisor is
 downloaded on first start.
 
 ## Quick start
@@ -30,10 +30,10 @@ In the clone of this repository:
 
 ```sh
 ln -s "$PWD/agent-containers" ~/.local/bin/   # agent-containers in your PATH
-platform/jump/run-jump.sh       # first run asks: local only or network, port
-agent-containers new ~/boxes/myproject   # asks: hostname, repository, Git identity
+agent-containers jump up        # first run asks: local only or network, port
+agent-containers box new ~/boxes/myproject   # asks: hostname, repository, Git identity
 $EDITOR ~/boxes/myproject/Dockerfile     # add the project's tools
-agent-containers up ~/boxes/myproject
+agent-containers box up ~/boxes/myproject
 ```
 
 `~/.ssh/config`:

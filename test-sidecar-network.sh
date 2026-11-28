@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Can a gVisor dev container reach a service container beside it, without a
 # container API? The service (sidecar) runs with crun, the dev container with
-# runsc. Needs the image from ./agent-containers (agent-containers-base).
+# runsc. Needs the image from ./agent-containers box up (agent-containers-base).
 #
 # The sidecar is a second sshd on port 5432, so its banner proves the
 # connection. Each case reports:
@@ -17,7 +17,7 @@ IMAGE=agent-containers-base
 NET=sidecar-test
 PORT=2240
 
-[ -f "$CONTAINERS_CONF_OVERRIDE" ] || { echo "Run ./agent-containers up BOX_DIR first" >&2; exit 1; }
+[ -f "$CONTAINERS_CONF_OVERRIDE" ] || { echo "Run ./agent-containers box up BOX_DIR first" >&2; exit 1; }
 
 SIDECAR_CMD='mkdir -p /etc/ssh/hostkeys /run/sshd
 ssh-keygen -q -t ed25519 -N "" -f /etc/ssh/hostkeys/ssh_host_ed25519_key

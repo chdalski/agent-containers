@@ -1,7 +1,7 @@
 # Sidecars
 
-Containers beside the dev container that run WITHOUT gVisor (crun). The
-agent-containers script starts them through their own Podman service,
+Containers beside the dev container that run WITHOUT gVisor (crun).
+agent-containers starts them through their own Podman service,
 before the dev container. The dev container reaches them only over the
 network; it has no container API, so nothing in it can start containers
 outside gVisor.
@@ -10,7 +10,7 @@ outside gVisor.
 
 Sidecars belong to a box, not to this repository: `<box>/sidecars/<name>/`
 holds `compose.yaml` plus any files the sidecar needs (Dockerfile, seeds,
-config). `template/sidecars/example/` shows the pattern. The script loads
+config). `template/sidecars/example/` shows the pattern. agent-containers loads
 each folder through Compose `include`, so relative paths in a sidecar's
 compose.yaml resolve against its own folder.
 
@@ -21,7 +21,7 @@ compose.yaml resolve against its own folder.
 ## Networks
 
 Created per box by agent-containers; declare them `external: true` with
-these names (`BOX_NAME` is set by the script):
+these names (`BOX_NAME` is set by agent-containers):
 
 | Network | Name | Who | Internet |
 |---|---|---|---|

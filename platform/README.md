@@ -1,6 +1,6 @@
 # Platform
 
-Everything that is the same for every box. The `agent-containers` script
+Everything that is the same for every box. The `agent-containers` command
 uses these files directly from this repository; they are never copied into
 a box. A `git pull` updates the platform for every box at its next start.
 
@@ -13,7 +13,7 @@ a box. A `git pull` updates the platform for every box at its next start.
 
 ## The contract of agent-containers-base
 
-The script and the jump host rely on these. A box's Dockerfile may add
+agent-containers and the jump host rely on these. A box's Dockerfile may add
 anything, but must not undo them:
 
 - sshd on port 22, login by key only, only for the user `ubuntu` (uid 1000)

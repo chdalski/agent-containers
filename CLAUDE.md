@@ -21,22 +21,27 @@ SSH; check it before trying an alternative).
 ## Commands
 
 ```sh
-platform/jump/run-jump.sh [up|down]      # jump host, once per host, start first
-./agent-containers new BOX_DIR           # create a box from template/box/ (asks)
-./agent-containers up|down [BOX_DIR]     # a box: sidecars, then dev
-./test-sidecar-network.sh BOX_DIR        # reachability gVisor container <-> sidecar
-./test-network-matrix.sh BOX_DIR         # published-port variants (evidence in findings.md)
-bash -n <script>                         # syntax check after editing a script
+./agent-containers jump up|down              # jump host, once per host, start first
+./agent-containers box new BOX_DIR           # create a box from template/box/ (asks)
+./agent-containers box up|down [BOX_DIR]     # a box: sidecars, then dev
+./test-sidecar-network.sh BOX_DIR            # reachability gVisor container <-> sidecar
+./test-network-matrix.sh BOX_DIR             # published-port variants (evidence in findings.md)
+python3 -m py_compile cli/*.py               # syntax check after editing the CLI
+bash -n <script>                             # syntax check after editing a shell script
 ```
 
-No build system or test suite beyond these scripts. A change is verified by
-running `./agent-containers up <box>` and reading its `OK:`/`ERROR:` lines.
-A throwaway box comes from `./agent-containers new` (defaults without a
-terminal); remove its volumes afterwards.
+No build system or test suite beyond these commands. A change is verified
+by running `./agent-containers box up <box>` and reading its
+`OK:`/`ERROR:` lines. A throwaway box comes from `./agent-containers box
+new` (defaults without a terminal) under a short path: a box's sockets in
+`run/` must stay within 107 bytes. Remove its volumes afterwards.
 
 ## Layout
 
-- `agent-containers` — the start script
+- `agent-containers` — the command line; Python 3.10+, standard library
+  only, so it runs from the clone without installing anything
+- `cli/` — one module per command group (`box.py`, `jump.py`), shared
+  helpers in `common.py`, `podman.py`, `ssh.py`
 - `platform/` — used directly by every box, never copied; see
   `platform/README.md` for the contract of `agent-containers-base`
   - `base/` — the base image; `dev/compose.yaml` — how a dev container starts
@@ -55,20 +60,21 @@ terminal); remove its volumes afterwards.
   Personal values go into gitignored files with a tracked `.example`.
 - Comments explain why, especially for workarounds; each workaround names
   its cause (for example the Podman issue number).
-- Keep the scripts small: settings belong in `.env` or compose files, not in
-  script logic.
+- Keep the CLI small: settings belong in `.env` or compose files, not in
+  code. Real work stays with Podman, Compose and ssh; the CLI orders the
+  steps and checks the results.
 - Nothing box-specific in the platform: box values reach the compose files
   through `BOX_DIR`, `BOX_NAME` and the box's `.env`.
-- What the script relies on belongs in `platform/base/`; tools a project
+- What the CLI relies on belongs in `platform/base/`; tools a project
   may change belong in the box's Dockerfile (template: `template/box/`).
 
 ## Gotchas
 
-- Images are built with `podman build` by the script, not by Compose:
+- Images are built with `podman build` by the CLI, not by Compose:
   docker compose builds in its own BuildKit container, which cannot see
   Podman's local `agent-containers-base`.
 - Podman ignores a per-container runtime (`runtime:`, `HostConfig.Runtime`).
-  The runtime comes from the private Podman service the script starts; run
+  The runtime comes from the private Podman service the CLI starts; run
   `podman` by hand on `dev` only with
   `CONTAINERS_CONF_OVERRIDE=<box>/run/containers.conf`.
 - gVisor needs `label=disable`; `podman cp` does not work into `dev`.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tries every network option for rootless Podman + gVisor and reports
 # whether sshd answers via 127.0.0.1 and via this host's LAN address.
-# Needs the image from ./agent-containers (agent-containers-base).
+# Needs the image from ./agent-containers box up (agent-containers-base).
 #
 # Each case runs a short-lived container with the port on all addresses;
 # firewalld guards it as usual. A LAN test from this host only proves the
@@ -16,7 +16,7 @@ IMAGE=agent-containers-base
 PORT=2230
 LAN_IP="$(ip -4 route get 1.1.1.1 | awk '{for (i = 1; i <= NF; i++) if ($i == "src") print $(i + 1)}')"
 
-[ -f "$CONTAINERS_CONF_OVERRIDE" ] || { echo "Run ./agent-containers up BOX_DIR first" >&2; exit 1; }
+[ -f "$CONTAINERS_CONF_OVERRIDE" ] || { echo "Run ./agent-containers box up BOX_DIR first" >&2; exit 1; }
 
 banner() {
   timeout 5 bash -c "exec 3<>/dev/tcp/$1/$PORT; head -c 7 <&3" 2>/dev/null

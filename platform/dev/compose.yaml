@@ -1,20 +1,20 @@
 # The dev container of a box: sshd, Orca's server, coding agents, repos.
 # Its image comes from the box's Dockerfile, which builds on
 # agent-containers-base (platform/base/).
-# Runs under gVisor (runsc): the agent-containers script starts it through a
+# Runs under gVisor (runsc): agent-containers starts it through a
 # Podman service whose default runtime is runsc. Podman ignores a
 # per-container `runtime:`, so the runtime is chosen by the service, not
 # here.
 #
-# Box-specific values come from the script's environment: BOX_DIR (the
-# box directory), BOX_NAME (its name) and the box's .env (DEV_HOSTNAME).
+# Box-specific values come from agent-containers: BOX_DIR (the box
+# directory), BOX_NAME (its name) and the box's .env (DEV_HOSTNAME).
 #
 # No published port: rootlessport cannot reach sshd inside gVisor's own
 # netstack. The host's jump host (platform/jump/, crun) reaches it over the
 # ssh-access network under the name DEV_HOSTNAME.
 services:
   dev:
-    # Built by the script with podman build from the box's Dockerfile, not
+    # Built by agent-containers with podman build from the box's Dockerfile, not
     # by Compose: docker compose builds in its own BuildKit container, which
     # cannot see Podman's local agent-containers-base and tries a registry.
     image: localhost/${BOX_NAME:?set by agent-containers}-dev
@@ -31,7 +31,7 @@ services:
     # bind-mounted workspace belongs to that user inside and every file it
     # creates belongs to the host user outside. Root inside is a subuid
     # then: what root creates in a bind mount is not the host user's.
-    # podman inspect shows UsernsMode "private" even so; the script checks
+    # podman inspect shows UsernsMode "private" even so; agent-containers checks
     # the effect instead.
     userns_mode: keep-id
     # keep-id starts the container as uid 1000; sshd needs root.
@@ -42,7 +42,7 @@ services:
       # it survives recreating the container, not `podman volume prune`.
       - home:/home/ubuntu
       # The coding agent's clone lives in the box on the host (backup,
-      # visible, safe from prune); the script clones it there once with the
+      # visible, safe from prune); agent-containers clones it there once with the
       # host's key.
       - type: bind
         source: ${BOX_DIR:?set by agent-containers}/workspace
@@ -62,7 +62,7 @@ services:
         # The jump host connects to this name; unique per host.
         aliases: ["${DEV_HOSTNAME}"]
 
-# egress and services: per box, created by the script. ssh-access: owned by
+# egress and services: per box, created by agent-containers. ssh-access: owned by
 # the jump host (platform/jump/), which must run first.
 networks:
   egress:

@@ -1,5 +1,5 @@
 # agent-containers-base: the platform part of every dev container. The
-# agent-containers script relies on what is here; boxes build on it with
+# agent-containers command relies on what is here; boxes build on it with
 # their own Dockerfile (FROM agent-containers-base) and must not undo it.
 #
 # Contract:

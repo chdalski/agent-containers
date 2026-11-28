@@ -12,9 +12,9 @@ network, is in [findings.md](findings.md).
 
 | Block | What it is | Where | How it is used |
 |---|---|---|---|
-| **Platform** | Start script, base image, compose file of the dev container, jump host, rules for sidecars | `agent-containers`, `platform/` in this repository | Used directly by every box, never copied. `git pull` updates it for all boxes. |
+| **Platform** | Command line, base image, compose file of the dev container, jump host, rules for sidecars | `agent-containers`, `cli/`, `platform/` in this repository | Used directly by every box, never copied. `git pull` updates it for all boxes. |
 | **Template** | Start of a new box | `template/box/` in this repository | Copied once; the copy belongs to the box. |
-| **Box** | One project: its Dockerfile, settings, sidecars and the coding agent's clone | A directory outside this repository, e.g. `~/boxes/<name>/` | Started with `agent-containers up <box>`. |
+| **Box** | One project: its Dockerfile, settings, sidecars and the coding agent's clone | A directory outside this repository, e.g. `~/boxes/<name>/` | Started with `agent-containers box up <box>`. |
 | **Jump host** | The host's only SSH port into the boxes | `platform/jump/` | One per host, started once before any box. |
 | **Sidecar** | A further container of a box, e.g. a test database | `<box>/sidecars/<name>/` | Runs without gVisor; reachable only over the box's network. |
 
@@ -32,7 +32,7 @@ platform/base/      →  agent-containers-base   platform part; updated with thi
                     →  container <box>-dev-dev-1, with the box's .env, gitconfig, workspace/
 ```
 
-`agent-containers-base` holds what the script relies on (its contract is in
+`agent-containers-base` holds what agent-containers relies on (its contract is in
 [platform/README.md](../platform/README.md)). The box's Dockerfile adds the
 project's tools and is free to change. Install tools system-wide
 (`/usr/local`, `/opt`), not into `/home/ubuntu`: the home is a volume, and
@@ -66,8 +66,12 @@ network and cannot start containers outside gVisor.
 
 ### Once per host
 
+Optional: put `agent-containers` into your `PATH`, e.g.
+`ln -s "$PWD/agent-containers" ~/.local/bin/` in the clone of this
+repository. Otherwise call it with its path.
+
 ```sh
-platform/jump/run-jump.sh          # up (default) or down
+agent-containers jump up           # or: jump down
 ```
 
 The first run asks whether the jump host is reachable from this host only
@@ -77,21 +81,17 @@ file or delete it and run again. Without a terminal, the defaults apply.
 For the network, open the port only in the firewall zone of trusted
 networks (see [Several hosts](#several-hosts)).
 
-Optional: put `agent-containers` into your `PATH`, e.g.
-`ln -s "$PWD/agent-containers" ~/.local/bin/` in the clone of this
-repository. Otherwise call it with its path.
-
 ### A new box
 
 ```sh
-agent-containers new ~/boxes/myproject   # copies template/box/, asks for the settings
+agent-containers box new ~/boxes/myproject   # copies template/box/, asks for the settings
 cd ~/boxes/myproject
 $EDITOR Dockerfile                       # the project's tools
-agent-containers up                      # BOX_DIR defaults to the current directory
-agent-containers down                    # stops the box; volumes and workspace stay
+agent-containers box up                      # BOX_DIR defaults to the current directory
+agent-containers box down                    # stops the box; volumes and workspace stay
 ```
 
-`new` asks for the dev container's hostname (default: the directory name),
+`box new` asks for the dev container's hostname (default: the directory name),
 the repository to clone and the coding agent's Git name and email, and
 writes `.env` and `gitconfig`. Without a terminal it takes the defaults.
 Edit both files later as needed.
@@ -103,7 +103,7 @@ Edit both files later as needed.
 | `gitconfig` | The coding agent's Git identity and settings; read-only as `/etc/gitconfig` |
 | `sidecars/<name>/compose.yaml` | Sidecars, started when named in `SIDECARS` (see [platform/sidecars/README.md](../platform/sidecars/README.md)) |
 | `workspace/<name>/` | The coding agent's clone, `/workspace/<name>` in the container |
-| `run/` | Created by the script at each start (see below) |
+| `run/` | Created by `box up` at each start (see below) |
 
 The box name is the directory name. Images (`<box>-dev`), Compose projects
 (`<box>-dev`, `<box>-sidecars`), volumes (`<box>-dev_home`,
@@ -150,7 +150,7 @@ boxes of all hosts at once, one alias per jump host.
 On a host whose boxes other machines use, the jump host must be reachable
 from the network, and only from trusted networks:
 
-1. Answer "the network" when `run-jump.sh` asks at its first run
+1. Answer "the network" when `agent-containers jump up` asks at its first run
    (`JUMP_BIND=0.0.0.0` in `platform/jump/.env`).
 2. Open `JUMP_PORT` only in the firewall zone of trusted networks, never in
    the default zone. With firewalld, if trusted networks have a zone of
@@ -185,7 +185,7 @@ Host <box>-<host>
 - Keep `DEV_HOSTNAME` unique across hosts. OpenSSH stores host keys under
   the name it connects to; two boxes with one name on two hosts would clash
   ("host key changed").
-- The scripts authorize the keys from the ssh-agent of the host they run on.
+- `jump up` and `box up` authorize the keys from the ssh-agent of the host they run on.
   A host without the workstation's key in its agent needs that key added
   another way.
 - The ssh-agent of the workstation is forwarded through the jump host to the
@@ -193,7 +193,7 @@ Host <box>-<host>
 
 ## How it works
 
-### `agent-containers up [BOX_DIR]`
+### `agent-containers box up [BOX_DIR]`
 
 1. Downloads gVisor into `bin/` of this repository if missing, and checks
    its checksum.
@@ -217,15 +217,15 @@ Host <box>-<host>
 11. Stops both Podman services. The containers keep running (conmon holds
     them).
 
-`down` stops `dev`, then the sidecars, then removes the box's networks.
+`box down` stops `dev`, then the sidecars, then removes the box's networks.
 
 | `run/` file | Purpose |
 |---|---|
 | `authorized_keys` | Public keys from `ssh-add -L`, mounted read-only |
 | `containers.conf`, `runsc-rootless` | runsc as default runtime of the dev service |
-| `podman-dev.sock`, `podman-sidecars.sock` | Sockets of the two Podman services, only while the script runs |
+| `podman-dev.sock`, `podman-sidecars.sock` | Sockets of the two Podman services, only while the command runs |
 | `sidecars.compose.yaml` | The sidecars chosen by `SIDECARS`, as `include` entries |
-| `known_hosts` | Host key of the dev container, for the script's login test |
+| `known_hosts` | Host key of the dev container, for the login test of `box up` |
 
 ### Workspace
 
@@ -233,7 +233,7 @@ The coding agent's clone lives on the host in `<box>/workspace/<name>` and
 is bind-mounted to `/workspace`. It is in the host's backup, can be viewed
 and edited locally, and is safe from `podman volume prune`.
 
-- **First clone:** the script clones `REPO_URL` once, with the host's
+- **First clone:** `box up` clones `REPO_URL` once, with the host's
   ssh-agent, before the container starts. After that the host never runs
   git in this clone: it belongs to the coding agent, which can write
   `.git/config` (e.g. `core.fsmonitor`) and hooks there. View and edit files

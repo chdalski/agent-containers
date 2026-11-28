@@ -30,7 +30,7 @@ Compose 5.8 as Compose provider, OpenSSH 10.2 in the container, on Fedora 45
 - `HostConfig.Runtime` over the Docker-compatible API is ignored as well
   (tested with `crun` and `runsc`; both ran on the service's default).
 - → A Podman service starts all its containers with its default runtime.
-  The script runs a private service with runsc as default for `dev` and
+  agent-containers runs a private service with runsc as default for `dev` and
   another with crun for the sidecars, and checks the runtime after start.
 
 ## Publishing a port to a gVisor container
@@ -124,7 +124,7 @@ Container with `--memory 512m --cpus 2`, then 900 MB allocated inside:
 - Root in the container is a subuid; what it creates in a bind mount is not
   the host user's.
 - `podman inspect` shows `UsernsMode=private` although keep-id is in
-  effect. → the script checks the effect (`stat -c %u /workspace`).
+  effect. → agent-containers checks the effect (`stat -c %u /workspace`).
 - Switching an existing box to keep-id changes who owns its volumes: sshd
   refused a host key not owned by root, and the user could not write its
   home. → the entrypoint gives the host key to root and the home to the
@@ -150,10 +150,10 @@ Container with `--memory 512m --cpus 2`, then 900 MB allocated inside:
   `oom_score_adj: 200`.
 - **Builds:** docker compose builds in its own BuildKit container, which
   cannot see Podman's local images; a `FROM agent-containers-base` tried a
-  registry. → the script builds images with `podman build`; Compose only
+  registry. → agent-containers builds images with `podman build`; Compose only
   starts them (`pull_policy: never`).
 - **Networks:** Compose creates a network only if a service of the project
-  uses it. → the script creates the box networks itself.
+  uses it. → agent-containers creates the box networks itself.
 - **Several `-f` files** resolve relative paths against the first file's
   directory; a file loaded with `include` keeps its own. → sidecars are
   loaded with `include`.
