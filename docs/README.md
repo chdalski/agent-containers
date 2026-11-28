@@ -301,9 +301,14 @@ and edited locally, and is safe from `podman volume prune`.
 | `agent-containers-<box>-hostkeys` | sshd's host key, created once; a new one means a new fingerprint |
 
 Volumes survive `down` and every restart: Quadlet creates the container anew
-at each start. After `down` no
-container uses them, so `podman volume prune` deletes them, including Orca's
-worktrees.
+at each start and removes it when the box stops.
+
+**Never run `podman volume prune`** (or `podman system prune --volumes`).
+Whenever a box is not running (after `down`, after a logout without
+autostart, after `systemctl --user stop`), no container uses its volumes,
+and prune deletes them: the home with Orca's server and worktrees, and the
+host key, which gives the box a new fingerprint. Remove volumes by name:
+`podman volume rm agent-containers-<box>-home`.
 
 ### Forwarded ssh-agent across reconnects
 
@@ -351,7 +356,7 @@ volume and wins over it.
 - All dev containers share `agent-containers-ssh-access` and can reach each
   other's port 22.
 - Orca's worktrees are in the home volume and not safe from
-  `podman volume prune`.
+  `podman volume prune` whenever the box is not running.
 
 ## Experiments
 

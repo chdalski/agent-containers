@@ -23,12 +23,12 @@ from .common import (
     REPO_DIR,
     Fail,
     ask,
+    build_image,
     host_env,
     info,
     interactive,
     ok,
     read_env_file,
-    run,
 )
 from .ssh import client_options, local_endpoint, write_authorized_keys
 
@@ -191,7 +191,7 @@ def up(_args) -> None:
     RUN.mkdir(exist_ok=True)
     configure()
     write_authorized_keys(RUN / "authorized_keys")
-    run(["podman", "build", "-q", "-t", IMAGE, str(DIR)], env=host_env(), quiet=True)
+    build_image(IMAGE, DIR)
     remove_legacy()
     on = autostart.enabled_in(ENV_FILE)
     install_units(on)

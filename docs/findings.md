@@ -162,7 +162,8 @@ Container with `--memory 512m --cpus 2`, then 900 MB allocated inside:
   (used for the home). Later image changes under that path stay hidden.
 - After `down`, no container uses a box's volumes; `podman volume prune`
   (or `system prune --volumes`) deletes them. → the workspace is a bind
-  mount.
+  mount. With Quadlet the same holds whenever a box is not running: its
+  containers are removed when its units stop.
 
 ## Compose with Podman
 

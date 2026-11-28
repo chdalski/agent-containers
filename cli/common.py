@@ -74,6 +74,23 @@ def run(
     return result.stdout if capture else result
 
 
+def build_image(tag: str, context: Path) -> None:
+    """podman build, quiet unless it fails: a build step's messages on
+    stderr (e.g. chpasswd's "password … changed") say nothing when it
+    works, and all of it is needed when it does not."""
+    result = subprocess.run(
+        ["podman", "build", "-t", tag, str(context)],
+        env=host_env(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        print(result.stdout, file=sys.stderr, end="")
+        raise Fail(f"podman build of {tag} failed (exit {result.returncode})")
+
+
 def succeeds(cmd: list, *, env: dict | None = None) -> bool:
     """True if the command exits 0; its output is dropped."""
     return (

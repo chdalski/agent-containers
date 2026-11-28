@@ -106,3 +106,6 @@ agent-containers-<box>-hostkeys`) and its image.
   effect, not the field.
 - The host never runs git in `<box>/workspace/` after the first clone: the
   coding agent can write `.git/config` and hooks there.
+- Never `podman volume prune`, not even to clean up after a test: a box that
+  is not running has no container, so prune deletes its home and host key.
+  Remove volumes by name.

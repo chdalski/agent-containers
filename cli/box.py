@@ -40,6 +40,7 @@ from .common import (
     REPO_DIR,
     Fail,
     ask,
+    build_image,
     host_env,
     info,
     interactive,
@@ -257,23 +258,8 @@ def clone_workspace(box: Box) -> None:
 def build_images(box: Box) -> None:
     """The platform image, then the box's image on top of it. Podman's
     cache makes an unchanged build cheap."""
-    run(
-        [
-            "podman",
-            "build",
-            "-q",
-            "-t",
-            "agent-containers-base",
-            str(REPO_DIR / "platform" / "base"),
-        ],
-        env=host_env(),
-        quiet=True,
-    )
-    run(
-        ["podman", "build", "-q", "-t", box.image, str(box.dir)],
-        env=host_env(),
-        quiet=True,
-    )
+    build_image("agent-containers-base", REPO_DIR / "platform" / "base")
+    build_image(box.image, box.dir)
     ok(f"images agent-containers-base and {box.image} built")
 
 
