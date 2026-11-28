@@ -48,15 +48,23 @@ def host_env(**extra: str) -> dict:
     return env
 
 
-def run(cmd: list, *, env: dict | None = None, cwd: Path | None = None,
-        quiet: bool = False, capture: bool = False, check: bool = True):
+def run(
+    cmd: list,
+    *,
+    env: dict | None = None,
+    cwd: Path | None = None,
+    quiet: bool = False,
+    capture: bool = False,
+    check: bool = True,
+):
     """Runs a command. quiet drops its stdout; capture returns it.
 
     stderr always reaches the terminal, so a failing tool explains itself.
     """
     stdout = subprocess.PIPE if capture else (subprocess.DEVNULL if quiet else None)
-    result = subprocess.run(cmd, env=env, cwd=cwd, stdout=stdout, text=True,
-                            check=False)
+    result = subprocess.run(
+        cmd, env=env, cwd=cwd, stdout=stdout, text=True, check=False
+    )
     if check and result.returncode != 0:
         raise Fail(f"{' '.join(map(str, cmd[:3]))} failed (exit {result.returncode})")
     return result.stdout if capture else result
@@ -64,8 +72,16 @@ def run(cmd: list, *, env: dict | None = None, cwd: Path | None = None,
 
 def succeeds(cmd: list, *, env: dict | None = None) -> bool:
     """True if the command exits 0; its output is dropped."""
-    return subprocess.run(cmd, env=env, stdout=subprocess.DEVNULL,
-                          stderr=subprocess.DEVNULL, check=False).returncode == 0
+    return (
+        subprocess.run(
+            cmd,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        ).returncode
+        == 0
+    )
 
 
 def read_env_file(path: Path) -> dict:

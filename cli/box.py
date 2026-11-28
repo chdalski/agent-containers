@@ -51,28 +51,37 @@ from .podman import compose, podman_service
 from .ssh import client_options, local_endpoint, write_authorized_keys
 
 BIN = REPO_DIR / "bin"
-GVISOR_URL = ("https://storage.googleapis.com/gvisor/releases/release/latest/"
-              + platform.machine())
+GVISOR_URL = (
+    "https://storage.googleapis.com/gvisor/releases/release/latest/"
+    + platform.machine()
+)
 # The hostname is also the name on the ssh-access network and in ssh_config.
 HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?")
 
 
 def register(commands) -> None:
     parser = commands.add_parser(
-        "box", help="create, start and stop boxes",
-        description=__doc__.split("\n\n", 1)[0])
+        "box",
+        help="create, start and stop boxes",
+        description=__doc__.split("\n\n", 1)[0],
+    )
     actions = parser.add_subparsers(dest="action", required=True, metavar="ACTION")
-    new_parser = actions.add_parser("new", help="create a box from template/box/ (asks)")
+    new_parser = actions.add_parser(
+        "new", help="create a box from template/box/ (asks)"
+    )
     new_parser.add_argument("box_dir", metavar="BOX_DIR")
     new_parser.set_defaults(func=new)
-    for name, func, text in (("up", up, "clone, build, start, test the SSH login"),
-                             ("down", down, "stop and remove (volumes and workspace stay)")):
+    for name, func, text in (
+        ("up", up, "clone, build, start, test the SSH login"),
+        ("down", down, "stop and remove (volumes and workspace stay)"),
+    ):
         p = actions.add_parser(name, help=text)
         p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
         p.set_defaults(func=func)
 
 
 # --- box new ---------------------------------------------------------------
+
 
 def new(args) -> None:
     """Copies template/box/, asks for the settings (or takes the defaults
@@ -85,11 +94,15 @@ def new(args) -> None:
     if interactive():
         info(f"New box {box}:")
         host = ask(f"Hostname of the dev container, unique per host [{host}]", host)
-        repo = ask("Repository to clone, e.g. git@github.com:me/project.git (empty: none)")
+        repo = ask(
+            "Repository to clone, e.g. git@github.com:me/project.git (empty: none)"
+        )
         gname = ask(f"Git name of the coding agent [{gname}]", gname)
         gmail = ask(f"Git email of the coding agent [{gmail}]", gmail)
     if not HOSTNAME.fullmatch(host):
-        raise Fail(f"hostname '{host}': lowercase letters, digits and inner hyphens only", 2)
+        raise Fail(
+            f"hostname '{host}': lowercase letters, digits and inner hyphens only", 2
+        )
 
     box.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(REPO_DIR / "template" / "box", box)
@@ -97,17 +110,22 @@ def new(args) -> None:
     lines = []
     for line in (box / ".env.example").read_text().splitlines(keepends=True):
         key = line.split("=", 1)[0]
-        lines.append(f"{key}={settings[key]}\n" if "=" in line and key in settings else line)
+        lines.append(
+            f"{key}={settings[key]}\n" if "=" in line and key in settings else line
+        )
     (box / ".env").write_text("".join(lines))
     (box / ".env.example").unlink()
     (box / "gitconfig.example").rename(box / "gitconfig")
     run(["git", "config", "--file", str(box / "gitconfig"), "user.name", gname])
     run(["git", "config", "--file", str(box / "gitconfig"), "user.email", gmail])
     info(f"Created {box} (DEV_HOSTNAME={host}).")
-    info(f"Next: add the project's tools to {box}/Dockerfile, then: {PROG} box up {box}")
+    info(
+        f"Next: add the project's tools to {box}/Dockerfile, then: {PROG} box up {box}"
+    )
 
 
 # --- box up / down ---------------------------------------------------------
+
 
 class Box:
     """Paths, names and settings of one box directory."""
@@ -118,7 +136,10 @@ class Box:
             raise Fail(f"{box_dir} is not a directory", 2)
         for f in (".env", "gitconfig", "Dockerfile"):
             if not (self.dir / f).is_file():
-                raise Fail(f"{self.dir} has no {f}; create boxes with: {PROG} box new BOX_DIR", 2)
+                raise Fail(
+                    f"{self.dir} has no {f}; create boxes with: {PROG} box new BOX_DIR",
+                    2,
+                )
         self.name = self.dir.name
         self.run = self.dir / "run"
         self.env_file = self.dir / ".env"
@@ -139,19 +160,32 @@ class Box:
         return {"BOX_DIR": str(self.dir), "BOX_NAME": self.name}
 
     def dev(self, args: list, **kwargs):
-        return compose(self.dev_sock, self.dev_project,
-                       REPO_DIR / "platform" / "dev" / "compose.yaml",
-                       self.env_file, args, env=self.compose_env(), **kwargs)
+        return compose(
+            self.dev_sock,
+            self.dev_project,
+            REPO_DIR / "platform" / "dev" / "compose.yaml",
+            self.env_file,
+            args,
+            env=self.compose_env(),
+            **kwargs,
+        )
 
     def sidecars_compose(self, args: list):
-        return compose(self.sidecar_sock, self.sidecar_project,
-                       self.run / "sidecars.compose.yaml",
-                       self.env_file, args, env=self.compose_env())
+        return compose(
+            self.sidecar_sock,
+            self.sidecar_project,
+            self.run / "sidecars.compose.yaml",
+            self.env_file,
+            args,
+            env=self.compose_env(),
+        )
 
     def dev_podman(self, args: list, **kwargs):
-        return run(["podman", *args],
-                   env=host_env(CONTAINERS_CONF_OVERRIDE=str(self.containers_conf)),
-                   **kwargs)
+        return run(
+            ["podman", *args],
+            env=host_env(CONTAINERS_CONF_OVERRIDE=str(self.containers_conf)),
+            **kwargs,
+        )
 
     def services(self) -> ExitStack:
         """Both private Podman services; they stop when the block ends."""
@@ -185,7 +219,8 @@ def write_runtime_config(box: Box) -> None:
     # runsc is the default runtime of the dev service: Podman ignores the
     # `runtime:` key that Compose sends and silently falls back to crun.
     box.containers_conf.write_text(
-        f'[engine]\nruntime = "runsc"\n\n[engine.runtimes]\nrunsc = ["{wrapper}"]\n')
+        f'[engine]\nruntime = "runsc"\n\n[engine.runtimes]\nrunsc = ["{wrapper}"]\n'
+    )
 
 
 def clone_workspace(box: Box) -> None:
@@ -209,10 +244,23 @@ def build_images(box: Box) -> None:
     build, not Compose: docker compose builds in its own BuildKit
     container, which cannot see Podman's local agent-containers-base.
     Podman's cache makes an unchanged build cheap."""
-    run(["podman", "build", "-q", "-t", "agent-containers-base",
-         str(REPO_DIR / "platform" / "base")], env=host_env(), quiet=True)
-    run(["podman", "build", "-q", "-t", box.dev_project, str(box.dir)],
-        env=host_env(), quiet=True)
+    run(
+        [
+            "podman",
+            "build",
+            "-q",
+            "-t",
+            "agent-containers-base",
+            str(REPO_DIR / "platform" / "base"),
+        ],
+        env=host_env(),
+        quiet=True,
+    )
+    run(
+        ["podman", "build", "-q", "-t", box.dev_project, str(box.dir)],
+        env=host_env(),
+        quiet=True,
+    )
     ok(f"images agent-containers-base and {box.dev_project} built")
 
 
@@ -221,7 +269,9 @@ def create_networks(box: Box) -> None:
     service of the project uses, and without sidecars no one uses
     services."""
     if not succeeds(["podman", "network", "exists", "ssh-access"]):
-        raise Fail(f"network ssh-access missing; start the jump host first ({PROG} jump up)")
+        raise Fail(
+            f"network ssh-access missing; start the jump host first ({PROG} jump up)"
+        )
     if not succeeds(["podman", "network", "exists", box.net_egress]):
         run(["podman", "network", "create", box.net_egress], quiet=True)
     if not succeeds(["podman", "network", "exists", box.net_services]):
@@ -246,8 +296,10 @@ def write_sidecars_compose(box: Box) -> None:
 
 
 def check_runtime(box: Box) -> None:
-    runtime = box.dev_podman(["inspect", f"{box.dev_project}-dev-1",
-                              "--format", "{{.OCIRuntime}}"], capture=True).strip()
+    runtime = box.dev_podman(
+        ["inspect", f"{box.dev_project}-dev-1", "--format", "{{.OCIRuntime}}"],
+        capture=True,
+    ).strip()
     if runtime != "runsc":
         raise Fail(f"dev runs on '{runtime}', not on gVisor (runsc)")
     ok("dev runs on gVisor (runsc)")
@@ -256,10 +308,15 @@ def check_runtime(box: Box) -> None:
 def check_keep_id(box: Box) -> None:
     """podman inspect reports UsernsMode "private" even with keep-id; check
     the effect: the host-owned workspace must belong to uid 1000 inside."""
-    owner = box.dev_podman(["exec", f"{box.dev_project}-dev-1", "stat", "-c", "%u",
-                            "/workspace"], capture=True, check=False).strip()
+    owner = box.dev_podman(
+        ["exec", f"{box.dev_project}-dev-1", "stat", "-c", "%u", "/workspace"],
+        capture=True,
+        check=False,
+    ).strip()
     if owner != "1000":
-        raise Fail(f"keep-id not in effect (/workspace owned by uid '{owner}', not 1000)")
+        raise Fail(
+            f"keep-id not in effect (/workspace owned by uid '{owner}', not 1000)"
+        )
     ok("keep-id in effect (workspace belongs to the container user)")
 
 
@@ -267,24 +324,48 @@ def test_login(box: Box) -> None:
     """Logs in through the jump host, the way an SSH client does with
     ProxyJump. The test always connects locally; clients on other machines
     use this host's name or address instead."""
-    published = subprocess.run(["podman", "port", "jump-jump-1", "22"],
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                               check=False)
+    published = subprocess.run(
+        ["podman", "port", "jump-jump-1", "22"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
+    )
     if published.returncode != 0 or not published.stdout.strip():
         raise Fail(f"jump host not running ({PROG} jump up)")
     jbind, jport, jhost = local_endpoint(published.stdout)
-    name = json.loads(box.dev(["config", "--format", "json"], capture=True))["services"]["dev"]["hostname"]
+    name = json.loads(box.dev(["config", "--format", "json"], capture=True))[
+        "services"
+    ]["dev"]["hostname"]
     opts = client_options(box.run / "known_hosts")
     proxy = shlex.join(["ssh", *opts, "-W", "%h:%p", "-p", jport, f"jump@{jhost}"])
     info(f"Testing: ssh -J jump@{jhost}:{jport} ubuntu@{name}")
     for _ in range(20):
-        if subprocess.run(["ssh", "-n", *opts, "-o", f"ProxyCommand={proxy}",
-                           f"ubuntu@{name}", "dmesg | head -1; hostname"],
-                          check=False).returncode == 0:
-            ok(f"box {box.name}: SSH login through the jump host works (tested via {jhost}:{jport})")
-            info(f"    ssh_config: HostName {name}, User ubuntu, ProxyJump to the jump host on port {jport}")
+        if (
+            subprocess.run(
+                [
+                    "ssh",
+                    "-n",
+                    *opts,
+                    "-o",
+                    f"ProxyCommand={proxy}",
+                    f"ubuntu@{name}",
+                    "dmesg | head -1; hostname",
+                ],
+                check=False,
+            ).returncode
+            == 0
+        ):
+            ok(
+                f"box {box.name}: SSH login through the jump host works (tested via {jhost}:{jport})"
+            )
+            info(
+                f"    ssh_config: HostName {name}, User ubuntu, ProxyJump to the jump host on port {jport}"
+            )
             if jbind == "0.0.0.0":
-                info("    the jump host listens on 0.0.0.0: other machines reach it under this host's name")
+                info(
+                    "    the jump host listens on 0.0.0.0: other machines reach it under this host's name"
+                )
             return
         time.sleep(1)
     raise Fail("SSH login through the jump host failed")

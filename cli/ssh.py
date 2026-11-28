@@ -9,8 +9,13 @@ from .common import Fail
 def write_authorized_keys(path: Path) -> None:
     """Writes the keys of the host's ssh-agent; there is no .pub file on
     the host."""
-    result = subprocess.run(["ssh-add", "-L"], stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, text=True, check=False)
+    result = subprocess.run(
+        ["ssh-add", "-L"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
+    )
     if result.returncode != 0:
         raise Fail("no keys in the ssh-agent (ssh-add -L failed)")
     path.write_text(result.stdout)
@@ -20,9 +25,16 @@ def write_authorized_keys(path: Path) -> None:
 def client_options(known_hosts: Path) -> list:
     """Options for test logins: no prompts, a private known_hosts file
     that accepts a new host key once."""
-    return ["-o", "BatchMode=yes", "-o", "ConnectTimeout=3",
-            "-o", "StrictHostKeyChecking=accept-new",
-            "-o", f"UserKnownHostsFile={known_hosts}"]
+    return [
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=3",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        "-o",
+        f"UserKnownHostsFile={known_hosts}",
+    ]
 
 
 def local_endpoint(published: str) -> tuple[str, str, str]:

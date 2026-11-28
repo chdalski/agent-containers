@@ -26,14 +26,17 @@ def podman_service(sock: Path, containers_conf: Path | None = None):
     # longer one ("bind: invalid argument") does not say why.
     length = len(bytes(sock))
     if length > 107:
-        raise Fail(f"socket path too long ({length} bytes, at most 107): {sock}; "
-                   "move the box to a shorter path")
+        raise Fail(
+            f"socket path too long ({length} bytes, at most 107): {sock}; "
+            "move the box to a shorter path"
+        )
     sock.unlink(missing_ok=True)
     env = host_env()
     if containers_conf is not None:
         env["CONTAINERS_CONF_OVERRIDE"] = str(containers_conf)
     proc = subprocess.Popen(
-        ["podman", "system", "service", "--time=0", f"unix://{sock}"], env=env)
+        ["podman", "system", "service", "--time=0", f"unix://{sock}"], env=env
+    )
     try:
         for _ in range(50):
             if sock.is_socket():
@@ -51,11 +54,29 @@ def podman_service(sock: Path, containers_conf: Path | None = None):
         sock.unlink(missing_ok=True)
 
 
-def compose(sock: Path, project: str, compose_file: Path, env_file: Path,
-            args: list, *, env: dict | None = None, capture: bool = False):
+def compose(
+    sock: Path,
+    project: str,
+    compose_file: Path,
+    env_file: Path,
+    args: list,
+    *,
+    env: dict | None = None,
+    capture: bool = False,
+):
     """docker compose against the Podman service on sock."""
     return run(
-        ["docker", "compose", "-p", project, "--env-file", str(env_file),
-         "-f", str(compose_file), *args],
+        [
+            "docker",
+            "compose",
+            "-p",
+            project,
+            "--env-file",
+            str(env_file),
+            "-f",
+            str(compose_file),
+            *args,
+        ],
         env=host_env(DOCKER_HOST=f"unix://{sock}", **(env or {})),
-        capture=capture)
+        capture=capture,
+    )

@@ -11,7 +11,8 @@ def main(argv: list | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog=PROG,
         description="Sandboxed dev boxes for coding agents: gVisor dev "
-                    "containers behind a per-host jump host.")
+        "containers behind a per-host jump host.",
+    )
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     jump.register(commands)
     box.register(commands)
