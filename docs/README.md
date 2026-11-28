@@ -301,11 +301,16 @@ volume and wins over it.
 - Orca's worktrees are in the home volume and not safe from
   `podman volume prune`.
 
-## Tests
+## Experiments
+
+Scripts that test the substrate (gVisor, Podman, networking), not this
+repository's code. Their results are the evidence in
+[findings.md](findings.md); run them again after an update of gVisor or
+Podman.
 
 ```sh
-./test-sidecar-network.sh <box>     # gVisor container <-> sidecar, with and without network=host
-./test-network-matrix.sh <box>      # published-port variants for a gVisor container
+experiments/sidecar-network.sh <box>   # gVisor container <-> sidecar, with and without network=host
+experiments/network-matrix.sh <box>    # published-port variants for a gVisor container
 ```
 
 Both need a box that was started once (for its `run/containers.conf`) and

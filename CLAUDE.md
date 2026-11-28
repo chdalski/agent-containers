@@ -24,8 +24,8 @@ SSH; check it before trying an alternative).
 ./agent-containers jump up|down              # jump host, once per host, start first
 ./agent-containers box new BOX_DIR           # create a box from template/box/ (asks)
 ./agent-containers box up|down [BOX_DIR]     # a box: sidecars, then dev
-./test-sidecar-network.sh BOX_DIR            # reachability gVisor container <-> sidecar
-./test-network-matrix.sh BOX_DIR             # published-port variants (evidence in findings.md)
+experiments/sidecar-network.sh BOX_DIR       # reachability gVisor container <-> sidecar
+experiments/network-matrix.sh BOX_DIR        # published-port variants (evidence in findings.md)
 mise run lint                                # ruff check + format check, shellcheck, via hk
 mise run fix                                 # apply ruff fixes and formatting
 hk install --mise                            # once per clone: pre-push hook (or --global once per machine)
@@ -54,6 +54,8 @@ new` (defaults without a terminal) under a short path: a box's sockets in
   `platform/README.md` for the contract of `agent-containers-base`
   - `base/` — the base image; `dev/compose.yaml` — how a dev container starts
   - `jump/` — jump host (crun); `sidecars/README.md` — rules for sidecars
+- `experiments/` — tests of the substrate, not of this code; their results
+  are the evidence in `docs/findings.md`
 - `template/box/` — copied once into a new box (Dockerfile, `.env`,
   `gitconfig`, example sidecar), then owned by the box
 - `bin/`, `platform/jump/.env`, `platform/jump/run/` — generated or
