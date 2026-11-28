@@ -66,11 +66,11 @@ To use the boxes of one host from another machine, see "Several hosts" in
 ## Development
 
 Using agent-containers needs only the requirements above. To work on the
-CLI, install the development tools with [mise](https://mise.jdx.dev):
+CLI or the shell scripts, install the development tools with [mise](https://mise.jdx.dev):
 
 ```sh
-mise install      # ruff and hk, pinned in mise.toml
-mise run lint     # ruff check and ruff format --check
+mise install      # ruff, shellcheck and hk, pinned in mise.toml
+mise run lint     # ruff check, ruff format --check, shellcheck
 mise run fix      # fix what ruff can, format
 ```
 
