@@ -103,6 +103,33 @@ SQL Server, LocalStack), with fixed passwords from the project.
   database proxy in the sidecar (it logs in, the sandbox does not) or, as
   the exception, a file with a minimal, short-lived credential.
 
+## One sidecar per mechanism
+
+Every sidecar takes requests from the sandbox, which is not trusted; a
+hole in one gives away every secret in it. So a box gets one sidecar per
+mechanism, not one for all and not one per hoster:
+
+| Sidecar | Parses from the sandbox | Way out | Secrets |
+|---|---|---|---|
+| HTTPS proxy (Caddy) | HTTP and TLS | `egress` | tokens of all hosters |
+| ssh-agent | the agent protocol only | none | deploy keys |
+| OAuth MCP proxy | MCP over HTTP, Node with many dependencies | `egress`, plus a published callback port | OAuth tokens |
+| AWS broker | plain HTTP requests | `egress` | role credentials |
+
+- The ssh-agent needs no way out: alone it sits only on the internal
+  `services` network, out of reach of a hole in the HTTPS proxy.
+- The OAuth proxy is the largest attack surface; it does not sit next to
+  the git tokens.
+- Each waits for the Secret Service and restarts on its own; a pending
+  OAuth login does not hold up git.
+- Not one per hoster: two Caddy containers run the same code with the same
+  holes, and the tokens belong to the same box anyway.
+- A box enables only the sidecars it needs; each costs a unit and a few
+  MB of memory.
+- The limit: a taken-over sidecar can still pass its secrets out through
+  the sandbox, which has its own way out today. The separation is complete
+  only once the sandbox reaches the outside through the proxies alone.
+
 ## Where the secrets come from
 
 The host's Secret Service, through a Podman secret with a shell driver
