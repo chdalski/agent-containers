@@ -1,0 +1,107 @@
+# Secrets for the boxes
+
+Design notes; only case 1 is tested, for GitHub (git, `gh`, its MCP
+server) on one box (see
+[findings](../findings.md#secrets-through-an-egress-proxy)). Goal: no
+secret in the sandbox. What the coding agent can read, it can pass on;
+without a secret in the sandbox it can still *use* a permission while it
+runs, but not *take it away*.
+
+The needs fall into four cases. Each has its own mechanism; a box enables
+only the ones it needs.
+
+## 1. Fixed tokens over HTTP
+
+Git over HTTPS (any hoster), the hosters' APIs and CLIs (`gh`, `glab`),
+their MCP servers, other HTTP APIs with an API key.
+
+- **Mechanism:** a proxy sidecar per box (crun) holds the tokens and sets
+  the `Authorization` header per rule. In the sandbox the hosters' names
+  (`github.com`, `api.github.com`, …) resolve to the sidecar (network
+  aliases), which answers with TLS certificates from its own CA; the
+  sandbox trusts that CA, which is valid only for these names. So every
+  tool works with the real URLs and without its own settings; an
+  `insteadOf` turns SSH remotes into HTTPS.
+- **In the sandbox:** nothing.
+- **Limits:** the token's own scope, the proxy's rules (only the box's
+  remotes), the hoster's rules (protected branches), no forwarded ssh-agent
+  (`ForwardAgent no`), or the agent pushes with the user's key around the
+  proxy.
+- **Tested** (GitHub, Caddy sidecar): git fetch and push, `gh` (REST and
+  GraphQL) and GitHub's hosted MCP server in Claude Code work; the token
+  goes to git only for the box's repository, public clones and downloads
+  pass without it; the token is nowhere in the sandbox. GitHub takes a
+  token for git only as Basic auth (`x-access-token:<token>`), for the
+  API as Bearer. `gh` needs some token to run: a placeholder in the
+  sandbox, which the proxy replaces.
+- **Researched, untested:** GitLab's MCP server (`/api/v4/mcp`) takes a
+  bearer token, which the proxy can set; `glab` uses HTTPS like `gh`.
+- **Considered:** plain HTTP to the proxy with `insteadOf` (tested first)
+  breaks `gh`, which no longer recognizes the remote; `gh` over a Unix
+  socket (`http_unix_socket`) would need `--host-uds=open` in runsc and
+  covers only `gh`.
+
+## 2. OAuth sessions
+
+Remote MCP servers that log in through the browser (e.g. a whiteboard
+service's MCP server), and the coding agent's own login.
+
+- **Mechanism, today:** the client stores the OAuth token in the home.
+  Accepted like the agent's own login: bound to the user's account,
+  revocable at the provider.
+- **Mechanism, possible:** an MCP proxy in the sidecar that performs the
+  OAuth itself and offers the sandbox an MCP endpoint without login.
+- **In the sandbox:** today the token; with the proxy nothing.
+- **Researched, untested:** `mcp-remote` does the OAuth login, refreshes
+  and stores the tokens, but serves only stdio; `supergateway` in front
+  turns that into an HTTP endpoint. With a fixed callback port published
+  as `127.0.0.1:PORT`, the host browser's redirect reaches the sidecar.
+  Claude Code's `headersHelper` would fetch headers from the sidecar, but
+  then the access token is in the sandbox.
+
+## 3. Cloud credentials (AWS)
+
+Short-lived, read-only role credentials for one account, from an SSO
+login the user confirms (device code).
+
+- **Mechanism, today possible in the sandbox:** log in, export the role's
+  credentials, log out and delete the SSO cache, then run the command with
+  only those credentials. Weak spot: during the login the SSO token, which
+  can fetch every role of the user, is in the sandbox, and the profile
+  file is writable by the agent.
+- **Mechanism, better:** a broker in the sidecar. The login happens there;
+  the broker fetches only the allowed role and serves it at the container
+  credentials address (`AWS_CONTAINER_CREDENTIALS_FULL_URI`), which the AWS
+  CLI and SDKs read by themselves.
+- **In the sandbox:** the role's credentials until they expire (e.g. 1 h).
+- **Researched, untested:** `AWS_CONTAINER_CREDENTIALS_FULL_URI` over
+  plain HTTP accepts only loopback and the ECS/EKS addresses (e.g.
+  `169.254.170.2`), not a sidecar's name. `credential_process` in an AWS
+  profile has no such limit: a command that fetches the role's
+  credentials from the sidecar. The profile belongs in the image, not in
+  the workspace, where the agent could change it.
+
+## 4. Local test services
+
+Databases and emulators that a box starts as sidecars for its tests (e.g.
+SQL Server, LocalStack), with fixed passwords from the project.
+
+- **Mechanism:** none needed. Throwaway data on the box's internal
+  `services` network; the values stay in the box's `.env`.
+- **In the sandbox:** the password; harmless.
+- **Not covered:** passwords of real remote databases. That would need a
+  database proxy in the sidecar (it logs in, the sandbox does not) or, as
+  the exception, a file with a minimal, short-lived credential.
+
+## Where the secrets come from
+
+The host's Secret Service, through a Podman secret with a shell driver
+(`experiments/secret-service-driver.sh`): the Podman secret holds only the
+attributes of the Secret Service item, and the value is read at each start
+of the sidecar. Nothing reaches the disk; the sandbox gets nothing.
+
+Autostart (tested with KeePassXC): the sidecar's start waits while the
+Secret Service is locked, because the lookup asks to unlock and waits for
+the answer; while it is not running, the start fails and is retried every
+30 seconds until it is. The sandbox does not wait for the sidecar. A
+separate unit that watches the `Locked` property is not needed.

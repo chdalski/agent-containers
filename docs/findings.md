@@ -323,3 +323,65 @@ and `Notify=healthy`, and `dev` from `agent-containers-base`.
   it. Without `RemainAfterExit` the oneshot goes inactive when done, so it
   runs again at every start of dev. When it failed (exit 1), dev started
   anyway.
+
+## Secrets through an egress proxy
+
+Can git, `gh` and an MCP server in the sandbox reach GitHub without a key
+or token there? Tested on one box with KeePassXC as the Secret Service and
+`ForwardAgent no` for the box: a Caddy sidecar (crun) on the box's
+`services` network and its `egress` network (its way out). First with
+plain HTTP (`insteadOf` to `http://egress-proxy:8080/github/…`), then
+with TLS under GitHub's own names.
+
+- **Git over plain HTTP:** fetch, push and deleting a branch work through
+  the proxy. Without a forwarded agent `ssh git@github.com` is refused;
+  other repositories and `api.github.com` got `403` from the proxy.
+- **Auth header:** GitHub took the token for git only as `Basic` with the
+  user `x-access-token`; `Bearer` got `401`. Caddy cannot encode base64, so
+  the sidecar's entrypoint builds the value from the secret.
+- **gh over plain HTTP:** with the remote rewritten to the proxy, `gh`
+  found no GitHub host ("none of the git remotes … point to a known GitHub
+  host"), and it talks to its hosts only over HTTPS.
+- **TLS under GitHub's names:** network aliases on the sidecar's
+  `services` attachment (`Network=…:alias=github.com,alias=api.github.com,
+  …`) make the names resolve to the proxy in the sandbox. `NetworkAlias=`
+  replaced those per-network aliases and must go. aardvark-dns answers the
+  aliases on every network, so the proxy resolved them to itself, too: it
+  looks the real addresses up from public resolvers (`dynamic a`). Caddy
+  signs the names with its `internal` issuer from a CA made with
+  `openssl` with name constraints (`github.com`, `api.githubcopilot.com`);
+  the image trusts it (`update-ca-certificates`, `NODE_EXTRA_CA_CERTS` in
+  `/etc/environment`, which reaches SSH sessions through `pam_env`).
+- **What works then:** git fetch and push (`insteadOf` from the SSH URL to
+  `https://github.com/`), public clones and release downloads without the
+  token, `gh api`, `gh repo view` and `gh pr list` with `GH_TOKEN` set to a
+  placeholder the proxy replaces, a private repository outside the token
+  gives `404`, and Claude Code connects to GitHub's hosted MCP server
+  (`https://api.githubcopilot.com/mcp/`) without a header (46 tools).
+- **CA file mode:** Claude Code warned "Ignoring extra certs … Permission
+  denied" for a certificate with mode 600; `COPY --chmod=644`.
+- **No token in the sandbox:** not in `env`, `/proc/*/environ`, the home
+  volume or the workspace (searched from the host for the token and its
+  base64 form); not in the proxy's log or `podman inspect`.
+- **Podman secret:** the default `file` driver stores the value in plain
+  text under `~/.local/share/containers/storage/secrets/`. A `shell` driver
+  (`experiments/secret-service-driver.sh`) keeps only the attributes of the
+  Secret Service item and runs `secret-tool lookup` at each start.
+- **Locked Secret Service:** the lookup opens KeePassXC's unlock dialog and
+  waits; the sidecar stays `activating` and starts after the unlock. The
+  default start timeout (45 s) would fail it and ask again; →
+  `TimeoutStartSec=infinity`.
+- **Secret Service not running:** `secret-tool` fails at once ("The name is
+  not activatable"); after five quick restarts systemd gave up
+  (`start-limit-hit`) and the proxy did not return when KeePassXC started.
+  → `StartLimitIntervalSec=0` and `RestartSec=30`: it came back on its own
+  about 20 s after KeePassXC was started and unlocked.
+- **The sandbox** kept running in every case (`Wants=` on the sidecar).
+  Without KeePassXC it was not reachable anyway: the ssh-agent's keys come
+  from KeePassXC too.
+- **Orca** reconnected on its own after the restart, without a forwarded
+  agent; git in its terminal works through the proxy.
+- **Another Secret Service:** a D-Bus activation file of KDE's `ksecretd`
+  (`org.kde.secretservicecompat`) is installed; it does not claim
+  `org.freedesktop.secrets`, so nothing else answered while KeePassXC was
+  not running.
