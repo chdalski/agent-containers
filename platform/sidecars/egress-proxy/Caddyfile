@@ -1,9 +1,10 @@
 # The box's egress proxy. agent-containers renders this file into
 # <box>/run/egress-proxy/Caddyfile from the box's egress.toml. The sandbox
-# reaches the proxy under GitHub's own names (network aliases), over TLS with
-# certificates from the proxy's own CA (ca/), which the sandbox trusts and
-# which is valid only for these names. The token goes only where a rule
-# below says so.
+# reaches the proxy under the hosters' own names (network aliases), over TLS
+# with certificates from the proxy's own CA (ca/), which the sandbox trusts
+# and which is valid only for these names. One part per hoster follows,
+# from <hoster>.caddy next to this file; a token goes only where a rule
+# there says so.
 {
 	admin off
 	skip_install_trust
@@ -29,56 +30,22 @@
 }
 
 # The proxy resolves these names to itself, too (the aliases), so it looks
-# the real addresses up elsewhere. args[0]: the name. The sites set or
-# remove Authorization before this (request_header).
+# the real addresses up elsewhere; IPv4 only, as the box's networks have no
+# IPv6 (gitlab.com has both, and every other connection failed).
+# args[0]: the name. The sites set or remove Authorization before this
+# (request_header).
 (upstream) {
 	reverse_proxy {
 		dynamic a {
 			name {args[0]}
 			port 443
 			resolvers 9.9.9.9 1.1.1.1
+			versions ipv4
 		}
 		transport http {
 			tls
 			tls_server_name {args[0]}
 		}
 		header_up Host {args[0]}
-	}
-}
-
-# Git: the token only for the box's repositories; anything else on
-# github.com (public clones, release downloads) passes without it.
-github.com {
-	import proxy_ca
-	@repo path ${REPO_PATHS}
-	handle @repo {
-		request_header Authorization "Basic {env.GITHUB_AUTH}"
-		import upstream github.com
-	}
-	handle {
-		request_header -Authorization
-		import upstream github.com
-	}
-}
-
-# gh, the API and GitHub's MCP server. With api = true in egress.toml the
-# token goes to every request here, limited only by its own permissions:
-# GraphQL names no repository in its path. Otherwise none, and only public
-# data answers (release lookups, public repositories).
-api.github.com {
-	import proxy_ca
-	${API_AUTHORIZATION}
-	import upstream api.github.com
-}
-
-api.githubcopilot.com {
-	import proxy_ca
-	@mcp path /mcp /mcp/*
-	handle @mcp {
-		${API_AUTHORIZATION}
-		import upstream api.githubcopilot.com
-	}
-	handle {
-		respond "denied by the egress proxy" 403
 	}
 }

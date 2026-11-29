@@ -1,0 +1,37 @@
+
+# GitHub. Git: the token only for the box's repositories; anything else on
+# github.com (public clones, release downloads) passes without it.
+github.com {
+	import proxy_ca
+	@repo path ${REPO_PATHS}
+	handle @repo {
+		request_header Authorization "Basic {env.GITHUB_AUTH}"
+		import upstream github.com
+	}
+	handle {
+		request_header -Authorization
+		import upstream github.com
+	}
+}
+
+# gh, the API and GitHub's MCP server. With api = true the token goes to
+# every request here, limited only by its own permissions: GraphQL names no
+# repository in its path. Otherwise none, and only public data answers
+# (release lookups, public repositories).
+api.github.com {
+	import proxy_ca
+	${API_AUTHORIZATION}
+	import upstream api.github.com
+}
+
+api.githubcopilot.com {
+	import proxy_ca
+	@mcp path /mcp /mcp/*
+	handle @mcp {
+		${API_AUTHORIZATION}
+		import upstream api.githubcopilot.com
+	}
+	handle {
+		respond "denied by the egress proxy" 403
+	}
+}

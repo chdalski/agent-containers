@@ -72,8 +72,9 @@ and `journalctl --user -u …` show the units. A throwaway box comes from
   - `base/` — `common/` files and one folder per base distribution (`ubuntu/`);
     `box/` — unit templates of a box (sandbox, init container, networks)
   - `jump/` — jump host image and units (crun); `sidecars/README.md` — rules
-    for sidecars; `sidecars/egress-proxy/` — the egress proxy, rendered for a
-    box with an `egress.toml` (`cli/commands/box/_egress.py`)
+    for sidecars; `sidecars/egress-proxy/` — the egress proxy (GitHub,
+    GitLab), rendered for a box with an `egress.toml`
+    (`cli/commands/box/_egress.py`)
   - `host/` — what runs on the host: the Podman secret driver for the
     Secret Service
 - `experiments/` — tests of the substrate, not of this code; their results

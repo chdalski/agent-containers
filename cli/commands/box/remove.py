@@ -45,10 +45,10 @@ def remove(args) -> None:
     if delete_key:
         succeeds(["podman", "volume", "rm", hostkey_volume(box)], env=host_env())
     succeeds(["podman", "rmi", box.image], env=host_env())
-    # The egress proxy's Podman secret is only a reference; the token stays
+    # The egress proxy's Podman secrets are only references; the tokens stay
     # in the Secret Service, and run/ with the proxy's CA goes below.
     if box.egress:
-        box.egress.remove_secret()
+        box.egress.remove_secrets()
     shutil.rmtree(box.run, ignore_errors=True)
     ok(
         f"box {box.name} removed: units, containers, home and sidecar volumes, "

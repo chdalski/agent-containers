@@ -1,6 +1,6 @@
-# The box's egress proxy (Caddy, crun): the sandbox reaches GitHub here
-# under GitHub's own names, with certificates from the proxy's CA; the
-# proxy adds the token on the way out, so the token never enters the
+# The box's egress proxy (Caddy, crun): the sandbox reaches GitHub and
+# GitLab here under their own names, with certificates from the proxy's CA;
+# the proxy adds the tokens on the way out, so no token enters the
 # sandbox. agent-containers renders this file when the box has an
 # egress.toml, and writes the Caddyfile and the CA into <box>/run/egress-proxy/
 # (see README.md next to this file).
@@ -18,19 +18,19 @@ ContainerName=agent-containers-${BOX_NAME}-egress-proxy
 # services: the sandbox reaches it under the names it serves with TLS;
 # egress: its way out, the one sidecar that has one. Aliases per network:
 # NetworkAlias= would replace them.
-Network=${SERVICES_NETWORK}:alias=egress-proxy,alias=github.com,alias=api.github.com,alias=api.githubcopilot.com
+Network=${SERVICES_NETWORK}:${EGRESS_ALIASES}
 Network=${EGRESS_NETWORK}
 Volume=${BOX_DIR}/run/egress-proxy/Caddyfile:/etc/caddy/Caddyfile:ro,z
 # The CA; only its certificate goes into the sandbox.
 Volume=${BOX_DIR}/run/egress-proxy/ca:/etc/caddy/ca:ro,z
-# A reference into the host's Secret Service, read at each start
-# (platform/host/secret-service-driver.sh).
-Secret=agent-containers-${BOX_NAME}-github,type=env,target=GITHUB_TOKEN
-# GitHub takes a token for git only as Basic auth with the user
-# x-access-token, for the API as Bearer; the Caddyfile cannot encode base64
-# itself.
+# One token per hoster: a reference into the host's Secret Service, read at
+# each start (platform/host/secret-service-driver.sh).
+${EGRESS_SECRETS}
+# GitHub and GitLab take a token for git only as Basic auth (users
+# x-access-token and oauth2), for the API as Bearer; the Caddyfile cannot
+# encode base64 itself.
 Entrypoint=/bin/sh
-Exec=-c 'export GITHUB_AUTH="$(printf "x-access-token:%%s" "$GITHUB_TOKEN" | base64 -w0)"; exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile'
+Exec=-c 'if [ -n "$GITHUB_TOKEN" ]; then export GITHUB_AUTH="$(printf "x-access-token:%%s" "$GITHUB_TOKEN" | base64 -w0)"; fi; if [ -n "$GITLAB_TOKEN" ]; then export GITLAB_AUTH="$(printf "oauth2:%%s" "$GITLAB_TOKEN" | base64 -w0)"; fi; exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile'
 
 [Service]
 Restart=on-failure

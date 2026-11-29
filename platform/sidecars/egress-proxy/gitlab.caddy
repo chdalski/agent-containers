@@ -1,0 +1,25 @@
+
+# GitLab: git, the API (REST and GraphQL, glab) and its MCP server under one
+# name. The sandbox's own token headers never pass.
+${HOST} {
+	import proxy_ca
+	request_header -Private-Token
+	# Git: the token only for the box's projects.
+	@repo path ${REPO_PATHS}
+	handle @repo {
+		request_header Authorization "Basic {env.GITLAB_AUTH}"
+		import upstream ${HOST}
+	}
+	# With api = true the token for every API request, limited only by its
+	# own permissions; otherwise none.
+	@api path /api/v4/* /api/graphql
+	handle @api {
+		${API_AUTHORIZATION}
+		import upstream ${HOST}
+	}
+	# Anything else (public clones, the web pages) without it.
+	handle {
+		request_header -Authorization
+		import upstream ${HOST}
+	}
+}

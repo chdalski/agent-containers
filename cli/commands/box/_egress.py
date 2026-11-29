@@ -1,17 +1,24 @@
-"""The box's egress proxy: GitHub without a key or token in the sandbox.
+"""The box's egress proxy: GitHub and GitLab without a key or token in the
+sandbox.
 
-A box turns it on with an egress.toml next to its .env:
+A box turns it on with an egress.toml next to its .env, one table per
+hoster:
 
   [github]
-  repos = ["owner/repo"]      # the token goes to git only for these
-  api = true                  # and to the API and the MCP server (default:
-                              # false, git only)
+  repos = ["owner/repo"]          # the token goes to git only for these
+  api = true                      # and to the API and the MCP server
+                                  # (default: false, git only)
 
-The token lives in the host's Secret Service under the attributes
-`service agent-containers box <box> key github`. box up then renders the
+  [gitlab]
+  host = "gitlab.com"             # the default; or a self-managed GitLab
+  repos = ["group/project"]
+  api = true
+
+Each hoster's token lives in the host's Secret Service under the attributes
+`service agent-containers box <box> key <hoster>`. box up then renders the
 proxy's unit from platform/sidecars/egress-proxy/, writes its Caddyfile, a
-CA and the sandbox's settings into run/egress-proxy/, and creates the
-Podman secret that refers to the token. See
+CA and the sandbox's settings into run/egress-proxy/, and creates one
+Podman secret per hoster that refers to its token. See
 platform/sidecars/egress-proxy/README.md.
 """
 
@@ -36,31 +43,124 @@ DRIVER = (
 )
 NAME = "egress-proxy"
 FILE = "egress.toml"
-REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+HOST = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
 # Where the sandbox sees the CA; the entrypoint trusts agent-containers-*.crt.
 SANDBOX_CA = "/usr/local/share/ca-certificates/agent-containers-egress-proxy.crt"
-# The names the proxy answers for; the CA is valid for these only.
-CA_NAMES = ("github.com", "api.githubcopilot.com")  # github.com covers api.
+
+
+class Hoster:
+    """One table of egress.toml. Subclasses say what is particular to the
+    hoster: its names, and what the sandbox needs to use it."""
+
+    key = ""  # the table's name, the Secret Service key, the token variable
+    label = ""
+    repo = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+    repo_form = "owner/repo"
+
+    def __init__(self, box_name: str, settings: dict, where: str):
+        self.box_name = box_name
+        repos = settings.get("repos", [])
+        if not isinstance(repos, list) or not repos:
+            raise Fail(f'{where}: repos = ["{self.repo_form}", …] is missing', 2)
+        for repo in repos:
+            if not isinstance(repo, str) or not self.repo.fullmatch(repo):
+                raise Fail(f"{where}: repos: '{repo}' is not {self.repo_form}", 2)
+        self.repos = repos
+        self.api = settings.get("api", False)
+        if not isinstance(self.api, bool):
+            raise Fail(f"{where}: api: use true or false", 2)
+        self.host = self.default_host
+        self.secret = f"{quadlet.PREFIX}{box_name}-{self.key}"
+        self.attributes = [
+            "service", "agent-containers", "box", box_name, "key", self.key,
+        ]  # fmt: skip
+
+    default_host = ""
+
+    def aliases(self) -> list:
+        """The names the sandbox resolves to the proxy."""
+        return [self.host]
+
+    def ca_names(self) -> list:
+        """The names the CA may sign; each covers its subdomains."""
+        return [self.host]
+
+    def caddy(self) -> str:
+        """This hoster's part of the Caddyfile."""
+        token = f"{{env.{self.key.upper()}_TOKEN}}"
+        values = {
+            "HOST": self.host,
+            "REPO_PATHS": " ".join(
+                f"/{r}.git /{r}.git/* /{r} /{r}/*" for r in self.repos
+            ),
+            # Without api the sandbox's own header goes too: nothing it sends
+            # passes as a login.
+            "API_AUTHORIZATION": f'request_header Authorization "Bearer {token}"'
+            if self.api
+            else "request_header -Authorization",
+        }
+        return quadlet.PLACEHOLDER.sub(
+            lambda m: values.get(m.group(1), m.group(0)),
+            (PLATFORM / f"{self.key}.caddy").read_text(),
+        )
+
+    def environment(self) -> list:
+        """Variables for SSH sessions in the sandbox, besides insteadOf."""
+        return []
+
+
+class GitHub(Hoster):
+    key = "github"
+    label = "GitHub"
+    default_host = "github.com"
+
+    def aliases(self) -> list:
+        return ["github.com", "api.github.com", "api.githubcopilot.com"]
+
+    def ca_names(self) -> list:
+        return ["github.com", "api.githubcopilot.com"]
+
+    def environment(self) -> list:
+        # gh needs some token to run at all; the proxy replaces it.
+        return ["GH_TOKEN=replaced-by-the-egress-proxy"] if self.api else []
+
+
+class GitLab(Hoster):
+    key = "gitlab"
+    label = "GitLab"
+    default_host = "gitlab.com"
+    # Projects may sit in subgroups: group/subgroup/project.
+    repo = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+")
+    repo_form = "group/project"
+
+    def __init__(self, box_name: str, settings: dict, where: str):
+        super().__init__(box_name, settings, where)
+        host = settings.get("host", self.default_host)
+        if not isinstance(host, str) or not HOST.fullmatch(host):
+            raise Fail(f"{where}: host: '{host}' is not a host name", 2)
+        self.host = host
+
+    def environment(self) -> list:
+        if not self.api:
+            return []
+        # glab needs some token to run at all; the proxy replaces it.
+        lines = ["GITLAB_TOKEN=replaced-by-the-egress-proxy"]
+        if self.host != self.default_host:
+            lines.append(f"GITLAB_HOST={self.host}")
+        return lines
+
+
+HOSTERS = (GitHub, GitLab)
 
 
 class Egress:
     """The egress settings of one box, from its egress.toml."""
 
-    def __init__(self, box_dir: Path, box_name: str, repos: list, api: bool):
+    def __init__(self, box_dir: Path, box_name: str, hosters: list):
         self.box_name = box_name
-        self.repos = repos
-        self.api = api
+        self.hosters = hosters
         self.dir = box_dir / "run" / NAME
         self.ca = self.dir / "ca"
-        self.secret = f"{quadlet.PREFIX}{box_name}-github"
-        self.attributes = [
-            "service",
-            "agent-containers",
-            "box",
-            box_name,
-            "key",
-            "github",
-        ]
 
     @classmethod
     def load(cls, box_dir: Path, box_name: str) -> "Egress | None":
@@ -71,66 +171,74 @@ class Egress:
             settings = tomllib.loads(path.read_text())
         except tomllib.TOMLDecodeError as e:
             raise Fail(f"{path}: {e}", 2) from e
-        repos = settings.get("github", {}).get("repos", [])
-        if not isinstance(repos, list) or not repos:
-            raise Fail(f'{path}: [github] repos = ["owner/repo", …] is missing', 2)
-        for repo in repos:
-            if not isinstance(repo, str) or not REPO.fullmatch(repo):
-                raise Fail(f"{path}: [github] repos: '{repo}' is not owner/repo", 2)
-        api = settings["github"].get("api", False)
-        if not isinstance(api, bool):
-            raise Fail(f"{path}: [github] api: use true or false", 2)
-        return cls(box_dir, box_name, repos, api)
+        known = {h.key: h for h in HOSTERS}
+        for table in settings:
+            if table not in known:
+                raise Fail(f"{path}: [{table}]: use {', '.join(known)}", 2)
+        hosters = [
+            h(box_name, settings[h.key], f"{path} [{h.key}]")
+            for h in HOSTERS
+            if h.key in settings
+        ]
+        if not hosters:
+            raise Fail(f"{path}: name a hoster, e.g. [github]", 2)
+        return cls(box_dir, box_name, hosters)
 
-    def sandbox_volumes(self) -> str:
-        """The lines for ${EGRESS_SANDBOX} in the sandbox's unit."""
-        return (
-            f"Volume={self.ca}/root.crt:{SANDBOX_CA}:ro\n"
-            f"Volume={self.dir}/environment:/etc/agent-containers/environment.d/{NAME}:ro"
-        )
+    def unit_values(self) -> dict:
+        """The values the proxy's and the sandbox's units need."""
+        aliases = ["egress-proxy"] + [a for h in self.hosters for a in h.aliases()]
+        return {
+            "EGRESS_ALIASES": ",".join(f"alias={a}" for a in aliases),
+            "EGRESS_SECRETS": "\n".join(
+                f"Secret={h.secret},type=env,target={h.key.upper()}_TOKEN"
+                for h in self.hosters
+            ),
+            "EGRESS_SANDBOX": (
+                f"Volume={self.ca}/root.crt:{SANDBOX_CA}:ro\n"
+                f"Volume={self.dir}/environment:/etc/agent-containers/environment.d/{NAME}:ro"
+            ),
+        }
 
     def prepare(self) -> None:
         """Everything the units need before they start; leaves what exists."""
         self.dir.mkdir(exist_ok=True)
         self._write_ca()
-        values = {
-            "BOX_NAME": self.box_name,
-            "REPO_PATHS": " ".join(
-                f"/{r}.git /{r}.git/* /{r} /{r}/*" for r in self.repos
-            ),
-            # Without api the sandbox's own header goes too: nothing it sends
-            # passes as a login.
-            "API_AUTHORIZATION": 'request_header Authorization "Bearer {env.GITHUB_TOKEN}"'
-            if self.api
-            else "request_header -Authorization",
-        }
-        caddyfile = quadlet.PLACEHOLDER.sub(
-            lambda m: values.get(m.group(1), m.group(0)),
+        base = quadlet.PLACEHOLDER.sub(
+            lambda m: {"BOX_NAME": self.box_name}.get(m.group(1), m.group(0)),
             (PLATFORM / "Caddyfile").read_text(),
         )
-        (self.dir / "Caddyfile").write_text(caddyfile)
-        # SSH sessions in the sandbox get these through pam_env. gh needs some
-        # token to run at all; with api the proxy replaces this placeholder.
-        # The git settings turn SSH remotes into HTTPS without touching the
-        # gitconfig.
-        (self.dir / "environment").write_text(
-            f"NODE_EXTRA_CA_CERTS={SANDBOX_CA}\n"
-            + ("GH_TOKEN=replaced-by-the-egress-proxy\n" if self.api else "")
-            + "GIT_CONFIG_COUNT=1\n"
-            "GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf\n"
-            "GIT_CONFIG_VALUE_0=git@github.com:\n"
+        (self.dir / "Caddyfile").write_text(
+            base + "".join(h.caddy() for h in self.hosters)
         )
-        self._check_token()
-        self._create_secret()
+        # SSH sessions in the sandbox get these through pam_env. The git
+        # settings turn SSH remotes into HTTPS without touching the gitconfig.
+        lines = [f"NODE_EXTRA_CA_CERTS={SANDBOX_CA}"]
+        for h in self.hosters:
+            lines += h.environment()
+        lines.append(f"GIT_CONFIG_COUNT={len(self.hosters)}")
+        for i, h in enumerate(self.hosters):
+            lines += [
+                f"GIT_CONFIG_KEY_{i}=url.https://{h.host}/.insteadOf",
+                f"GIT_CONFIG_VALUE_{i}=git@{h.host}:",
+            ]
+        (self.dir / "environment").write_text("\n".join(lines) + "\n")
+        for h in self.hosters:
+            self._check_token(h)
+            self._create_secret(h)
 
     def _write_ca(self) -> None:
-        """Once per box: a CA valid only for GitHub's names (name
-        constraints). The key stays in run/, which only the proxy mounts."""
-        if (self.ca / "root.key").is_file():
+        """A CA valid only for the hosters' names (name constraints), made
+        again when they change. The key stays in run/, which only the
+        proxy mounts."""
+        names = sorted({n for h in self.hosters for n in h.ca_names()})
+        recorded = self.ca / "names"
+        if (self.ca / "root.key").is_file() and (
+            recorded.is_file() and recorded.read_text().split() == names
+        ):
             return
-        info(f"Creating the egress proxy's CA in {self.ca}")
+        info(f"Creating the egress proxy's CA for {', '.join(names)} in {self.ca}")
         self.ca.mkdir(mode=0o700, exist_ok=True)
-        permitted = ",".join(f"permitted;DNS:{n}" for n in CA_NAMES)
+        permitted = ",".join(f"permitted;DNS:{n}" for n in names)
         # openssl reports progress on stderr; show it only on failure.
         result = subprocess.run(
             [
@@ -150,61 +258,60 @@ class Egress:
         # The sandbox reads the certificate as box-user; Claude Code ignores
         # one it cannot read.
         (self.ca / "root.crt").chmod(0o644)
+        recorded.write_text("\n".join(names) + "\n")
 
-    def _check_token(self) -> None:
+    def _check_token(self, h: Hoster) -> None:
         """The token must be in the Secret Service, or the proxy never
         starts. A locked one asks to unlock here."""
         found = subprocess.run(
-            ["secret-tool", "lookup", *self.attributes],
+            ["secret-tool", "lookup", *h.attributes],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             check=False,
         ).stdout
         if not found.strip():
             raise Fail(
-                f"no GitHub token for box {self.box_name} in the Secret Service; "
-                "store a fine-grained token for "
-                f"{', '.join(self.repos)} with: secret-tool store "
-                f"--label='agent-containers {self.box_name} github' "
-                + " ".join(self.attributes),
+                f"no {h.label} token for box {self.box_name} in the Secret Service; "
+                f"store one for {', '.join(h.repos)} with: secret-tool store "
+                f"--label='agent-containers {self.box_name} {h.key}' "
+                + " ".join(h.attributes),
                 2,
             )
 
-    def _create_secret(self) -> None:
+    def _create_secret(self, h: Hoster) -> None:
         """The Podman secret: a reference to the Secret Service entry,
         through the shell driver. Made again if it points to another
         driver (a moved repository)."""
         install_driver()
         lookup = f"{DRIVER} lookup"
         shown = run(
-            ["podman", "secret", "inspect", self.secret,
+            ["podman", "secret", "inspect", h.secret,
              "--format", "{{.Spec.Driver.Options.lookup}}"],
             env=host_env(), capture=True, check=False,
         ).strip()  # fmt: skip
         if shown == lookup:
             return
-        if shown and not succeeds(
-            ["podman", "secret", "rm", self.secret], env=host_env()
-        ):
+        if shown and not succeeds(["podman", "secret", "rm", h.secret], env=host_env()):
             old = shown.removesuffix(" lookup")
             raise Fail(
-                f"the Podman secret {self.secret} uses the driver {old}, which is "
+                f"the Podman secret {h.secret} uses the driver {old}, which is "
                 f"gone; Podman needs it to delete the secret: ln -s {DRIVER} {old} "
-                f"&& podman secret rm {self.secret} && rm {old}"
+                f"&& podman secret rm {h.secret} && rm {old}"
             )
         options = ",".join(
             f"{op}={DRIVER} {op}" for op in ("list", "lookup", "store", "delete")
         )
         subprocess.run(
             ["podman", "secret", "create", "--driver", "shell",
-             "--driver-opts", options, self.secret, "-"],
-            input=" ".join(self.attributes).encode(),
+             "--driver-opts", options, h.secret, "-"],
+            input=" ".join(h.attributes).encode(),
             env=host_env(), stdout=subprocess.DEVNULL, check=True,
         )  # fmt: skip
-        info(f"Created the Podman secret {self.secret} (a reference, no value)")
+        info(f"Created the Podman secret {h.secret} (a reference, no value)")
 
-    def remove_secret(self) -> None:
-        succeeds(["podman", "secret", "rm", self.secret], env=host_env())
+    def remove_secrets(self) -> None:
+        for h in self.hosters:
+            succeeds(["podman", "secret", "rm", h.secret], env=host_env())
 
 
 def check_forward_agent(hostname: str) -> None:

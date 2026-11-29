@@ -165,8 +165,10 @@ class Box:
             "SERVICES_NETWORK": self.services_unit,
             "SIDECAR_SERVICES": " ".join(self.sidecar_services()),
             "INIT_SERVICE": quadlet.service(self.init_unit),
-            "EGRESS_SANDBOX": self.egress.sandbox_volumes() if self.egress else "",
+            "EGRESS_SANDBOX": "",
         }
+        if self.egress:
+            values.update(self.egress.unit_values())
         units = {
             self.egress_unit: quadlet.render(PLATFORM / "egress.network", values),
             self.services_unit: quadlet.render(PLATFORM / "services.network", values),

@@ -376,6 +376,20 @@ with TLS under GitHub's own names.
   path and needs it to be deleted: after moving the driver, `podman secret
   rm` failed until a link put it back at the old path. → `box up` installs
   the driver to `~/.local/share/agent-containers/`, outside the repository.
+- **GitLab** (gitlab.com, a project access token, which the free tier
+  offers too): the same pattern under one name, `gitlab.com`, for git, the
+  API (`/api/v4/`, `/api/graphql`) and `glab`. Git takes the token only as
+  Basic auth, with any user name (`oauth2`), not as Bearer; the API takes
+  Bearer. Clone with the SSH URL, push and deleting a branch work; `glab api
+  user` answers as the token's bot user; a header `PRIVATE-TOKEN` the sandbox
+  sends is removed. GitLab's MCP server (`/api/v4/mcp`) answers through the
+  proxy with `403` "MCP server not enabled for any of your groups": it needs
+  turning on per group.
+- **IPv6:** gitlab.com resolves to IPv4 and IPv6 addresses, github.com to
+  IPv4 only. The box's networks have no IPv6, so about every other
+  connection to GitLab failed (`502`, "network is unreachable"; for git
+  "expected flush after ref listing"). → the proxy resolves IPv4 only
+  (`versions ipv4`).
 - **Open: several repositories in one box,** e.g. a successor project that
   may only read the old one. A fine-grained token has the same permissions
   for all its repositories. Git can be told apart by path (allow only

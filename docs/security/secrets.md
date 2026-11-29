@@ -22,14 +22,17 @@ their MCP servers, other HTTP APIs with an API key.
   sandbox trusts that CA, which is valid only for these names. So every
   tool works with the real URLs and without its own settings; an
   `insteadOf` turns SSH remotes into HTTPS. A box turns it on with an
-  `egress.toml` (`platform/sidecars/egress-proxy/`): its repositories get
-  the token for git; `api = true` gives it to the API and the MCP server
-  too.
+  `egress.toml` (`platform/sidecars/egress-proxy/`), one table per hoster
+  (`[github]`, `[gitlab]`): its repositories get the token for git;
+  `api = true` gives it to the API and the MCP server too.
 - **In the sandbox:** nothing.
 - **Limits:** the token's own scope, the proxy's rules (only the box's
   remotes), the hoster's rules (protected branches), no forwarded ssh-agent
   (`ForwardAgent no`), or the agent pushes with the user's key around the
   proxy.
+- **Tested with GitLab** too (gitlab.com): git and `glab` through the same
+  proxy, a `[gitlab]` table in `egress.toml`; its MCP server needs turning
+  on per group.
 - **Tested** (GitHub, Caddy sidecar): git fetch and push, `gh` (REST and
   GraphQL) and GitHub's hosted MCP server in Claude Code work; the token
   goes to git only for the box's repository, public clones and downloads
@@ -37,8 +40,6 @@ their MCP servers, other HTTP APIs with an API key.
   token for git only as Basic auth (`x-access-token:<token>`), for the
   API as Bearer. `gh` needs some token to run: a placeholder in the
   sandbox, which the proxy replaces.
-- **Researched, untested:** GitLab's MCP server (`/api/v4/mcp`) takes a
-  bearer token, which the proxy can set; `glab` uses HTTPS like `gh`.
 - **Open:** several repositories with different permissions in one box
   (e.g. one only to read): git and REST can be told apart by path, GraphQL
   and the MCP cannot (see findings).
