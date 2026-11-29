@@ -199,19 +199,17 @@ class Egress:
             ),
         }
 
-    def prepare(self) -> None:
-        """Everything the units need before they start; leaves what exists."""
-        self.dir.mkdir(exist_ok=True)
-        self._write_ca()
+    def caddyfile(self) -> str:
+        """The proxy's Caddyfile: the shared part, then one per hoster."""
         base = quadlet.PLACEHOLDER.sub(
             lambda m: {"BOX_NAME": self.box_name}.get(m.group(1), m.group(0)),
             (PLATFORM / "Caddyfile").read_text(),
         )
-        (self.dir / "Caddyfile").write_text(
-            base + "".join(h.caddy() for h in self.hosters)
-        )
-        # SSH sessions in the sandbox get these through pam_env. The git
-        # settings turn SSH remotes into HTTPS without touching the gitconfig.
+        return base + "".join(h.caddy() for h in self.hosters)
+
+    def environment(self) -> str:
+        """Variables for SSH sessions in the sandbox (pam_env). The git
+        settings turn SSH remotes into HTTPS without touching the gitconfig."""
         lines = [f"NODE_EXTRA_CA_CERTS={SANDBOX_CA}"]
         for h in self.hosters:
             lines += h.environment()
@@ -221,12 +219,19 @@ class Egress:
                 f"GIT_CONFIG_KEY_{i}=url.https://{h.host}/.insteadOf",
                 f"GIT_CONFIG_VALUE_{i}=git@{h.host}:",
             ]
-        (self.dir / "environment").write_text("\n".join(lines) + "\n")
+        return "\n".join(lines) + "\n"
+
+    def prepare(self) -> None:
+        """Everything the units need before they start; leaves what exists."""
+        self.dir.mkdir(exist_ok=True)
+        self.write_ca()
+        (self.dir / "Caddyfile").write_text(self.caddyfile())
+        (self.dir / "environment").write_text(self.environment())
         for h in self.hosters:
             self._check_token(h)
             self._create_secret(h)
 
-    def _write_ca(self) -> None:
+    def write_ca(self) -> None:
         """A CA valid only for the hosters' names (name constraints), made
         again when they change. The key stays in run/, which only the
         proxy mounts."""

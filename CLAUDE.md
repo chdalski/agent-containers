@@ -39,15 +39,19 @@ mise run fix                                 # apply ruff fixes and formatting
 hk install --mise                            # once per clone: pre-push hook (or --global once per machine)
 ```
 
-Development tools come from `mise.toml` (ruff, shellcheck, hk, pinned); using the CLI
+Development tools come from `mise.toml` (ruff, shellcheck, hk, pytest, pinned); using the CLI
 needs none of them, only Python 3.11+. ruff settings are in `ruff.toml`;
 the checks and the pre-push hook in `hk.pkl` (its schema URL is pinned to
 the hk version in `mise.toml`: bump both together). Run `mise run fix`
 before committing Python changes and `mise run lint` after shell changes, or
 the push is refused.
 
-No build system or test suite beyond these commands. A change is verified
-by running `./agent-containers box up <box>` and reading its
+`mise run test` runs `tests/` (pytest): what the CLI renders and reads
+(`egress.toml`, the Caddyfile, units, `config.toml`), without containers
+and outside the user's files (`tmp_path`). Add a test with every change to
+that logic; a rendering mistake otherwise shows only in a real box. Beyond
+that, a change is verified by running `./agent-containers box up <box>` and
+reading its
 `OK:`/`ERROR:` lines; `systemctl --user status agent-containers-<box>-sandbox`
 and `journalctl --user -u …` show the units. A throwaway box comes from
 `./agent-containers box new` (defaults without a terminal); remove it with
@@ -77,6 +81,7 @@ and `journalctl --user -u …` show the units. A throwaway box comes from
     (`cli/commands/box/_egress.py`)
   - `host/` — what runs on the host: the Podman secret driver for the
     Secret Service
+- `tests/` — tests of this code (pytest, `mise run test`)
 - `experiments/` — tests of the substrate, not of this code; their results
   are the evidence in `docs/findings.md`
 - `templates/` — copied once, then owned by the box:

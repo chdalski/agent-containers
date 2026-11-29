@@ -1,6 +1,7 @@
 # Tools for developing agent-containers; using it needs none of them.
 #   mise install      install the tools below
 #   mise run lint     check: ruff check, ruff format --check, shellcheck
+#   mise run test     the CLI's tests (tests/, pytest)
 #   mise run fix      fix what ruff can fix, format the CLI
 # Git hooks: see "Development" in README.md.
 
@@ -10,10 +11,16 @@
 ruff = "0.17.6"
 hk = "2.14.0"
 shellcheck = "0.11.0"
+# Only for the tests; the CLI itself uses the standard library alone.
+"pipx:pytest" = "9.2.0"
 
 [tasks.lint]
 description = "Check the CLI and the shell scripts"
 run = "hk check --all"
+
+[tasks.test]
+description = "Run the CLI's tests"
+run = "pytest -q tests"
 
 [tasks.fix]
 description = "Fix and format the CLI"

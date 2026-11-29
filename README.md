@@ -72,8 +72,9 @@ Using agent-containers needs only the requirements above. To work on the
 CLI or the shell scripts, install the development tools with [mise](https://mise.jdx.dev):
 
 ```sh
-mise install      # ruff, shellcheck and hk, pinned in mise.toml
+mise install      # ruff, shellcheck, hk and pytest, pinned in mise.toml
 mise run lint     # ruff check, ruff format --check, shellcheck
+mise run test     # the CLI's tests (tests/), without containers
 mise run fix      # fix what ruff can, format
 ```
 
