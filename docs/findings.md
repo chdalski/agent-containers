@@ -152,8 +152,10 @@ Container with `--memory 512m --cpus 2`, then 900 MB allocated inside:
   effect. → agent-containers checks the effect (`stat -c %u /workspace`).
 - Switching an existing box to keep-id changes who owns its volumes: sshd
   refused a host key not owned by root, and the user could not write its
-  home. → the entrypoint gives the host key to root and the home to the
-  user (recursively only when needed).
+  home. → such a box needs new volumes (`box remove`, then `box up`). New
+  volumes get the right owners: the sandbox starts as root, so the host key
+  is root's; the home copies its owner from the image (see the next
+  section).
 
 ## Volumes
 
@@ -163,6 +165,37 @@ Container with `--memory 512m --cpus 2`, then 900 MB allocated inside:
   (or `system prune --volumes`) deletes them. → the workspace is a bind
   mount. With Quadlet the same holds whenever a box is not running: its
   containers are removed when its units stop.
+
+### A mount inside the home volume
+
+Tested with `experiments/nested-mounts.sh`: the home volume at
+`/home/box-user`, inside it a bind mount at `~/workspace` and a second named
+volume at `~/.orca`. Rootless Podman with gVisor and with crun (keep-id),
+rootful Docker for comparison.
+
+| Inner mount | Podman, gVisor | Podman, crun | Docker, rootful |
+|---|---|---|---|
+| bind mount of a host directory | uid 1000 writes; new files belong to the host user | same | same (`--user 1000`) |
+| new named volume, container starts as uid 1000 | uid 1000 writes | same | owned by root |
+| new named volume, container starts as root (like the sandbox) | owned by root | same | owned by root |
+| new named volume, the image has the directory owned by the box user | uid 1000 writes (copy-up) | not tested | not tested |
+
+- Mounts inside a mounted volume work under gVisor. The home volume keeps
+  only empty mount points; the data is in the inner mount.
+- A bind mount takes its owner from the host, which keep-id maps to the box
+  user, whoever the container starts as.
+- A new named volume gets its owner when Podman creates it. Podman gives it
+  the container's user only if the container starts as that user; the
+  sandbox starts as root for sshd, so the volume is root's.
+- → To give a new volume to the box user, create the directory in the image
+  with that owner: the first mount copies the owner too (`Copy=true`, the
+  default of a `.volume` unit). Docker documents the same copy-up.
+- `UID=` of a `.volume` unit (`podman volume create --uid`) counts in
+  Podman's own user namespace, where the host user is 0: `UID=0` gives the
+  volume to the box user, `UID=1000` to uid 999 in the container. Works,
+  but hard to read; the image's directory is clearer.
+- Copy-up happens only for a new, empty volume; an existing volume keeps
+  its owner.
 
 ## Compose with Podman
 
