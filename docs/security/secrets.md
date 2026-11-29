@@ -41,6 +41,16 @@ their MCP servers, other HTTP APIs with an API key.
   socket (`http_unix_socket`) would need `--host-uds=open` in runsc and
   covers only `gh`.
 
+### Git over SSH
+
+For hosters that take git only over SSH, or with deploy keys instead of
+tokens: a sidecar holds the key in its `ssh-agent`, bound to the remote's
+host (`ssh-add -h`), and offers the agent over the `services` network; the
+sandbox reaches it as a local `SSH_AUTH_SOCK` through `socat`. Tested
+(see [findings](../findings.md#git-over-ssh-through-an-agent-in-a-sidecar)):
+the sandbox pushes to that host and nowhere else, and cannot sign other
+data with the key. Deploy keys cover git only, no API.
+
 ## 2. OAuth sessions
 
 Remote MCP servers that log in through the browser (e.g. a whiteboard

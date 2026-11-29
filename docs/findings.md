@@ -385,3 +385,36 @@ with TLS under GitHub's own names.
   (`org.kde.secretservicecompat`) is installed; it does not claim
   `org.freedesktop.secrets`, so nothing else answered while KeePassXC was
   not running.
+
+## Git over SSH through an agent in a sidecar
+
+For hosters that take git only over SSH, and for deploy keys: can the
+sandbox use a key without holding it? Tested with
+`experiments/ssh-agent-sidecar.sh`: a sidecar (crun) holds a deploy key in
+its `ssh-agent` and offers the agent on a TCP port (`socat`); the sandbox
+(gVisor) turns that into a local `SSH_AUTH_SOCK` with `socat`, so no host
+socket goes into gVisor. Two SSH git servers trust the same key.
+
+- **Plain key:** the sandbox pushes to the one server, logs in to the
+  other, and signs arbitrary data (`ssh-keygen -Y sign`). No key file in
+  the sandbox, but the agent signs anything for it.
+- **Bound key** (`ssh-add -h <host>`, OpenSSH 8.9+): pushing to that host
+  works; the agent refuses the login to the other server and the signing
+  of arbitrary data ("agent refused operation").
+- **Binding goes by host key:** with both servers built from one image
+  (host keys made at build time, so the same) the bound key still logged
+  in to the other server. ssh-add takes the host key from `known_hosts`
+  when the key is added.
+- **Key from the Secret Service:** KeePassXC returns a private key stored
+  with `secret-tool store … < key` byte for byte, newlines included. As a
+  Podman secret through `experiments/secret-service-driver.sh` it reaches
+  the sidecar as a variable; the entrypoint moves it into a shell variable,
+  unsets it, and pipes it into `ssh-add -`. Then it is in no file and not
+  in the environment of `socat` (pid 1); `ssh-agent` starts after the
+  unset. `podman exec` hands the secret's variable to every process it
+  starts.
+- **Deleting:** `secret-tool clear` moved the KeePassXC entry into the
+  database's recycle bin without asking; reads did not ask either. Any
+  process of the host user can read and delete entries this way; the
+  sandbox has no access to the host's D-Bus.
+
