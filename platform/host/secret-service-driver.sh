@@ -1,10 +1,11 @@
 #!/bin/sh
 # A Podman "shell" secret driver backed by the host's Secret Service. A
 # secret holds only the attributes of a Secret Service item; the value stays
-# there and is read at each container start. Create a secret with the
-# attributes on stdin:
+# there and is read at each container start. agent-containers creates the
+# secrets it needs (box up with egress.toml); by hand, with the attributes
+# on stdin:
 #
-#   D=$PWD/experiments/secret-service-driver.sh
+#   D=$PWD/platform/host/secret-service-driver.sh
 #   printf 'service agent-containers box BOX key github' |
 #     podman secret create --driver shell \
 #       --driver-opts "list=$D list,lookup=$D lookup,store=$D store,delete=$D delete" \

@@ -12,7 +12,7 @@
 #
 # The sidecar gets the key as a Podman secret. By default the script makes a
 # throwaway key and a temporary secret; SA_SECRET=<name> takes an existing
-# one instead, e.g. from experiments/secret-service-driver.sh.
+# one instead, e.g. through platform/host/secret-service-driver.sh.
 #
 # Needs: a box that was started once (for its run/runsc-rootless) and
 # agent-containers-base:ubuntu-26.04. Builds three images and removes them.

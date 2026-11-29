@@ -21,7 +21,10 @@ their MCP servers, other HTTP APIs with an API key.
   aliases), which answers with TLS certificates from its own CA; the
   sandbox trusts that CA, which is valid only for these names. So every
   tool works with the real URLs and without its own settings; an
-  `insteadOf` turns SSH remotes into HTTPS.
+  `insteadOf` turns SSH remotes into HTTPS. A box turns it on with an
+  `egress.toml` (`platform/sidecars/egress-proxy/`): its repositories get
+  the token for git; `api = true` gives it to the API and the MCP server
+  too.
 - **In the sandbox:** nothing.
 - **Limits:** the token's own scope, the proxy's rules (only the box's
   remotes), the hoster's rules (protected branches), no forwarded ssh-agent
@@ -36,6 +39,9 @@ their MCP servers, other HTTP APIs with an API key.
   sandbox, which the proxy replaces.
 - **Researched, untested:** GitLab's MCP server (`/api/v4/mcp`) takes a
   bearer token, which the proxy can set; `glab` uses HTTPS like `gh`.
+- **Open:** several repositories with different permissions in one box
+  (e.g. one only to read): git and REST can be told apart by path, GraphQL
+  and the MCP cannot (see findings).
 - **Considered:** plain HTTP to the proxy with `insteadOf` (tested first)
   breaks `gh`, which no longer recognizes the remote; `gh` over a Unix
   socket (`http_unix_socket`) would need `--host-uds=open` in runsc and
@@ -133,7 +139,7 @@ mechanism, not one for all and not one per hoster:
 ## Where the secrets come from
 
 The host's Secret Service, through a Podman secret with a shell driver
-(`experiments/secret-service-driver.sh`): the Podman secret holds only the
+(`platform/host/secret-service-driver.sh`): the Podman secret holds only the
 attributes of the Secret Service item, and the value is read at each start
 of the sidecar. Nothing reaches the disk; the sandbox gets nothing.
 

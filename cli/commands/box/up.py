@@ -16,6 +16,7 @@ from ._box import (
     test_login,
     write_runtime_wrapper,
 )
+from ._egress import check_forward_agent
 
 
 def up(args) -> None:
@@ -25,6 +26,9 @@ def up(args) -> None:
     write_runtime_wrapper(box)
     write_authorized_keys(box.run / "authorized_keys")
     clone_workspace(box)
+    if box.egress:
+        box.egress.prepare()
+        check_forward_agent(box.hostname)
     build_images(box)
     pull_sidecar_images(box)
     check_ssh_access()

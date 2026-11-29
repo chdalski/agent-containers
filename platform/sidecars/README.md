@@ -46,6 +46,7 @@ Created per box from `platform/box/`:
 
 Sidecars join `services` only (`Network=${SERVICES_NETWORK}`), so they reach
 nothing outside. The exception is a sidecar whose job is to go out for the
-sandbox, such as the egress proxy in `templates/sidecars/egress-proxy/`:
+sandbox, such as the egress proxy in `egress-proxy/` (turned on by a box's
+`egress.toml`, not by `SIDECARS`):
 it joins `egress` too. Give that to no other sidecar: whatever the sandbox
 can make it do, it can then do outside.

@@ -360,12 +360,36 @@ with TLS under GitHub's own names.
   (`https://api.githubcopilot.com/mcp/`) without a header (46 tools).
 - **CA file mode:** Claude Code warned "Ignoring extra certs … Permission
   denied" for a certificate with mode 600; `COPY --chmod=644`.
+- **As part of the platform** (`egress.toml`, see
+  `platform/sidecars/egress-proxy/`): the same results with nothing added
+  to the box's Dockerfile or gitconfig. The sandbox mounts the CA's
+  certificate and a file of variables; its entrypoint (root, at every
+  start of a new container) runs `update-ca-certificates` and appends the
+  variables to `/etc/environment`. `insteadOf` comes as `GIT_CONFIG_COUNT`,
+  `GIT_CONFIG_KEY_0`, `GIT_CONFIG_VALUE_0`, which pam_env passes as written.
+- **Git only** (`api = false`): fetch and push work; `gh` gets `401`, the
+  MCP server does not connect, and a header the sandbox sends itself is
+  removed. Public API requests still pass, under GitHub's limit for
+  anonymous requests, 60 an hour per address, which the box shares with the
+  host: a GraphQL request then got `403` "API rate limit exceeded".
+- **Driver path:** a Podman secret with the shell driver keeps the driver's
+  path and needs it to be deleted: after moving the driver, `podman secret
+  rm` failed until a link put it back at the old path. → `box up` installs
+  the driver to `~/.local/share/agent-containers/`, outside the repository.
+- **Open: several repositories in one box,** e.g. a successor project that
+  may only read the old one. A fine-grained token has the same permissions
+  for all its repositories. Git can be told apart by path (allow only
+  `git-upload-pack` for the read-only one, or a second token chosen by
+  path), REST by `/repos/<owner>/<repo>/…`; GraphQL and the MCP name no
+  repository in the path, and GitHub's mutations address repositories by
+  node ID, so a proxy would have to look every ID up. Not built: one token
+  per box for now.
 - **No token in the sandbox:** not in `env`, `/proc/*/environ`, the home
   volume or the workspace (searched from the host for the token and its
   base64 form); not in the proxy's log or `podman inspect`.
 - **Podman secret:** the default `file` driver stores the value in plain
   text under `~/.local/share/containers/storage/secrets/`. A `shell` driver
-  (`experiments/secret-service-driver.sh`) keeps only the attributes of the
+  (`platform/host/secret-service-driver.sh`) keeps only the attributes of the
   Secret Service item and runs `secret-tool lookup` at each start.
 - **Locked Secret Service:** the lookup opens KeePassXC's unlock dialog and
   waits; the sidecar stays `activating` and starts after the unlock. The
@@ -407,7 +431,7 @@ socket goes into gVisor. Two SSH git servers trust the same key.
   when the key is added.
 - **Key from the Secret Service:** KeePassXC returns a private key stored
   with `secret-tool store … < key` byte for byte, newlines included. As a
-  Podman secret through `experiments/secret-service-driver.sh` it reaches
+  Podman secret through `platform/host/secret-service-driver.sh` it reaches
   the sidecar as a variable; the entrypoint moves it into a shell variable,
   unsets it, and pipes it into `ssh-add -`. Then it is in no file and not
   in the environment of `socat` (pid 1); `ssh-agent` starts after the

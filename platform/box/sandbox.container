@@ -43,6 +43,9 @@ Volume=agent-containers-${BOX_NAME}-home:/home/box-user
 Volume=${BOX_DIR}/workspace:/home/box-user/workspace
 Volume=${BOX_DIR}/run/authorized_keys:/etc/ssh/authorized_keys/box-user:ro
 Volume=${BOX_DIR}/gitconfig:/etc/gitconfig:ro
+# With an egress.toml: the egress proxy's CA and settings, which the
+# entrypoint adds to the system's trust and to /etc/environment.
+${EGRESS_SANDBOX}
 Network=${EGRESS_NETWORK}
 Network=${SERVICES_NETWORK}
 # Owned by the jump host, which must run first (a plain network name, so

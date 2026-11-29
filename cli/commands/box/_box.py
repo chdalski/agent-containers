@@ -25,6 +25,7 @@ from ...common import (
 )
 from ...ssh import client_options, local_endpoint
 from ..jump import _jump as jump_host
+from . import _egress
 
 BIN = REPO_DIR / "bin"
 PLATFORM = REPO_DIR / "platform" / "box"
@@ -129,6 +130,20 @@ class Box:
             if not source.is_file():
                 raise Fail(f"no sidecars/{name}/{name}.container in {self.dir}", 2)
             self.sidecars[name] = (f"{prefix}-{name}.container", source)
+        # The egress proxy is a sidecar from the platform, named by egress.toml.
+        self.egress = _egress.Egress.load(self.dir, self.name)
+        if self.egress:
+            if _egress.NAME in self.sidecars:
+                raise Fail(
+                    f"{self.env_file}: SIDECARS names {_egress.NAME}, which "
+                    f"{_egress.FILE} now provides; remove it from SIDECARS and "
+                    f"delete {self.dir}/sidecars/{_egress.NAME}/",
+                    2,
+                )
+            self.sidecars[_egress.NAME] = (
+                f"{prefix}-{_egress.NAME}.container",
+                _egress.PLATFORM / f"{_egress.NAME}.container",
+            )
         self.run.mkdir(exist_ok=True)
 
     def sidecar_services(self) -> list:
@@ -150,6 +165,7 @@ class Box:
             "SERVICES_NETWORK": self.services_unit,
             "SIDECAR_SERVICES": " ".join(self.sidecar_services()),
             "INIT_SERVICE": quadlet.service(self.init_unit),
+            "EGRESS_SANDBOX": self.egress.sandbox_volumes() if self.egress else "",
         }
         units = {
             self.egress_unit: quadlet.render(PLATFORM / "egress.network", values),

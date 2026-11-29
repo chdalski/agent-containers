@@ -72,7 +72,10 @@ and `journalctl --user -u …` show the units. A throwaway box comes from
   - `base/` — `common/` files and one folder per base distribution (`ubuntu/`);
     `box/` — unit templates of a box (sandbox, init container, networks)
   - `jump/` — jump host image and units (crun); `sidecars/README.md` — rules
-    for sidecars
+    for sidecars; `sidecars/egress-proxy/` — the egress proxy, rendered for a
+    box with an `egress.toml` (`cli/commands/box/_egress.py`)
+  - `host/` — what runs on the host: the Podman secret driver for the
+    Secret Service
 - `experiments/` — tests of the substrate, not of this code; their results
   are the evidence in `docs/findings.md`
 - `templates/` — copied once, then owned by the box:
@@ -81,7 +84,7 @@ and `journalctl --user -u …` show the units. A throwaway box comes from
     optional `home-defaults/`, `home-setup.d/`), optional `sidecars/` and
     `defaults.env`: `minimal`, `postgres`, `claude-dev`
   - `sidecars/` — sidecars to add to a box by hand, each with a README of
-    the steps on the host and in the sandbox
+    the steps (today `ssh-agent`, a sketch)
 - `bin/`, `platform/jump/.env`, `platform/jump/run/` — generated or
   personal, gitignored
 

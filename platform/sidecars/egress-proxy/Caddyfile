@@ -1,14 +1,16 @@
-# The box's egress proxy. The sandbox reaches it under GitHub's own names
-# (network aliases), over TLS with certificates from the proxy's own CA
-# (ca/), which the sandbox trusts and which is valid only for these names.
-# The token goes only where a rule below says so.
+# The box's egress proxy. agent-containers renders this file into
+# <box>/run/egress-proxy/Caddyfile from the box's egress.toml. The sandbox
+# reaches the proxy under GitHub's own names (network aliases), over TLS with
+# certificates from the proxy's own CA (ca/), which the sandbox trusts and
+# which is valid only for these names. The token goes only where a rule
+# below says so.
 {
 	admin off
 	skip_install_trust
 	auto_https disable_redirects
 	pki {
 		ca egress {
-			name "agent-containers egress proxy"
+			name "agent-containers ${BOX_NAME} egress proxy"
 			root {
 				cert /etc/caddy/ca/root.crt
 				key /etc/caddy/ca/root.key
@@ -44,11 +46,11 @@
 	}
 }
 
-# Git: the token only for this box's repository; anything else on
+# Git: the token only for the box's repositories; anything else on
 # github.com (public clones, release downloads) passes without it.
 github.com {
 	import proxy_ca
-	@repo path /OWNER/REPO.git /OWNER/REPO.git/* /OWNER/REPO /OWNER/REPO/*
+	@repo path ${REPO_PATHS}
 	handle @repo {
 		request_header Authorization "Basic {env.GITHUB_AUTH}"
 		import upstream github.com
@@ -59,20 +61,21 @@ github.com {
 	}
 }
 
-# gh and the API: the token's own permissions limit it (GraphQL has no
-# paths to filter by).
+# gh, the API and GitHub's MCP server. With api = true in egress.toml the
+# token goes to every request here, limited only by its own permissions:
+# GraphQL names no repository in its path. Otherwise none, and only public
+# data answers (release lookups, public repositories).
 api.github.com {
 	import proxy_ca
-	request_header Authorization "Bearer {env.GITHUB_TOKEN}"
+	${API_AUTHORIZATION}
 	import upstream api.github.com
 }
 
-# GitHub's MCP server.
 api.githubcopilot.com {
 	import proxy_ca
 	@mcp path /mcp /mcp/*
 	handle @mcp {
-		request_header Authorization "Bearer {env.GITHUB_TOKEN}"
+		${API_AUTHORIZATION}
 		import upstream api.githubcopilot.com
 	}
 	handle {

@@ -14,7 +14,7 @@ The pieces, as the experiment has them:
 
 - **Key:** the private key in the Secret Service
   (`secret-tool store … < key` keeps it byte for byte), as a Podman secret
-  through `experiments/secret-service-driver.sh`, `type=env`.
+  through `platform/host/secret-service-driver.sh`, `type=env`.
 - **Sidecar start:** move the variable into a shell variable, unset it,
   start `ssh-agent -a /tmp/agent.sock`, pipe the key into
   `ssh-add -h <host> -`, then `exec socat TCP-LISTEN:7000,fork,reuseaddr

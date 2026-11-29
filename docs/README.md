@@ -125,8 +125,9 @@ optionally `sidecars/`; and optionally a `defaults.env` that presets values
 of `.env`.
 
 `templates/sidecars/` holds sidecars to add to an existing box by hand, each
-with a README of the steps on the host and in the sandbox: `egress-proxy`
-(GitHub without a token in the sandbox, tested) and `ssh-agent` (a sketch).
+with a README: today `ssh-agent` (a sketch). The egress proxy is part of the
+platform instead: a box turns it on with an `egress.toml` (see
+[platform/sidecars/egress-proxy/README.md](../platform/sidecars/egress-proxy/README.md)).
 
 What a template installs into the home reaches a box only when its home
 volume is new: Podman copies the image's home into a volume on first use
@@ -140,9 +141,10 @@ fails with "Missing end to balance this if statement").
 
 | Box file | Content |
 |---|---|
-| `sandbox/` | The sandbox image, built with this folder as context: `Dockerfile` (`FROM localhost/agent-containers-base:ubuntu-26.04` plus tools) and optionally `home/` and `home-setup.d/` (see [Preparing the home](#preparing-the-home)) |
+| `sandbox/` | The sandbox image, built with this folder as context: `Dockerfile` (`FROM localhost/agent-containers-base:ubuntu-26.04` plus tools) and optionally `home-defaults/` and `home-setup.d/` (see [Preparing the home](#preparing-the-home)) |
 | `.env` | `SANDBOX_HOSTNAME` (prompt name and network name for the jump host, unique per host; boxes created before use the former name `DEV_HOSTNAME`, which still works), `REPO_URL`, `SIDECARS`, `AUTOSTART` |
 | `gitconfig` | The coding agent's Git identity and settings; read-only as `/etc/gitconfig` |
+| `egress.toml` | Optional: GitHub through the box's egress proxy, without a token in the sandbox (see [platform/sidecars/egress-proxy/README.md](../platform/sidecars/egress-proxy/README.md)) |
 | `sidecars/<name>/<name>.container` | Sidecars as Quadlet units, started when named in `SIDECARS` (see [platform/sidecars/README.md](../platform/sidecars/README.md)) |
 | `workspace/<name>/` | The coding agent's clone, `~/workspace/<name>` in the container |
 | `run/` | Created by `box up` at each start (see below) |
@@ -353,6 +355,7 @@ client); `platform/jump/.env` stays.
 | `authorized_keys` | Public keys from `ssh-add -L`, mounted read-only |
 | `runsc-rootless` | runsc with `--ignore-cgroups`; the runtime (`--runtime`) of the sandbox and the init container |
 | `known_hosts` | Host key of the sandbox, for the login test of `box up` |
+| `egress-proxy/` | With an `egress.toml`: the proxy's CA (`ca/`, key included), `Caddyfile` and the sandbox's `environment` |
 
 ### Units
 
