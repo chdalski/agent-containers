@@ -31,7 +31,7 @@ Dockerfile may add anything, but must not undo them:
 - git, curl and tar: Orca creates worktrees and installs its server
 
 Tools a project may change (editors, toolchains, CLIs) belong in the box's
-Dockerfile, which starts as a copy of a template's (`templates/`).
+Dockerfile, which starts as a copy of a template's (`templates/box/`).
 
 ## A new base
 

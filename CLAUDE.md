@@ -23,7 +23,7 @@ SSH; check it before trying an alternative).
 
 ```sh
 ./agent-containers jump up|down              # jump host, once per host, start first
-./agent-containers box new BOX_DIR [--template NAME]   # from templates/ (asks)
+./agent-containers box new BOX_DIR [--template NAME]   # from templates/box/ (asks)
 ./agent-containers box templates             # list the templates
 ./agent-containers box up|down [BOX_DIR]     # a box: sidecars and init, then the sandbox
 ./agent-containers box|jump remove [--yes] [--hostkey]   # down, then delete home, image, run/
@@ -75,11 +75,13 @@ and `journalctl --user -u …` show the units. A throwaway box comes from
     for sidecars
 - `experiments/` — tests of the substrate, not of this code; their results
   are the evidence in `docs/findings.md`
-- `templates/` — copied once into a new box, then owned by the box:
-  `common/` (`.env`, `gitconfig`) plus one template folder laid out like a
-  box: `sandbox/` (`Dockerfile`, optional `home/`, `home-setup.d/`),
-  optional `sidecars/` and `defaults.env`: `minimal`, `postgres`,
-  `claude-dev`
+- `templates/` — copied once, then owned by the box:
+  - `box/` — the start of a new box: `common/` (`.env`, `gitconfig`) plus
+    one template folder laid out like a box: `sandbox/` (`Dockerfile`,
+    optional `home-defaults/`, `home-setup.d/`), optional `sidecars/` and
+    `defaults.env`: `minimal`, `postgres`, `claude-dev`
+  - `sidecars/` — sidecars to add to a box by hand, each with a README of
+    the steps on the host and in the sandbox
 - `bin/`, `platform/jump/.env`, `platform/jump/run/` — generated or
   personal, gitignored
 
@@ -103,7 +105,7 @@ and `journalctl --user -u …` show the units. A throwaway box comes from
   `~/.config/containers/systemd/agent-containers/`.
 - What the CLI relies on belongs in `platform/base/`; tools a project
   may change belong in the box's `sandbox/Dockerfile` (templates:
-  `templates/`).
+  `templates/box/`).
 
 ## Gotchas
 

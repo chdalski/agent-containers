@@ -2,7 +2,7 @@
 with rootless Podman and systemd (Quadlet).
 
   box new BOX_DIR [--template NAME]
-                       create a box from templates/ (default: minimal), asking
+                       create a box from templates/box/ (default: minimal), asking
                        for its settings
   box templates        list the templates
   box up [BOX_DIR]     clone, build, start, test the SSH login
@@ -20,7 +20,7 @@ this repository:
   sandbox/     the sandbox image: Dockerfile (FROM agent-containers-base:
                <distro>-<version> + project tools), home/, home-setup.d/
   .env         SANDBOX_HOSTNAME, REPO_URL, SIDECARS, AUTOSTART
-               (see templates/common/.env.example)
+               (see templates/box/common/.env.example)
   gitconfig    the coding agent's Git identity, mounted as /etc/gitconfig
   sidecars/    one folder per sidecar with <name>.container, chosen by SIDECARS
   workspace/   the coding agent's clone (created here)
@@ -52,7 +52,7 @@ def register(commands) -> None:
         "--template",
         default="minimal",
         metavar="NAME",
-        help="a folder in templates/ (default: minimal; see: box templates)",
+        help="a folder in templates/box/ (default: minimal; see: box templates)",
     )
     new_parser.set_defaults(func=new.new)
     actions.add_parser("templates", help="list the templates").set_defaults(

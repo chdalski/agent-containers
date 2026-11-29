@@ -1,0 +1,81 @@
+# The box's egress proxy. The sandbox reaches it under GitHub's own names
+# (network aliases), over TLS with certificates from the proxy's own CA
+# (ca/), which the sandbox trusts and which is valid only for these names.
+# The token goes only where a rule below says so.
+{
+	admin off
+	skip_install_trust
+	auto_https disable_redirects
+	pki {
+		ca egress {
+			name "agent-containers egress proxy"
+			root {
+				cert /etc/caddy/ca/root.crt
+				key /etc/caddy/ca/root.key
+			}
+		}
+	}
+}
+
+(proxy_ca) {
+	log
+	tls {
+		issuer internal {
+			ca egress
+		}
+	}
+}
+
+# The proxy resolves these names to itself, too (the aliases), so it looks
+# the real addresses up elsewhere. args[0]: the name. The sites set or
+# remove Authorization before this (request_header).
+(upstream) {
+	reverse_proxy {
+		dynamic a {
+			name {args[0]}
+			port 443
+			resolvers 9.9.9.9 1.1.1.1
+		}
+		transport http {
+			tls
+			tls_server_name {args[0]}
+		}
+		header_up Host {args[0]}
+	}
+}
+
+# Git: the token only for this box's repository; anything else on
+# github.com (public clones, release downloads) passes without it.
+github.com {
+	import proxy_ca
+	@repo path /OWNER/REPO.git /OWNER/REPO.git/* /OWNER/REPO /OWNER/REPO/*
+	handle @repo {
+		request_header Authorization "Basic {env.GITHUB_AUTH}"
+		import upstream github.com
+	}
+	handle {
+		request_header -Authorization
+		import upstream github.com
+	}
+}
+
+# gh and the API: the token's own permissions limit it (GraphQL has no
+# paths to filter by).
+api.github.com {
+	import proxy_ca
+	request_header Authorization "Bearer {env.GITHUB_TOKEN}"
+	import upstream api.github.com
+}
+
+# GitHub's MCP server.
+api.githubcopilot.com {
+	import proxy_ca
+	@mcp path /mcp /mcp/*
+	handle @mcp {
+		request_header Authorization "Bearer {env.GITHUB_TOKEN}"
+		import upstream api.githubcopilot.com
+	}
+	handle {
+		respond "denied by the egress proxy" 403
+	}
+}

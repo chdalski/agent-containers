@@ -29,7 +29,7 @@ from ..jump import _jump as jump_host
 BIN = REPO_DIR / "bin"
 PLATFORM = REPO_DIR / "platform" / "box"
 BASES = REPO_DIR / "platform" / "base"
-TEMPLATES = REPO_DIR / "templates"
+TEMPLATES = REPO_DIR / "templates" / "box"
 GVISOR_URL = (
     "https://storage.googleapis.com/gvisor/releases/release/latest/"
     + platform.machine()

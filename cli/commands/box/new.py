@@ -21,7 +21,7 @@ from ._box import (
 
 
 def new(args) -> None:
-    """Copies templates/common/ and the template over it, asks for the
+    """Copies templates/box/common/ and the template over it, asks for the
     settings (or takes the defaults without a terminal) and writes .env and
     gitconfig. The template's defaults.env presets values of .env."""
     box = Path(args.box_dir)
@@ -68,7 +68,7 @@ def new(args) -> None:
             written.add(key)
         else:
             lines.append(line)
-    # Keys a template sets that templates/common/.env.example does not know.
+    # Keys a template sets that templates/box/common/.env.example does not know.
     for key, value in settings.items():
         if key not in written:
             lines.append(f"{key}={value}\n")

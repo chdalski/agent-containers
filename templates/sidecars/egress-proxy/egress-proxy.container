@@ -1,0 +1,38 @@
+# Egress proxy of the box: the sandbox reaches GitHub here under GitHub's own
+# names, with certificates from the proxy's CA (ca/); the proxy adds the
+# token on the way out, so the token never enters the sandbox. Setup:
+# README.md next to this file.
+
+[Unit]
+Description=agent-containers ${BOX_NAME}: egress proxy (Caddy)
+# Keep trying until the Secret Service is there: without KeePassXC running
+# the lookup fails at once, so retry for good instead of giving up after
+# five quick failures.
+StartLimitIntervalSec=0
+
+[Container]
+Image=docker.io/library/caddy:2-alpine
+ContainerName=agent-containers-${BOX_NAME}-egress-proxy
+# services: the sandbox reaches it as egress-proxy and under the names it
+# serves with TLS; egress: its way out.
+# Aliases per network: NetworkAlias= would replace them.
+Network=${SERVICES_NETWORK}:alias=egress-proxy,alias=github.com,alias=api.github.com,alias=api.githubcopilot.com
+Network=${EGRESS_NETWORK}
+Volume=${BOX_DIR}/sidecars/egress-proxy/Caddyfile:/etc/caddy/Caddyfile:ro,z
+# The proxy's CA; only its certificate goes into the sandbox image.
+Volume=${BOX_DIR}/sidecars/egress-proxy/ca:/etc/caddy/ca:ro,z
+# A reference into the host's Secret Service, read at each start
+# (experiments/secret-service-driver.sh).
+Secret=agent-containers-${BOX_NAME}-github,type=env,target=GITHUB_TOKEN
+# GitHub takes a token for git only as Basic auth with the user
+# x-access-token, for the API as Bearer; the Caddyfile cannot encode base64
+# itself.
+Entrypoint=/bin/sh
+Exec=-c 'export GITHUB_AUTH="$(printf "x-access-token:%%s" "$GITHUB_TOKEN" | base64 -w0)"; exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile'
+
+[Service]
+Restart=on-failure
+RestartSec=30
+# A locked KeePassXC asks to unlock and the lookup waits for the answer;
+# wait as long as it takes rather than ask again every 45 seconds.
+TimeoutStartSec=infinity

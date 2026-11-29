@@ -14,7 +14,7 @@ in [glossary.md](glossary.md).
 | Block | What it is | Where | How it is used |
 |---|---|---|---|
 | **Platform** | Command line, base image, unit templates of the box and of the jump host, rules for sidecars | `agent-containers`, `cli/`, `platform/` in this repository | Used directly by every box, never copied. `git pull` updates it for all boxes. |
-| **Template** | Start of a new box | `templates/<name>/` in this repository, on top of `templates/common/` | Copied once; the copy belongs to the box. |
+| **Template** | Start of a new box | `templates/box/<name>/` in this repository, on top of `templates/box/common/` | Copied once; the copy belongs to the box. |
 | **Box** | One project: its sandbox image, settings, sidecars and the coding agent's clone | A directory outside this repository, e.g. `~/boxes/<name>/` | Started with `agent-containers box up <box>`. |
 | **Jump host** | The host's only SSH port into the boxes | `platform/jump/` | One per host, started once before any box. |
 | **Sidecar** | A further container of a box, e.g. a test database | `<box>/sidecars/<name>/<name>.container` | A Quadlet unit; runs without gVisor; reachable only over the box's network. |
@@ -106,7 +106,7 @@ agent-containers box list                    # all boxes of this host, one line 
 agent-containers doctor                      # check host, jump host and boxes; next step per problem
 ```
 
-`box new` copies `templates/common/` (`.env`, `gitconfig`) and the chosen
+`box new` copies `templates/box/common/` (`.env`, `gitconfig`) and the chosen
 template over it, asks for the sandbox's hostname (default: the
 directory name), the repository to clone and the coding agent's Git name and
 email, and writes `.env` and `gitconfig`. Without a terminal it takes the
@@ -118,11 +118,15 @@ defaults. Edit both files later as needed.
 | `postgres` | `minimal` plus a Postgres sidecar (`SIDECARS=postgres`), the example of a test service |
 | `claude-dev` | Claude Code (in the home of `box-user`, where it updates itself), fish with starship in terminals, mise for project tools (in the home volume, so they survive rebuilds), and a C toolchain (`build-essential`, `pkg-config`) with which tools and libraries build without root |
 
-A template is a folder in `templates/` with the same layout as a box:
+A template is a folder in `templates/box/` with the same layout as a box:
 `sandbox/` with the `Dockerfile` (its first comment line is the description
-`box templates` shows) and optionally `home/` and `home-setup.d/`;
+`box templates` shows) and optionally `home-defaults/` and `home-setup.d/`;
 optionally `sidecars/`; and optionally a `defaults.env` that presets values
 of `.env`.
+
+`templates/sidecars/` holds sidecars to add to an existing box by hand, each
+with a README of the steps on the host and in the sandbox: `egress-proxy`
+(GitHub without a token in the sandbox, tested) and `ssh-agent` (a sketch).
 
 What a template installs into the home reaches a box only when its home
 volume is new: Podman copies the image's home into a volume on first use
