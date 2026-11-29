@@ -4,10 +4,22 @@
 # and must not undo it. The contract is in platform/README.md.
 #
 # Built by agent-containers with platform/base/ as context, so the files in
-# common/ are shared by every base. VERSION is the Ubuntu release; it comes
-# from the tag in the box's FROM line.
-ARG VERSION=26.04
+# common/ are shared by every base. Build arguments:
+#   VERSION     the Ubuntu release, from the tag in the box's FROM line; no
+#               default, so the FROM line is its only source
+#   APT_MIRROR  optional, from [build.base.ubuntu] in the host's
+#               ~/.config/agent-containers/config.toml: an Ubuntu mirror
+#               used instead of archive.ubuntu.com and security.ubuntu.com,
+#               also by every box image built on this base
+ARG VERSION
 FROM docker.io/library/ubuntu:${VERSION}
+
+ARG APT_MIRROR=
+RUN if [ -n "$APT_MIRROR" ]; then \
+      sed -i -e "s|http://archive.ubuntu.com/ubuntu/|${APT_MIRROR%/}/|" \
+             -e "s|http://security.ubuntu.com/ubuntu/|${APT_MIRROR%/}/|" \
+             /etc/apt/sources.list.d/ubuntu.sources; \
+    fi
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \

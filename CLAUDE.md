@@ -38,7 +38,7 @@ hk install --mise                            # once per clone: pre-push hook (or
 ```
 
 Development tools come from `mise.toml` (ruff, shellcheck, hk, pinned); using the CLI
-needs none of them, only Python 3.10+. ruff settings are in `ruff.toml`;
+needs none of them, only Python 3.11+. ruff settings are in `ruff.toml`;
 the checks and the pre-push hook in `hk.pkl` (its schema URL is pinned to
 the hk version in `mise.toml`: bump both together). Run `mise run fix`
 before committing Python changes and `mise run lint` after shell changes, or
@@ -54,10 +54,11 @@ and `journalctl --user -u …` show the units. A throwaway box comes from
 
 ## Layout
 
-- `agent-containers` — the command line; Python 3.10+, standard library
+- `agent-containers` — the command line; Python 3.11+, standard library
   only, so it runs from the clone without installing anything
 - `cli/` — one module per command group (`box.py`, `jump.py`), shared
-  helpers in `quadlet.py` (render, install, start units), `autostart.py`,
+  helpers in `quadlet.py` (render, install, start units), `config.py`
+  (the host's `~/.config/agent-containers/config.toml`), `autostart.py`,
   `common.py`, `ssh.py`
 - `platform/` — used directly by every box, never copied; see
   `platform/README.md` for the contract of `agent-containers-base`

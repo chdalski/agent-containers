@@ -41,7 +41,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import autostart, quadlet
+from . import autostart, config, quadlet
 from . import jump as jump_host
 from .common import (
     BOX_USER,
@@ -362,8 +362,10 @@ def build_images(box: Box) -> None:
             known = ", ".join(sorted(p.parent.name for p in BASES.glob("*/Dockerfile")))
             raise Fail(f"no base '{distro}' in {BASES} (there are: {known})", 2)
         tag = f"localhost/agent-containers-base:{distro}-{version}"
-        build_image(tag, BASES, BASES / distro / "Dockerfile", {"VERSION": version})
-    build_image(box.image, box.dir / "sandbox")
+        arguments = config.base_build_args(distro, version)
+        arguments["VERSION"] = version
+        build_image(tag, BASES, BASES / distro / "Dockerfile", arguments)
+    build_image(box.image, box.dir / "sandbox", build_args=config.sandbox_build_args())
 
 
 def pull_sidecar_images(box: Box) -> None:

@@ -34,7 +34,8 @@ Dockerfile, which starts as a copy of a template's (`templates/`).
 
 ## A new base
 
-A folder `base/<distribution>/` with a Dockerfile that takes `ARG VERSION`,
+A folder `base/<distribution>/` with a Dockerfile that takes `ARG VERSION`
+(without a default: the box's `FROM` tag is its only source),
 starts `FROM` that distribution's image, fulfils the contract above (create
 `box-user` with uid 1000, removing a user that holds the uid) and copies the
 files from `common/`; it is built with `base/` as context. Check that the

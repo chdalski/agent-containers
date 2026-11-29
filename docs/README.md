@@ -146,6 +146,31 @@ The box name is the directory name. Everything of a box is named
 `-hostkeys`) and networks (`-egress`, `-services`). The jump host's are
 `agent-containers-jump…` and the shared network `agent-containers-ssh-access`.
 
+### Host configuration
+
+`~/.config/agent-containers/config.toml` holds settings of this host; it is
+optional, and without it every default applies. Today it sets build
+arguments:
+
+```toml
+[build.base.ubuntu]              # every Ubuntu base on this host
+APT_MIRROR = "http://ftp.fau.de/ubuntu"
+
+[build.base."ubuntu-24.04"]      # one base tag; overrides the table above
+
+[build.sandbox]                  # every sandbox image on this host
+```
+
+- The bases are shared by all boxes of a host, so their arguments belong
+  to the host. `VERSION` cannot be set here: the tag in a box's `FROM` line
+  is its only source.
+- A Dockerfile uses an argument only if it declares it with `ARG`. The
+  Ubuntu base knows `APT_MIRROR`: an Ubuntu mirror used instead of
+  `archive.ubuntu.com` and `security.ubuntu.com`, also by every box image
+  built on it. A mirror helps when Canonical's servers are unreachable; it
+  may lag behind them by some hours.
+- Changing a base argument rebuilds that base, and with it every box once.
+
 ### Autostart at login
 
 ```sh
