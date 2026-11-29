@@ -484,9 +484,10 @@ volume and wins over it.
 
 ## Known limitations
 
-- No CPU or memory limits for the sandbox yet: rootless runsc ignores cgroups.
-  Sidecars (crun) take limits from their unit (e.g. `MemoryMax=` in
-  `[Service]`, or `PodmanArgs=--memory`).
+- No CPU or memory limits for the sandbox yet: rootless runsc cannot set
+  up cgroups, so the sandbox would not see its limits (see
+  `docs/findings.md`, "Resource limits"). Sidecars (crun) take limits from
+  their unit (e.g. `MemoryMax=` in `[Service]`, or `PodmanArgs=--memory`).
 - All sandboxes share `agent-containers-ssh-access` and can reach each
   other's port 22.
 - Orca's worktrees are in the home volume and not safe from

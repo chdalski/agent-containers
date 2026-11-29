@@ -117,6 +117,8 @@ API?
 
 ## Resource limits
 
+### runsc and cgroups without root
+
 Container with `--memory 512m --cpus 2`, then 900 MB allocated inside:
 
 | Variant | Starts | Limit on the host | What the container sees | 900 MB |
@@ -125,15 +127,42 @@ Container with `--memory 512m --cpus 2`, then 900 MB allocated inside:
 | fs cgroup driver | no: "systemd error: Access denied" (system bus) | – | – | – |
 | `--systemd-cgroup` | no: same error | – | – | – |
 | `--systemd-cgroup` with the user bus as system bus | no: permission denied on `/sys/fs/cgroup/cgroup.subtree_control` | – | – | – |
-| `--ignore-cgroups` + Podman started in `systemd-run --user --scope -p MemoryMax=512M -p CPUQuota=200%` | yes | 512 MB, 200 % | all CPUs, all memory | whole sandbox OOM-killed |
 
-- The sandbox lands in the cgroup of the process that starts it, so a scope
-  around the Podman service limits it.
-- The guest does not see that limit: tools size themselves to the host
-  (e.g. one build job per host CPU), and hitting the memory limit kills the
-  whole sandbox (sshd, Orca's server, all agents), not one process.
-- → `dev` runs without limits for now. Sidecars (crun) take limits from
-  their unit as usual.
+- runsc talks to the system's systemd instead of the user's, or enables
+  controllers at the root of `/sys/fs/cgroup`; crun uses the subtree
+  systemd delegates to the user (`cpu memory pids`). Retested with
+  release-20261123.1: without `--ignore-cgroups` the start still fails.
+- gVisor's own kernel makes up `/proc` and `/sys/fs/cgroup`; with
+  `--ignore-cgroups` it knows no limit. The same limits under crun:
+  `nproc` 2, `cpu.max` and `memory.max` visible.
+- Upstream: the bug is [#11543](https://github.com/gvisor/gvisor/issues/11543);
+  [PR #17702](https://github.com/google/gvisor/pull/17702) (open, not merged)
+  uses the user's systemd and needs no flag. Since release-20261116.0 a BPF
+  device filter also fails in a user namespace
+  ([#18039](https://github.com/gvisor/gvisor/issues/18039), open); the PR
+  skips it. With cgroups set up by runsc, the sandbox reports its memory
+  limit (`MemTotal`), per #18039.
+
+### Limits from the unit
+
+A box with `MemoryMax=` and `CPUQuota=` in a drop-in for its sandbox
+service (`[Service]`):
+
+| Test | Result |
+|---|---|
+| where the sandbox runs | every process (conmon, `gvisor_sentry`, helpers) in the service's cgroup |
+| `CPUQuota=200%`, 4 busy loops | 200 %, throttled |
+| `MemoryMax=1G`, 1.5 GB allocated, host with zram swap | allowed: the rest goes to swap, the box gets slower |
+| same with `MemorySwapMax=0` | the whole sandbox OOM-killed; `Restart=on-failure` starts it again within seconds |
+| what the guest sees | 16 CPUs, all memory, whatever the limit |
+
+- The service limits the sandbox from outside, without gVisor. Its tools
+  size themselves to the host (e.g. 16 build jobs on 2 CPUs).
+- A memory overrun without swap ends sshd, Orca's server and all agents
+  at once; with swap allowed the box slows down instead.
+- → The sandbox runs without limits until gVisor sets up cgroups without
+  root; then `--ignore-cgroups` goes and limits become visible inside.
+  Sidecars (crun) take limits from their unit as usual.
 
 ## User namespaces and bind mounts
 
