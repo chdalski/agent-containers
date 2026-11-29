@@ -51,7 +51,7 @@ COPY common/fish/ssh-agent-sock.fish /etc/fish/conf.d/agent-containers-ssh-agent
 # The init container's script and the places templates and boxes fill with
 # home defaults and home setup scripts (see common/home-init).
 COPY --chmod=755 common/home-init /usr/local/bin/agent-containers-home-init
-RUN mkdir -p /etc/agent-containers/home /etc/agent-containers/home-setup.d
+RUN mkdir -p /etc/agent-containers/home-defaults /etc/agent-containers/home-setup.d
 
 EXPOSE 22
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

@@ -373,7 +373,7 @@ hidden. So the image never prepares the home itself; the box's init
 container does, before every start of the sandbox, as `box-user` under
 gVisor (`platform/base/common/home-init`):
 
-- **Home defaults**, `/etc/agent-containers/home/` in the image: copied into
+- **Home defaults**, `/etc/agent-containers/home-defaults/` in the image: copied into
   the home when missing there. Existing files, also edited ones, stay.
 - **Home setup scripts**, `/etc/agent-containers/home-setup.d/`: run in name
   order when new or changed for this home; a checksum per script is kept
@@ -382,7 +382,7 @@ gVisor (`platform/base/common/home-init`):
   starts anyway; `box up` warns.
 
 Templates and boxes fill both with `COPY` in their Dockerfile, from folders
-next to it in `sandbox/`: `home/` and `home-setup.d/`. `claude-dev` uses them for the
+next to it in `sandbox/`: `home-defaults/` and `home-setup.d/`. `claude-dev` uses them for the
 cargo config (`~/.cargo/config.toml`, linking with mold) and for Claude
 Code's installer. An existing box gets a new default or script with its
 next `box up`, without a fresh home. What needs root (system packages)

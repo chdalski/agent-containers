@@ -25,7 +25,7 @@ Dockerfile may add anything, but must not undo them:
 - `/home/box-user/workspace`, owned by the box user, for the bind-mounted
   clone
 - `/usr/local/bin/agent-containers-home-init` and the folders
-  `/etc/agent-containers/home/` and `/etc/agent-containers/home-setup.d/`:
+  `/etc/agent-containers/home-defaults/` and `/etc/agent-containers/home-setup.d/`:
   the init container prepares the home from them (see
   `common/home-init`)
 - git, curl and tar: Orca creates worktrees and installs its server

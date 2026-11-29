@@ -8,7 +8,7 @@
 #
 # Install tools system-wide (/usr/local, /opt), not into /home/box-user: the
 # home is a volume, and once it exists it hides what the image puts there.
-# For the home, put files into home/ (copied into the home if missing) and
+# For the home, put files into home-defaults/ (copied into the home if missing) and
 # scripts into home-setup.d/ (run as box-user when new or changed); the
 # box's init container applies both before every start. Tools that mise and
 # rustup install live in the home volume and survive rebuilds of the image.
@@ -38,7 +38,7 @@ RUN curl -fsSL https://starship.rs/install.sh | sh -s -- --yes --bin-dir /usr/lo
 # Home defaults and setup scripts for the init container: the cargo config
 # for mold, and Claude Code's installer (Claude Code lives in the home,
 # where it updates itself).
-COPY home/ /etc/agent-containers/home/
+COPY home-defaults/ /etc/agent-containers/home-defaults/
 COPY home-setup.d/ /etc/agent-containers/home-setup.d/
 
 # fish: starship and mise in every interactive shell, ~/.local/bin (claude)

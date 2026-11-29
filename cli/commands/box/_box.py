@@ -60,6 +60,10 @@ def templates() -> dict:
     return found
 
 
+def _read(path: Path) -> str:
+    return path.read_text() if path.is_file() else ""
+
+
 class Box:
     """Paths, names and settings of one box directory."""
 
@@ -74,6 +78,16 @@ class Box:
                 f"{self.dir}/Dockerfile: the sandbox image lives in sandbox/ now; "
                 f"move it there: mkdir -p {self.dir}/sandbox && "
                 f"mv {self.dir}/Dockerfile {self.dir}/sandbox/",
+                2,
+            )
+        if (self.dir / "sandbox" / "home").is_dir() or (
+            "/etc/agent-containers/home/" in _read(self.dir / "sandbox" / "Dockerfile")
+        ):
+            raise Fail(
+                f"{self.dir}/sandbox: the home defaults are called home-defaults "
+                f"now: mv {self.dir}/sandbox/home {self.dir}/sandbox/home-defaults, "
+                "and in sandbox/Dockerfile: "
+                "COPY home-defaults/ /etc/agent-containers/home-defaults/",
                 2,
             )
         for f in (".env", "gitconfig", "sandbox/Dockerfile"):

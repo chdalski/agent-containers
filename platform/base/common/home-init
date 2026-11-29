@@ -6,7 +6,7 @@
 # The home is a volume, and Podman copies the image's home into it only when
 # the volume is new; this script brings later additions in:
 #
-#   /etc/agent-containers/home/          files copied into the home if they
+#   /etc/agent-containers/home-defaults/ files copied into the home if they
 #                                        are missing there; existing files,
 #                                        also edited ones, stay as they are
 #   /etc/agent-containers/home-setup.d/  scripts run in name order when they
@@ -19,7 +19,7 @@
 # but the sandbox starts anyway.
 set -u
 
-DEFAULTS=/etc/agent-containers/home
+DEFAULTS=/etc/agent-containers/home-defaults
 SETUP=/etc/agent-containers/home-setup.d
 STATE="$HOME/.local/state/agent-containers/home-setup"
 failed=0

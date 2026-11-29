@@ -14,7 +14,7 @@ them as written here in code, docs and messages.
 | **Init container** | A short-lived container that prepares the home before each start of the sandbox, then exits (a systemd oneshot). Same image and runtime as the sandbox, runs as the box user. | unit `agent-containers-<box>-init`, template `platform/box/init.container` |
 | **Box user** | The user everything in a sandbox runs as: `box-user`, uid 1000 on every base; the host user maps to it (keep-id). | `/home/box-user` |
 | **Home** | The box user's home, a volume. Survives restarts and rebuilds; holds Orca's server, dotfiles, logins, tools from mise and rustup; the workspace is mounted inside it. | volume `agent-containers-<box>-home`, `/home/box-user` |
-| **Home defaults** | Files copied into the home by the init container when missing there. | `/etc/agent-containers/home/` in the image, `sandbox/home/` in a template or box |
+| **Home defaults** | Files copied into the home by the init container when missing there. | `/etc/agent-containers/home-defaults/` in the image, `sandbox/home-defaults/` in a template or box |
 | **Home setup scripts** | Scripts the init container runs as the box user when they are new or changed for a home, e.g. an installer. | `/etc/agent-containers/home-setup.d/` in the image, `sandbox/home-setup.d/` in a template or box |
 | **Workspace** | The coding agent's clone, on the host in the box directory and bind-mounted into the sandbox. The host clones it once and never runs git there again. | `<box>/workspace/<name>`, `~/workspace/<name>` |
 | **Host key** | The sandbox's SSH host key, its identity for SSH clients. Kept by `box remove` unless asked to delete it. | volume `agent-containers-<box>-hostkeys` |
