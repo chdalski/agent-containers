@@ -2,7 +2,7 @@
 
 Sandboxed dev environments for coding agents, reachable over SSH.
 
-- **Dev container under gVisor:** the coding agent works in a container with
+- **Sandbox under gVisor:** the coding agent works in a container with
   gVisor's user-space kernel, run by rootless Podman.
 - **Sidecars without gVisor:** test services (databases, emulators) run next
   to it. The coding agent reaches them only over the network; it gets no
@@ -13,9 +13,10 @@ Sandboxed dev environments for coding agents, reachable over SSH.
 - **Workspace on the host:** the coding agent's clone lives in a host
   directory, mounted with `keep-id`. It is in your backup and safe from
   `podman volume prune`.
-- **Platform and boxes:** this repository holds the platform and a box
-  template. A box is a directory outside it with its own Dockerfile
-  (`FROM agent-containers-base:ubuntu-26.04`), settings, sidecars and workspace. The
+- **Platform and boxes:** this repository holds the platform and box
+  templates. A box is a directory outside it with its own sandbox image
+  (`sandbox/Dockerfile`, `FROM agent-containers-base:ubuntu-26.04`),
+  settings, sidecars and workspace. The
   platform is used, not copied, so `git pull` updates every box.
 
 ## Requirements
@@ -32,7 +33,7 @@ In the clone of this repository:
 ln -s "$PWD/agent-containers" ~/.local/bin/   # agent-containers in your PATH
 agent-containers jump up        # first run asks: local only or network, port
 agent-containers box new ~/boxes/myproject   # asks: hostname, repository, Git identity; --template, see box templates
-$EDITOR ~/boxes/myproject/Dockerfile     # add the project's tools
+$EDITOR ~/boxes/myproject/sandbox/Dockerfile   # add the project's tools
 agent-containers box up ~/boxes/myproject
 ```
 
@@ -45,7 +46,7 @@ Match originalhost devgw
   User jump
 
 Host myproject
-  HostName myproject          # DEV_HOSTNAME
+  HostName myproject          # SANDBOX_HOSTNAME
   User box-user
   ProxyJump devgw
   ForwardAgent yes
@@ -61,6 +62,8 @@ To use the boxes of one host from another machine, see "Several hosts" in
   Orca, several hosts), how it works, known limitations.
 - [docs/findings.md](docs/findings.md): what we tested about gVisor,
   rootless Podman, networking and SSH, and what the setup does because of it.
+- [docs/glossary.md](docs/glossary.md): the terms this project defines (box,
+  sandbox, sidecar, init container, jump host, …).
 - [platform/README.md](platform/README.md): the contract of the base image.
 
 ## Development

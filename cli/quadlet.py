@@ -74,11 +74,14 @@ def daemon_reload() -> None:
 
 
 def install(directory: Path, units: dict) -> None:
-    """Makes directory hold exactly these unit files (name -> text)."""
+    """Makes directory hold exactly these unit files (name -> text). Units
+    that go away are stopped first: a renamed unit would otherwise leave its
+    container running next to the new one."""
     directory.mkdir(parents=True, exist_ok=True)
-    for old in directory.iterdir():
-        if old.name not in units:
-            old.unlink()
+    gone = [old for old in directory.iterdir() if old.name not in units]
+    stop([service(old.name) for old in gone])
+    for old in gone:
+        old.unlink()
     for name, text in units.items():
         (directory / name).write_text(text)
     daemon_reload()
@@ -112,8 +115,24 @@ def restart(services: list) -> None:
 
 
 def stop(services: list) -> None:
-    subprocess.run(
-        ["systemctl", "--user", "stop", *services],
+    """Stops the services and forgets a failed state: systemd keeps listing
+    a failed unit after its file is gone."""
+    if not services:
+        return
+    for action in ("stop", "reset-failed"):
+        subprocess.run(
+            ["systemctl", "--user", action, *services],
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+
+
+def result_of(service: str) -> str:
+    """systemd's Result of the last run, e.g. success or exit-code."""
+    return subprocess.run(
+        ["systemctl", "--user", "show", service, "-p", "Result", "--value"],
+        stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
+        text=True,
         check=False,
-    )
+    ).stdout.strip()

@@ -13,7 +13,7 @@ first run asks for them, or uses the defaults without a terminal. To
 change them, edit .env or delete it and run again.
 
 Runs as the Quadlet unit agent-containers-jump.service with the normal
-runtime (crun); it owns the ssh-access network that the dev containers
+runtime (crun); it owns the ssh-access network that the sandboxes
 join.
 """
 

@@ -1,0 +1,6 @@
+# Default for this box (copied into ~/.cargo/config.toml once; edit it there).
+# Link Rust builds with mold: gcc's -fuse-ld selects it, so no clang is
+# needed, and the cfg table covers x86_64 and arm64 alike. Kept out of
+# project repositories, so CI and machines without mold build as usual.
+[target.'cfg(target_os = "linux")']
+rustflags = ["-C", "link-arg=-fuse-ld=mold"]

@@ -1,0 +1,3 @@
+# The box's way out: the sandbox and the init container only.
+[Network]
+NetworkName=agent-containers-${BOX_NAME}-egress

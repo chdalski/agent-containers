@@ -1,0 +1,53 @@
+#!/bin/sh
+# Prepares the home of box-user: runs in the box's init container
+# (platform/box/init.container) before every start of the sandbox, as
+# box-user, under gVisor, with the home volume mounted.
+#
+# The home is a volume, and Podman copies the image's home into it only when
+# the volume is new; this script brings later additions in:
+#
+#   /etc/agent-containers/home/          files copied into the home if they
+#                                        are missing there; existing files,
+#                                        also edited ones, stay as they are
+#   /etc/agent-containers/home-setup.d/  scripts run in name order when they
+#                                        are new or changed for this home
+#                                        (a checksum per script in
+#                                        ~/.local/state/agent-containers/)
+#
+# Templates and boxes fill both with COPY in their Dockerfile. A failing
+# script is reported and the others still run; the unit then ends as failed,
+# but the sandbox starts anyway.
+set -u
+
+DEFAULTS=/etc/agent-containers/home
+SETUP=/etc/agent-containers/home-setup.d
+STATE="$HOME/.local/state/agent-containers/home-setup"
+failed=0
+
+if [ -d "$DEFAULTS" ]; then
+  cd "$DEFAULTS" || exit 1
+  find . \( -type f -o -type l \) | while read -r path; do
+    target="$HOME/${path#./}"
+    if [ ! -e "$target" ] && [ ! -L "$target" ]; then
+      mkdir -p "$(dirname "$target")"
+      cp -P "$path" "$target" && echo "home-init: added ~/${path#./}"
+    fi
+  done
+fi
+
+mkdir -p "$STATE"
+for script in "$SETUP"/*; do
+  [ -f "$script" ] || continue
+  name="$(basename "$script")"
+  sum="$(sha256sum "$script" | cut -d' ' -f1)"
+  [ "$(cat "$STATE/$name" 2>/dev/null)" = "$sum" ] && continue
+  echo "home-init: running $name"
+  if (cd "$HOME" && sh "$script"); then
+    echo "$sum" > "$STATE/$name"
+  else
+    echo "home-init: $name failed; it runs again at the next start" >&2
+    failed=1
+  fi
+done
+
+exit "$failed"

@@ -1,5 +1,5 @@
 # Jump host: the only SSH port on the host. Forwards connections to the
-# dev containers' sshd over the agent-containers-ssh-access network; no shell, no agent.
+# sandboxes' sshd over the agent-containers-ssh-access network; no shell, no agent.
 FROM docker.io/library/alpine:3
 
 # `*` as password: the account has no usable password but is not locked.

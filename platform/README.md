@@ -7,7 +7,7 @@ a box. A `git pull` updates the platform for every box at its next start.
 | Part | What it does |
 |---|---|
 | `base/` | The bases a box's Dockerfile starts `FROM`: `common/` (files of every base) and one folder per distribution (`ubuntu/`), built as `agent-containers-base:<distribution>-<version>` |
-| `dev/` | Unit templates of a box: `dev.container` (gVisor, keep-id, mounts, networks) and its two networks |
+| `box/` | Unit templates of a box: `sandbox.container` (gVisor, keep-id, mounts, networks), `init.container` (prepares the home) and its two networks |
 | `jump/` | The jump host: image and unit templates; one per host, the only SSH port for all boxes |
 | `sidecars/README.md` | Rules for the sidecars of a box |
 
@@ -23,6 +23,10 @@ Dockerfile may add anything, but must not undo them:
   its fish version in `/etc/fish/conf.d/`: a forwarded ssh-agent that
   survives reconnects
 - `/workspace` for the bind-mounted clone
+- `/usr/local/bin/agent-containers-home-init` and the folders
+  `/etc/agent-containers/home/` and `/etc/agent-containers/home-setup.d/`:
+  the init container prepares the home from them (see
+  `common/home-init`)
 - git, curl and tar: Orca creates worktrees and installs its server
 
 Tools a project may change (editors, toolchains, CLIs) belong in the box's

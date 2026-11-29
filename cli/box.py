@@ -1,4 +1,4 @@
-"""agent-containers box: a dev container (gVisor) and its sidecars (crun),
+"""agent-containers box: a sandbox (gVisor) and its sidecars (crun),
 with rootless Podman and systemd (Quadlet).
 
   box new BOX_DIR [--template NAME]
@@ -15,9 +15,9 @@ with rootless Podman and systemd (Quadlet).
 
 BOX_DIR defaults to the current directory. A box is a directory outside
 this repository:
-  Dockerfile   the dev image: FROM agent-containers-base:<distro>-<version>
-               + project tools
-  .env         DEV_HOSTNAME, REPO_URL, SIDECARS, AUTOSTART
+  sandbox/     the sandbox image: Dockerfile (FROM agent-containers-base:
+               <distro>-<version> + project tools), home/, home-setup.d/
+  .env         SANDBOX_HOSTNAME, REPO_URL, SIDECARS, AUTOSTART
                (see templates/common/.env.example)
   gitconfig    the coding agent's Git identity, mounted as /etc/gitconfig
   sidecars/    one folder per sidecar with <name>.container, chosen by SIDECARS
@@ -27,8 +27,9 @@ Its directory name is the box name. Units, containers, images, volumes and
 networks are named agent-containers-<box>-..., so boxes do not collide.
 
 Each box is a set of Quadlet units in
-~/.config/containers/systemd/agent-containers/<box>/: dev (from
-platform/dev/dev.container), its networks and its sidecars. dev gets gVisor
+~/.config/containers/systemd/agent-containers/<box>/, rendered from
+platform/box/: the sandbox (sandbox.container), its init container, its
+networks, and its sidecars. The sandbox and the init container get gVisor
 through --runtime; the sidecars run with the normal runtime (crun).
 """
 
@@ -62,7 +63,7 @@ from .common import (
 from .ssh import client_options, local_endpoint, write_authorized_keys
 
 BIN = REPO_DIR / "bin"
-PLATFORM = REPO_DIR / "platform" / "dev"
+PLATFORM = REPO_DIR / "platform" / "box"
 GVISOR_URL = (
     "https://storage.googleapis.com/gvisor/releases/release/latest/"
     + platform.machine()
@@ -132,10 +133,10 @@ def register(commands) -> None:
 
 def templates() -> dict:
     """Template name -> description, the first comment line of its
-    Dockerfile without the leading "<name>:"."""
+    sandbox/Dockerfile without the leading "<name>:"."""
     found = {}
-    for dockerfile in sorted(TEMPLATES.glob("*/Dockerfile")):
-        name = dockerfile.parent.name
+    for dockerfile in sorted(TEMPLATES.glob("*/sandbox/Dockerfile")):
+        name = dockerfile.parent.parent.name
         first = (
             dockerfile.read_text().splitlines()[0] if dockerfile.stat().st_size else ""
         )
@@ -165,19 +166,19 @@ def new(args) -> None:
     settings = {"REPO_URL": ""}
     if (template / "defaults.env").is_file():
         settings.update(read_env_file(template / "defaults.env"))
-    settings["DEV_HOSTNAME"] = box.name
+    settings["SANDBOX_HOSTNAME"] = box.name
     gname, gmail = "Coding Agent", "agent@example.invalid"
     if interactive():
         info(f"New box {box} from template {args.template}:")
-        settings["DEV_HOSTNAME"] = ask(
-            f"Hostname of the dev container, unique per host [{box.name}]", box.name
+        settings["SANDBOX_HOSTNAME"] = ask(
+            f"Hostname of the sandbox, unique per host [{box.name}]", box.name
         )
         settings["REPO_URL"] = ask(
             "Repository to clone, e.g. git@github.com:me/project.git (empty: none)"
         )
         gname = ask(f"Git name of the coding agent [{gname}]", gname)
         gmail = ask(f"Git email of the coding agent [{gmail}]", gmail)
-    host = settings["DEV_HOSTNAME"]
+    host = settings["SANDBOX_HOSTNAME"]
     if not HOSTNAME.fullmatch(host):
         raise Fail(
             f"hostname '{host}': lowercase letters, digits and inner hyphens only", 2
@@ -205,9 +206,10 @@ def new(args) -> None:
     (box / "gitconfig.example").rename(box / "gitconfig")
     run(["git", "config", "--file", str(box / "gitconfig"), "user.name", gname])
     run(["git", "config", "--file", str(box / "gitconfig"), "user.email", gmail])
-    info(f"Created {box} from template {args.template} (DEV_HOSTNAME={host}).")
+    info(f"Created {box} from template {args.template} (SANDBOX_HOSTNAME={host}).")
     info(
-        f"Next: add the project's tools to {box}/Dockerfile, then: {PROG} box up {box}"
+        f"Next: add the project's tools to {box}/sandbox/Dockerfile, then: "
+        f"{PROG} box up {box}"
     )
 
 
@@ -221,7 +223,16 @@ class Box:
         self.dir = Path(box_dir).absolute()
         if not self.dir.is_dir():
             raise Fail(f"{box_dir} is not a directory", 2)
-        for f in (".env", "gitconfig", "Dockerfile"):
+        if (self.dir / "Dockerfile").is_file() and not (
+            self.dir / "sandbox" / "Dockerfile"
+        ).is_file():
+            raise Fail(
+                f"{self.dir}/Dockerfile: the sandbox image lives in sandbox/ now; "
+                f"move it there: mkdir -p {self.dir}/sandbox && "
+                f"mv {self.dir}/Dockerfile {self.dir}/sandbox/",
+                2,
+            )
+        for f in (".env", "gitconfig", "sandbox/Dockerfile"):
             if not (self.dir / f).is_file():
                 raise Fail(
                     f"{self.dir} has no {f}; create boxes with: {PROG} box new BOX_DIR",
@@ -236,17 +247,21 @@ class Box:
         self.env_file = self.dir / ".env"
         self.runtime = self.run / "runsc-rootless"
         prefix = f"{quadlet.PREFIX}{self.name}"
-        self.image = f"localhost/{prefix}-dev"
-        self.container = f"{prefix}-dev"
+        self.image = f"localhost/{prefix}-sandbox"
+        self.container = f"{prefix}-sandbox"
         self.unit_dir = quadlet.ROOT / self.name
-        self.dev_unit = f"{prefix}-dev.container"
+        self.sandbox_unit = f"{prefix}-sandbox.container"
+        self.init_unit = f"{prefix}-init.container"
         self.egress_unit = f"{prefix}-egress.network"
         self.services_unit = f"{prefix}-services.network"
         settings = read_env_file(self.env_file)
-        self.hostname = settings.get("DEV_HOSTNAME", "")
+        # DEV_HOSTNAME is the former name; boxes created before still use it.
+        self.hostname = settings.get(
+            "SANDBOX_HOSTNAME", settings.get("DEV_HOSTNAME", "")
+        )
         if not HOSTNAME.fullmatch(self.hostname):
             raise Fail(
-                f"{self.env_file}: DEV_HOSTNAME='{self.hostname}' is not valid", 2
+                f"{self.env_file}: SANDBOX_HOSTNAME='{self.hostname}' is not valid", 2
             )
         self.repo_url = settings.get("REPO_URL", "")
         # Sidecar name -> (its unit file name, its source file in the box).
@@ -262,23 +277,30 @@ class Box:
         return [quadlet.service(unit) for unit, _ in self.sidecars.values()]
 
     def services(self) -> list:
-        """Sidecars first, then dev; systemd orders them anyway."""
-        return [*self.sidecar_services(), quadlet.service(self.dev_unit)]
+        """Sidecars first, then the sandbox; systemd orders them anyway. Not
+        the init container: the sandbox pulls it in (Wants=), and a failed
+        init must not make
+        the start fail."""
+        return [*self.sidecar_services(), quadlet.service(self.sandbox_unit)]
 
     def units(self, on: bool) -> dict:
         values = {
             "BOX_NAME": self.name,
             "BOX_DIR": str(self.dir),
-            "DEV_HOSTNAME": self.hostname,
+            "SANDBOX_HOSTNAME": self.hostname,
             "RUNTIME": str(self.runtime),
             "EGRESS_NETWORK": self.egress_unit,
             "SERVICES_NETWORK": self.services_unit,
             "SIDECAR_SERVICES": " ".join(self.sidecar_services()),
+            "INIT_SERVICE": quadlet.service(self.init_unit),
         }
         units = {
             self.egress_unit: quadlet.render(PLATFORM / "egress.network", values),
             self.services_unit: quadlet.render(PLATFORM / "services.network", values),
-            self.dev_unit: quadlet.render(PLATFORM / "dev.container", values, on),
+            self.sandbox_unit: quadlet.render(
+                PLATFORM / "sandbox.container", values, on
+            ),
+            self.init_unit: quadlet.render(PLATFORM / "init.container", values),
         }
         for unit, source in self.sidecars.values():
             units[unit] = quadlet.render(source, values)
@@ -301,7 +323,7 @@ def install_runsc() -> None:
 
 def write_runtime_wrapper(box: Box) -> None:
     # Rootless, runsc cannot create cgroups: without --ignore-cgroups the
-    # start fails ("systemd error: Access denied"). Limits for dev would
+    # start fails ("systemd error: Access denied"). Limits for the sandbox would
     # have to come from systemd outside gVisor; see docs/README.md.
     box.runtime.write_text(f'#!/bin/sh\nexec "{BIN}/runsc" --ignore-cgroups "$@"\n')
     box.runtime.chmod(0o755)
@@ -328,10 +350,11 @@ def build_images(box: Box) -> None:
     it. The tag <distro>-<version> names the folder in platform/base/ and
     the release passed as VERSION. Podman's cache makes an unchanged build
     cheap."""
-    for distro, version, _ in BASE_FROM.findall((box.dir / "Dockerfile").read_text()):
+    dockerfile = box.dir / "sandbox" / "Dockerfile"
+    for distro, version, _ in BASE_FROM.findall(dockerfile.read_text()):
         if not distro:
             raise Fail(
-                f"{box.dir}/Dockerfile: FROM agent-containers-base needs a tag "
+                f"{dockerfile}: FROM agent-containers-base needs a tag "
                 "naming the base, e.g. FROM localhost/agent-containers-base:ubuntu-26.04",
                 2,
             )
@@ -340,7 +363,7 @@ def build_images(box: Box) -> None:
             raise Fail(f"no base '{distro}' in {BASES} (there are: {known})", 2)
         tag = f"localhost/agent-containers-base:{distro}-{version}"
         build_image(tag, BASES, BASES / distro / "Dockerfile", {"VERSION": version})
-    build_image(box.image, box.dir)
+    build_image(box.image, box.dir / "sandbox")
 
 
 def pull_sidecar_images(box: Box) -> None:
@@ -363,6 +386,21 @@ def check_ssh_access() -> None:
         )
 
 
+def check_init(box: Box) -> None:
+    """The init container prepares the home; the sandbox starts even when it
+    fails,
+    so say so here."""
+    service = quadlet.service(box.init_unit)
+    result = quadlet.result_of(service)
+    if result == "success":
+        ok("home prepared (init container)")
+    else:
+        warn(
+            f"the init container did not succeed ({result}); the sandbox runs anyway. "
+            f"Details: journalctl --user -u {service}"
+        )
+
+
 def check_runtime(box: Box) -> None:
     runtime = run(
         ["podman", "inspect", box.container, "--format", "{{.OCIRuntime}}"],
@@ -370,8 +408,8 @@ def check_runtime(box: Box) -> None:
         capture=True,
     ).strip()
     if runtime != str(box.runtime):
-        raise Fail(f"dev runs on '{runtime}', not on gVisor ({box.runtime})")
-    ok("dev runs on gVisor (runsc)")
+        raise Fail(f"the sandbox runs on '{runtime}', not on gVisor ({box.runtime})")
+    ok("sandbox runs on gVisor (runsc)")
 
 
 def check_keep_id(box: Box) -> None:
@@ -462,6 +500,7 @@ def up(args) -> None:
     on = autostart.enabled_in(box.env_file)
     quadlet.install(box.unit_dir, box.units(on))
     quadlet.restart(box.services())
+    check_init(box)
     check_runtime(box)
     check_keep_id(box)
     test_login(box)
@@ -473,7 +512,10 @@ def stop(box: Box) -> None:
     # The network units too: they stay "active (exited)" otherwise.
     quadlet.stop(
         box.services()
-        + [quadlet.service(u) for u in (box.egress_unit, box.services_unit)]
+        + [
+            quadlet.service(u)
+            for u in (box.init_unit, box.egress_unit, box.services_unit)
+        ]
     )
     quadlet.uninstall(box.unit_dir)
     for network in (
@@ -540,7 +582,7 @@ def remove(args) -> None:
     # The directory holds the coding agent's clone, which may have work that
     # was never pushed; the host does not run git there to find out.
     if interactive() and confirm(
-        f"Also delete {box.dir} (Dockerfile, .env, gitconfig, sidecars/, "
+        f"Also delete {box.dir} (.env, gitconfig, sandbox/, sidecars/, "
         "workspace/ with the coding agent's clone)?"
     ):
         try:
@@ -565,7 +607,7 @@ def remove(args) -> None:
 def set_autostart(args) -> None:
     quadlet.check_systemd()
     box = Box(args.box_dir)
-    if not (box.unit_dir / box.dev_unit).is_file():
+    if not (box.unit_dir / box.sandbox_unit).is_file():
         raise Fail(f"box {box.name} has no units yet; run: {PROG} box up {box.dir}")
     on = args.state == "on"
     # A unit change takes effect without a restart: daemon-reload only

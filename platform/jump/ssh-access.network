@@ -1,3 +1,3 @@
-# The network between the jump host and the dev containers of all boxes.
+# The network between the jump host and the sandboxes of all boxes.
 [Network]
 NetworkName=agent-containers-ssh-access

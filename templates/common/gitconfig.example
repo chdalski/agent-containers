@@ -1,4 +1,4 @@
-# Git identity and settings for everything that runs in the dev container.
+# Git identity and settings for everything that runs in the sandbox.
 # Written by `agent-containers box new` with the identity it asks for; edit as
 # needed. Mounted read-only as
 # /etc/gitconfig. A `git config --global` in the container writes

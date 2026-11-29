@@ -1,0 +1,31 @@
+# The init container of a box: prepares the home before every start of the
+# sandbox
+# (see platform/base/common/home-init). agent-containers renders this file
+# into the box's unit directory; systemd runs it as
+# agent-containers-<box>-init.service, a oneshot: it exits when done, and
+# the sandbox's Wants= starts it again at the next start of the sandbox.
+
+[Unit]
+Description=agent-containers ${BOX_NAME}: init container (prepares the home)
+
+[Container]
+# The sandbox's image: it carries the home defaults and setup scripts.
+Image=localhost/agent-containers-${BOX_NAME}-sandbox
+Pull=never
+ContainerName=agent-containers-${BOX_NAME}-init
+# Under gVisor like the sandbox: setup scripts run installers from the network.
+GlobalArgs=--runtime=${RUNTIME}
+SecurityLabelDisable=true
+# box-user, so everything it writes into the home belongs to box-user.
+UserNS=keep-id:uid=1000,gid=1000
+User=1000
+Environment=HOME=/home/box-user
+Volume=agent-containers-${BOX_NAME}-home:/home/box-user
+# Installers need the internet; the sidecars are not its business.
+Network=${EGRESS_NETWORK}
+Entrypoint=/usr/local/bin/agent-containers-home-init
+
+[Service]
+Type=oneshot
+# Installers can take a while; the sandbox waits for this unit.
+TimeoutStartSec=15min

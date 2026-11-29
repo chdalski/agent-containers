@@ -5,13 +5,14 @@ repository.
 
 ## Project
 
-Sandboxed dev environments for coding agents. Each box is a dev container
-under gVisor (`runsc`), run by rootless Podman as systemd units (Quadlet),
-plus optional sidecar containers (crun) for test services. This repository holds the platform
-(used directly, never copied) and the template for new boxes. Boxes live
+Sandboxed dev environments for coding agents. Each box is a sandbox (a
+container under gVisor, `runsc`) plus optional sidecar containers (crun) for
+test services, run by rootless Podman as systemd units (Quadlet). This
+repository holds the platform (used directly, never copied) and the
+templates for new boxes. Terms are defined in `docs/glossary.md`. Boxes live
 outside it (e.g. `~/boxes/<name>/`) and hold their Dockerfile (FROM
 `agent-containers-base:<distribution>-<version>`), settings, sidecars and the coding agent's clone.
-Clients such as Orca reach the dev container over SSH through a per-host
+Clients such as Orca reach the sandbox over SSH through a per-host
 jump host.
 
 Read before changing the setup: `docs/README.md` (how it is built and used)
@@ -24,7 +25,7 @@ SSH; check it before trying an alternative).
 ./agent-containers jump up|down              # jump host, once per host, start first
 ./agent-containers box new BOX_DIR [--template NAME]   # from templates/ (asks)
 ./agent-containers box templates             # list the templates
-./agent-containers box up|down [BOX_DIR]     # a box: sidecars, then dev
+./agent-containers box up|down [BOX_DIR]     # a box: sidecars and init, then the sandbox
 ./agent-containers box|jump remove [--yes] [--hostkey]   # down, then delete home, image, run/
 ./agent-containers jump autostart on|off     # start at login (systemd)
 ./agent-containers box autostart on|off [BOX_DIR]
@@ -45,7 +46,7 @@ the push is refused.
 
 No build system or test suite beyond these commands. A change is verified
 by running `./agent-containers box up <box>` and reading its
-`OK:`/`ERROR:` lines; `systemctl --user status agent-containers-<box>-dev`
+`OK:`/`ERROR:` lines; `systemctl --user status agent-containers-<box>-sandbox`
 and `journalctl --user -u …` show the units. A throwaway box comes from
 `./agent-containers box new` (defaults without a terminal); remove it with
 `./agent-containers box remove --yes <box>` and `rm -rf <box>` (or
@@ -61,14 +62,15 @@ and `journalctl --user -u …` show the units. A throwaway box comes from
 - `platform/` — used directly by every box, never copied; see
   `platform/README.md` for the contract of `agent-containers-base`
   - `base/` — `common/` files and one folder per base distribution (`ubuntu/`);
-    `dev/` — unit templates of a box (dev, networks)
+    `box/` — unit templates of a box (sandbox, init container, networks)
   - `jump/` — jump host image and units (crun); `sidecars/README.md` — rules
     for sidecars
 - `experiments/` — tests of the substrate, not of this code; their results
   are the evidence in `docs/findings.md`
 - `templates/` — copied once into a new box, then owned by the box:
-  `common/` (`.env`, `gitconfig`) plus one template folder (`Dockerfile`,
-  optional `sidecars/` and `defaults.env`): `minimal`, `postgres`,
+  `common/` (`.env`, `gitconfig`) plus one template folder laid out like a
+  box: `sandbox/` (`Dockerfile`, optional `home/`, `home-setup.d/`),
+  optional `sidecars/` and `defaults.env`: `minimal`, `postgres`,
   `claude-dev`
 - `bin/`, `platform/jump/.env`, `platform/jump/run/` — generated or
   personal, gitignored
@@ -92,7 +94,8 @@ and `journalctl --user -u …` show the units. A throwaway box comes from
   `quadlet.render`. Units are generated: edit the templates, not
   `~/.config/containers/systemd/agent-containers/`.
 - What the CLI relies on belongs in `platform/base/`; tools a project
-  may change belong in the box's Dockerfile (templates: `templates/`).
+  may change belong in the box's `sandbox/Dockerfile` (templates:
+  `templates/`).
 
 ## Gotchas
 
@@ -101,10 +104,14 @@ and `journalctl --user -u …` show the units. A throwaway box comes from
 - `--runtime` works per container only through the plain podman CLI, which
   Quadlet uses (`GlobalArgs=--runtime=…`); the Docker-compatible API ignores
   `runtime:` and `HostConfig.Runtime`.
-- dev wants its sidecars with `Wants=`, not `Requires=`: `Requires=` restarts
-  dev, and the coding agents in it, whenever a sidecar restarts.
+- The sandbox wants its sidecars and init container with `Wants=`, not
+  `Requires=`: `Requires=` restarts the sandbox, and the coding agents in
+  it, whenever a sidecar restarts, and a failed init would block it.
+- What an image puts under `/home/box-user` reaches a home volume only when
+  it is new. Home files and setup come through the init container
+  (`home/`, `home-setup.d/` in `sandbox/`), never directly.
 - gVisor needs `SecurityLabelDisable=true`; `podman cp` does not work into
-  `dev`; `podman update` on `dev` fails after storing its change ("cgroup
+  the sandbox; `podman update` on it fails after storing its change ("cgroup
   cannot be nil").
 - `podman inspect` shows `UsernsMode=private` even with `keep-id`; check the
   effect, not the field.

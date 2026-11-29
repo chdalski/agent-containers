@@ -1,23 +1,25 @@
-# The dev container of a box: sshd, Orca's server, coding agents, repos.
+# The sandbox of a box: sshd, Orca's server, coding agents, repos, under
+# gVisor.
 # agent-containers renders this file into the box's unit directory
 # (~/.config/containers/systemd/agent-containers/<box>/) and fills in the
-# ${...} values; systemd runs it as agent-containers-<box>-dev.service.
+# ${...} values; systemd runs it as agent-containers-<box>-sandbox.service.
 
 [Unit]
-Description=agent-containers ${BOX_NAME}: dev container (gVisor)
-# Start after the sidecars are up (healthy, if they say Notify=healthy).
-# Wants=, not Requires=: restarting a sidecar must not restart dev and the
-# coding agents running in it.
-Wants=${SIDECAR_SERVICES}
-After=${SIDECAR_SERVICES}
+Description=agent-containers ${BOX_NAME}: sandbox (gVisor)
+# Start after the sidecars are up (healthy, if they say Notify=healthy) and
+# after the init container has prepared the home. Wants=, not Requires=:
+# restarting a sidecar must not restart the sandbox and the coding agents
+# running in it, and a failed init must not keep the sandbox from starting.
+Wants=${SIDECAR_SERVICES} ${INIT_SERVICE}
+After=${SIDECAR_SERVICES} ${INIT_SERVICE}
 
 [Container]
 # Built by agent-containers with podman build from the box's Dockerfile.
-Image=localhost/agent-containers-${BOX_NAME}-dev
+Image=localhost/agent-containers-${BOX_NAME}-sandbox
 Pull=never
-ContainerName=agent-containers-${BOX_NAME}-dev
+ContainerName=agent-containers-${BOX_NAME}-sandbox
 # Shown in the prompt (box-user@<name>) and the name the jump host connects to.
-HostName=${DEV_HOSTNAME}
+HostName=${SANDBOX_HOSTNAME}
 # gVisor for this container only. The wrapper adds --ignore-cgroups:
 # rootless, runsc cannot create cgroups ("systemd error: Access denied").
 GlobalArgs=--runtime=${RUNTIME}
@@ -48,7 +50,7 @@ Network=${SERVICES_NETWORK}
 # rootlessport cannot reach sshd inside gVisor's own netstack; the jump
 # host connects to this name instead.
 Network=agent-containers-ssh-access
-NetworkAlias=${DEV_HOSTNAME}
+NetworkAlias=${SANDBOX_HOSTNAME}
 
 [Service]
 Restart=on-failure

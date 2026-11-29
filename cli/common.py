@@ -8,7 +8,7 @@ from pathlib import Path
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 PROG = "agent-containers"
-# The user in every dev container, uid 1000 on every base (platform/README.md).
+# The user in every sandbox, uid 1000 on every base (platform/README.md).
 BOX_USER = "box-user"
 
 

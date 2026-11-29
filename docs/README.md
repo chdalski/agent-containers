@@ -1,20 +1,21 @@
 # agent-containers
 
 Sandboxed dev environments for coding agents. Each environment is a **box**:
-a dev container under gVisor (`runsc`) plus optional sidecar containers,
+a sandbox under gVisor (`runsc`) plus optional sidecar containers,
 run by rootless Podman as systemd units (Quadlet). Clients such as Orca
 reach a box over SSH through the host's **jump host**.
 
 What we tested on the way to this design, about gVisor, Podman and the
-network, is in [findings.md](findings.md).
+network, is in [findings.md](findings.md); the terms used here are defined
+in [glossary.md](glossary.md).
 
 ## Building blocks
 
 | Block | What it is | Where | How it is used |
 |---|---|---|---|
-| **Platform** | Command line, base image, unit templates of the dev container and the jump host, rules for sidecars | `agent-containers`, `cli/`, `platform/` in this repository | Used directly by every box, never copied. `git pull` updates it for all boxes. |
+| **Platform** | Command line, base image, unit templates of the box and of the jump host, rules for sidecars | `agent-containers`, `cli/`, `platform/` in this repository | Used directly by every box, never copied. `git pull` updates it for all boxes. |
 | **Template** | Start of a new box | `templates/<name>/` in this repository, on top of `templates/common/` | Copied once; the copy belongs to the box. |
-| **Box** | One project: its Dockerfile, settings, sidecars and the coding agent's clone | A directory outside this repository, e.g. `~/boxes/<name>/` | Started with `agent-containers box up <box>`. |
+| **Box** | One project: its sandbox image, settings, sidecars and the coding agent's clone | A directory outside this repository, e.g. `~/boxes/<name>/` | Started with `agent-containers box up <box>`. |
 | **Jump host** | The host's only SSH port into the boxes | `platform/jump/` | One per host, started once before any box. |
 | **Sidecar** | A further container of a box, e.g. a test database | `<box>/sidecars/<name>/<name>.container` | A Quadlet unit; runs without gVisor; reachable only over the box's network. |
 
@@ -24,12 +25,12 @@ coding agent and of anyone who can change a project repo. And a box holds
 work, which a `git clean -fdx` or a fresh checkout of this repository must
 not touch.
 
-### The dev image of a box
+### The sandbox image of a box
 
 ```
 platform/base/ubuntu/  →  agent-containers-base:ubuntu-<version>   platform part; updated with this repository
-<box>/Dockerfile       →  agent-containers-<box>-dev   FROM agent-containers-base:ubuntu-26.04 + the project's tools
-                       →  container agent-containers-<box>-dev, with the box's .env, gitconfig, workspace/
+<box>/sandbox/          →  agent-containers-<box>-sandbox   FROM agent-containers-base:ubuntu-26.04 + the project's tools
+                       →  container agent-containers-<box>-sandbox, with the box's .env, gitconfig, workspace/
 ```
 
 The base holds what agent-containers relies on (its contract is in
@@ -51,21 +52,22 @@ works if the base's Dockerfile does on it.
 Host
 │  JUMP_BIND:JUMP_PORT ── rootlessport ──► jump (crun): key login for user jump, forwarding only
 │
-├── network agent-containers-ssh-access (owned by jump): jump and the dev containers of all boxes
-│     └── ssh -J jump@<host>:<port> box-user@<DEV_HOSTNAME>
-├── network agent-containers-<box>-egress (bridge, internet): the box's dev container
-└── network agent-containers-<box>-services (internal, no internet): dev and the box's sidecars
+├── network agent-containers-ssh-access (owned by jump): jump and the sandboxes of all boxes
+│     └── ssh -J jump@<host>:<port> box-user@<SANDBOX_HOSTNAME>
+├── network agent-containers-<box>-egress (bridge, internet): the box's sandbox and init container
+└── network agent-containers-<box>-services (internal, no internet): the sandbox and the box's sidecars
 ```
 
 | Container | Runtime | Role |
 |---|---|---|
 | `jump` | crun | Only SSH port of the host. User `jump`, no shell (`ForceCommand /sbin/nologin`), forwarding only to port 22 (`PermitOpen *:22`). |
-| `dev` | runsc, gVisor's own netstack | sshd, Orca's server, coding agents, the clone. Named `DEV_HOSTNAME` on `agent-containers-ssh-access`. |
+| `sandbox` | runsc, gVisor's own netstack | sshd, Orca's server, coding agents, the clone. Named `SANDBOX_HOSTNAME` on `agent-containers-ssh-access`. |
+| `init` | runsc | Prepares the home before each start of the sandbox (see [Preparing the home](#preparing-the-home)), then exits. |
 | Sidecars | crun | Test services, only on `agent-containers-<box>-services`. |
 
-The dev container publishes no port. The jump host reaches its sshd over
+The sandbox publishes no port. The jump host reaches its sshd over
 `agent-containers-ssh-access`; SSH logs in and encrypts end to end from the
-client to the dev container, so the jump host sees only encrypted traffic. The dev container
+client to the sandbox, so the jump host sees only encrypted traffic. The sandbox
 has no container API: a coding agent in it reaches sidecars only over the
 network and cannot start containers outside gVisor.
 
@@ -95,14 +97,14 @@ networks (see [Several hosts](#several-hosts)).
 agent-containers box templates               # minimal, postgres, claude-dev, …
 agent-containers box new ~/boxes/myproject --template claude-dev   # default: minimal; asks for the settings
 cd ~/boxes/myproject
-$EDITOR Dockerfile                       # the project's tools
+$EDITOR sandbox/Dockerfile               # the project's tools
 agent-containers box up                      # BOX_DIR defaults to the current directory
 agent-containers box down                    # stops the box; volumes and workspace stay
 agent-containers box remove                  # down, then delete volumes, image, run/ (asks)
 ```
 
 `box new` copies `templates/common/` (`.env`, `gitconfig`) and the chosen
-template over it, asks for the dev container's hostname (default: the
+template over it, asks for the sandbox's hostname (default: the
 directory name), the repository to clone and the coding agent's Git name and
 email, and writes `.env` and `gitconfig`. Without a terminal it takes the
 defaults. Edit both files later as needed.
@@ -113,9 +115,11 @@ defaults. Edit both files later as needed.
 | `postgres` | `minimal` plus a Postgres sidecar (`SIDECARS=postgres`), the example of a test service |
 | `claude-dev` | Claude Code (in the home of `box-user`, where it updates itself), fish with starship in terminals, mise for project tools (in the home volume, so they survive rebuilds), and a C toolchain (`build-essential`, `pkg-config`) with which tools and libraries build without root |
 
-A template is a folder in `templates/` with a `Dockerfile` (its first
-comment line is the description `box templates` shows), optionally
-`sidecars/` and a `defaults.env` that presets values of `.env`.
+A template is a folder in `templates/` with the same layout as a box:
+`sandbox/` with the `Dockerfile` (its first comment line is the description
+`box templates` shows) and optionally `home/` and `home-setup.d/`;
+optionally `sidecars/`; and optionally a `defaults.env` that presets values
+of `.env`.
 
 What a template installs into the home reaches a box only when its home
 volume is new: Podman copies the image's home into a volume on first use
@@ -129,16 +133,16 @@ fails with "Missing end to balance this if statement").
 
 | Box file | Content |
 |---|---|
-| `Dockerfile` | The dev image: `FROM localhost/agent-containers-base:ubuntu-26.04` plus tools |
-| `.env` | `DEV_HOSTNAME` (prompt name and network name for the jump host, unique per host), `REPO_URL`, `SIDECARS`, `AUTOSTART` |
+| `sandbox/` | The sandbox image, built with this folder as context: `Dockerfile` (`FROM localhost/agent-containers-base:ubuntu-26.04` plus tools) and optionally `home/` and `home-setup.d/` (see [Preparing the home](#preparing-the-home)) |
+| `.env` | `SANDBOX_HOSTNAME` (prompt name and network name for the jump host, unique per host; boxes created before use the former name `DEV_HOSTNAME`, which still works), `REPO_URL`, `SIDECARS`, `AUTOSTART` |
 | `gitconfig` | The coding agent's Git identity and settings; read-only as `/etc/gitconfig` |
 | `sidecars/<name>/<name>.container` | Sidecars as Quadlet units, started when named in `SIDECARS` (see [platform/sidecars/README.md](../platform/sidecars/README.md)) |
 | `workspace/<name>/` | The coding agent's clone, `/workspace/<name>` in the container |
 | `run/` | Created by `box up` at each start (see below) |
 
 The box name is the directory name. Everything of a box is named
-`agent-containers-<box>-…`: units and their services (`-dev`, `-<sidecar>`,
-`-egress`, `-services`), the image (`-dev`), containers, volumes (`-home`,
+`agent-containers-<box>-…`: units and their services (`-sandbox`, `-init`,
+`-<sidecar>`, `-egress`, `-services`), the image (`-sandbox`), containers, volumes (`-home`,
 `-hostkeys`) and networks (`-egress`, `-services`). The jump host's are
 `agent-containers-jump…` and the shared network `agent-containers-ssh-access`.
 
@@ -151,8 +155,8 @@ agent-containers box autostart on [BOX_DIR]  # or off
 
 - **Off by default**, for the jump host and for every box.
 - **`on`** adds `[Install] WantedBy=default.target` to the unit of the jump
-  host, or to the dev unit of the box, and writes `AUTOSTART=yes` into the
-  `.env`. systemd then starts it at login; a box's dev unit pulls in its
+  host, or to the sandbox unit of the box, and writes `AUTOSTART=yes` into the
+  `.env`. systemd then starts it at login; a box's sandbox unit pulls in its
   sidecars and networks. Nothing restarts: `daemon-reload` only rewires what
   starts at login.
 - **`off`** removes the section and writes `AUTOSTART=no`.
@@ -174,7 +178,7 @@ Match originalhost devgw
   User jump
 
 Host myproject
-  HostName myproject                 # DEV_HOSTNAME of the box
+  HostName myproject                 # SANDBOX_HOSTNAME of the box
   User box-user
   ProxyJump devgw
   ForwardAgent yes
@@ -235,14 +239,14 @@ Host <box>-<host>
   ForwardAgent yes
 ```
 
-- Keep `DEV_HOSTNAME` unique across hosts. OpenSSH stores host keys under
+- Keep `SANDBOX_HOSTNAME` unique across hosts. OpenSSH stores host keys under
   the name it connects to; two boxes with one name on two hosts would clash
   ("host key changed").
 - `jump up` and `box up` authorize the keys from the ssh-agent of the host they run on.
   A host without the workstation's key in its agent needs that key added
   another way.
 - The ssh-agent of the workstation is forwarded through the jump host to the
-  dev container; the jump host never gets it.
+  sandbox; the jump host never gets it.
 
 ## How it works
 
@@ -255,17 +259,19 @@ Host <box>-<host>
 4. Clones `REPO_URL` into `workspace/<name>` if the clone is missing (see
    [Workspace](#workspace)).
 5. Builds the base its `FROM` line names (`platform/base/<distribution>/`
-   with `VERSION`), then `agent-containers-<box>-dev` from the box's
+   with `VERSION`), then `agent-containers-<box>-sandbox` from the box's
    Dockerfile, with `podman build`, and pulls missing sidecar images. Build
    output shows only when a build fails.
 6. Stops if `agent-containers-ssh-access` is missing (the jump host must run
    first).
 7. Writes the box's units (see [Units](#units)) and runs `systemctl --user
    daemon-reload`.
-8. Restarts the box's services. systemd starts the networks, then the
-   sidecars, then `dev`: `dev` waits for sidecars that declare
-   `Notify=healthy` until they are healthy.
-9. Checks that `dev` runs on runsc and that keep-id is in effect, then logs
+8. Restarts the box's services. systemd starts the networks, the sidecars
+   and the init container, then the sandbox: it waits until the init
+   container is done and sidecars that declare `Notify=healthy` are
+   healthy.
+9. Reports whether the init container succeeded, checks that the sandbox
+   runs on runsc and that keep-id is in effect, then logs
    in through the jump host the way a client does.
 
 `box down` stops the services, removes the units and the box's networks.
@@ -288,35 +294,61 @@ client); `platform/jump/.env` stays.
 | `run/` file | Purpose |
 |---|---|
 | `authorized_keys` | Public keys from `ssh-add -L`, mounted read-only |
-| `runsc-rootless` | runsc with `--ignore-cgroups`; the dev unit's runtime (`--runtime`) |
-| `known_hosts` | Host key of the dev container, for the login test of `box up` |
+| `runsc-rootless` | runsc with `--ignore-cgroups`; the runtime (`--runtime`) of the sandbox and the init container |
+| `known_hosts` | Host key of the sandbox, for the login test of `box up` |
 
 ### Units
 
 Each box is a directory of Quadlet units in
 `~/.config/containers/systemd/agent-containers/<box>/`, the jump host in
-`…/agent-containers/jump/`. They are generated from `platform/dev/`,
+`…/agent-containers/jump/`. They are generated from `platform/box/`,
 `platform/jump/` and the box's `sidecars/`; edit those and run `up` again,
 not the units. Podman's generator turns each `X.container` into
 `X.service` and each `X.network` into `X-network.service`.
 
 | Unit | From | Role |
 |---|---|---|
-| `agent-containers-<box>-dev.container` | `platform/dev/dev.container` | dev under gVisor (`--runtime`), keep-id, mounts, networks; `Wants=` and `After=` on the sidecars |
+| `agent-containers-<box>-sandbox.container` | `platform/box/sandbox.container` | the sandbox under gVisor (`--runtime`), keep-id, mounts, networks; `Wants=` and `After=` on the init container and the sidecars |
+| `agent-containers-<box>-init.container` | `platform/box/init.container` | the init container: a oneshot, the sandbox's image under gVisor, as `box-user`, with the home volume and egress |
 | `agent-containers-<box>-<name>.container` | `<box>/sidecars/<name>/<name>.container` | a sidecar (crun) |
-| `agent-containers-<box>-egress.network`, `-services.network` | `platform/dev/*.network` | the box's networks |
+| `agent-containers-<box>-egress.network`, `-services.network` | `platform/box/*.network` | the box's networks |
 | `agent-containers-jump.container`, `agent-containers-jump-ssh-access.network` | `platform/jump/` | the jump host and the shared network |
 
-- `Wants=`, not `Requires=`: restarting a sidecar leaves `dev` and the
+- `Wants=`, not `Requires=`: restarting a sidecar leaves the sandbox and the
   coding agents in it running.
 - The prefix keeps a unit from hiding a system unit of the same name.
 
 ```sh
 systemctl --user list-units 'agent-containers-*'
-systemctl --user status agent-containers-<box>-dev
-journalctl --user -u agent-containers-<box>-dev
+systemctl --user status agent-containers-<box>-sandbox
+journalctl --user -u agent-containers-<box>-sandbox
+journalctl --user -u agent-containers-<box>-init      # what the init container did
 podman quadlet list
 ```
+
+### Preparing the home
+
+The home is a volume, and Podman copies the image's home into it only when
+the volume is new: what an image adds under `/home/box-user` later stays
+hidden. So the image never prepares the home itself; the box's init
+container does, before every start of the sandbox, as `box-user` under
+gVisor (`platform/base/common/home-init`):
+
+- **Home defaults**, `/etc/agent-containers/home/` in the image: copied into
+  the home when missing there. Existing files, also edited ones, stay.
+- **Home setup scripts**, `/etc/agent-containers/home-setup.d/`: run in name
+  order when new or changed for this home; a checksum per script is kept
+  in `~/.local/state/agent-containers/`. They must be safe to run again.
+  A failing script is reported, the others still run, and the sandbox
+  starts anyway; `box up` warns.
+
+Templates and boxes fill both with `COPY` in their Dockerfile, from folders
+next to it in `sandbox/`: `home/` and `home-setup.d/`. `claude-dev` uses them for the
+cargo config (`~/.cargo/config.toml`, linking with mold) and for Claude
+Code's installer. An existing box gets a new default or script with its
+next `box up`, without a fresh home. What needs root (system packages)
+belongs in the Dockerfile; a project's own tools belong in its repository
+(e.g. `mise.toml`, `rust-toolchain.toml`).
 
 ### Workspace
 
@@ -385,23 +417,23 @@ volume and wins over it.
 
 - Start and stop boxes with agent-containers or `systemctl --user`, not with
   `podman start/stop`: systemd owns the containers.
-- `podman exec`, `inspect` and `logs` on `agent-containers-<box>-dev` work as
+- `podman exec`, `inspect` and `logs` on `agent-containers-<box>-sandbox` work as
   usual; the container stored the path of its runtime.
 - A runsc container by hand: `podman --runtime <box>/run/runsc-rootless run
   --security-opt label=disable …`.
-- `podman update` on `dev` stores its change and then fails with "cgroup
+- `podman update` on the sandbox stores its change and then fails with "cgroup
   cannot be nil": rootless runsc has no cgroups to update.
-- `podman cp` into `dev` does not work (the file system is inside gVisor);
+- `podman cp` into the sandbox does not work (the file system is inside gVisor);
   write files with `podman exec -i … sh -c 'cat > …'`.
-- `podman inspect` shows `UsernsMode=private` for `dev` although keep-id is
+- `podman inspect` shows `UsernsMode=private` for the sandbox although keep-id is
   in effect.
 
 ## Known limitations
 
-- No CPU or memory limits for `dev` yet: rootless runsc ignores cgroups.
+- No CPU or memory limits for the sandbox yet: rootless runsc ignores cgroups.
   Sidecars (crun) take limits from their unit (e.g. `MemoryMax=` in
   `[Service]`, or `PodmanArgs=--memory`).
-- All dev containers share `agent-containers-ssh-access` and can reach each
+- All sandboxes share `agent-containers-ssh-access` and can reach each
   other's port 22.
 - Orca's worktrees are in the home volume and not safe from
   `podman volume prune` whenever the box is not running.

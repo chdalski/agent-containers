@@ -1,5 +1,5 @@
-# agent-containers-base:ubuntu-<VERSION>: the platform part of every dev
-# container on Ubuntu. agent-containers relies on what is here; boxes build
+# agent-containers-base:ubuntu-<VERSION>: the platform part of every
+# sandbox on Ubuntu. agent-containers relies on what is here; boxes build
 # on it with their own Dockerfile (FROM agent-containers-base:ubuntu-26.04)
 # and must not undo it. The contract is in platform/README.md.
 #
@@ -33,6 +33,10 @@ COPY --chmod=755 common/sshd/ssh-agent-relink /usr/local/bin/ssh-agent-relink
 COPY common/sshd/sshrc /etc/ssh/sshrc
 COPY common/profile.d/ssh-agent-sock.sh /etc/profile.d/ssh-agent-sock.sh
 COPY common/fish/ssh-agent-sock.fish /etc/fish/conf.d/agent-containers-ssh-agent.fish
+# The init container's script and the places templates and boxes fill with
+# home defaults and home setup scripts (see common/home-init).
+COPY --chmod=755 common/home-init /usr/local/bin/agent-containers-home-init
+RUN mkdir -p /etc/agent-containers/home /etc/agent-containers/home-setup.d
 
 EXPOSE 22
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

@@ -1,4 +1,4 @@
-# Example sidecar: a Postgres for tests, reachable from the dev container as
+# Example sidecar: a Postgres for tests, reachable from the sandbox as
 # postgres:5432. Runs because the template sets SIDECARS=postgres in .env.
 #
 # A Quadlet unit (see podman-systemd.unit(5)). agent-containers installs it
@@ -21,8 +21,8 @@ HealthRetries=5
 # The first start runs initdb, which starts and stops a temporary server;
 # checks during that time do not count.
 HealthStartPeriod=60s
-# The unit counts as started only once the container is healthy, so dev
-# (ordered after it) waits for a working database.
+# The unit counts as started only once the container is healthy, so the
+# sandbox (ordered after it) waits for a working database.
 Notify=healthy
 
 [Service]

@@ -1,4 +1,0 @@
-# dev and the box's sidecars; internal, so sidecars reach nothing outside.
-[Network]
-NetworkName=agent-containers-${BOX_NAME}-services
-Internal=true
