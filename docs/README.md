@@ -139,7 +139,7 @@ fails with "Missing end to balance this if statement").
 | `.env` | `SANDBOX_HOSTNAME` (prompt name and network name for the jump host, unique per host; boxes created before use the former name `DEV_HOSTNAME`, which still works), `REPO_URL`, `SIDECARS`, `AUTOSTART` |
 | `gitconfig` | The coding agent's Git identity and settings; read-only as `/etc/gitconfig` |
 | `sidecars/<name>/<name>.container` | Sidecars as Quadlet units, started when named in `SIDECARS` (see [platform/sidecars/README.md](../platform/sidecars/README.md)) |
-| `workspace/<name>/` | The coding agent's clone, `/workspace/<name>` in the container |
+| `workspace/<name>/` | The coding agent's clone, `~/workspace/<name>` in the container |
 | `run/` | Created by `box up` at each start (see below) |
 
 The box name is the directory name. Everything of a box is named
@@ -392,7 +392,8 @@ belongs in the Dockerfile; a project's own tools belong in its repository
 ### Workspace
 
 The coding agent's clone lives on the host in `<box>/workspace/<name>` and
-is bind-mounted to `/workspace`. It is in the host's backup, can be viewed
+is bind-mounted to `~/workspace` (`/home/box-user/workspace`), inside the
+home volume. It is in the host's backup, can be viewed
 and edited locally, and is safe from `podman volume prune`.
 
 - **First clone:** `box up` clones `REPO_URL` once, with the host's

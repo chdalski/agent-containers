@@ -40,7 +40,7 @@ Volume=agent-containers-${BOX_NAME}-hostkeys:/etc/ssh/hostkeys
 Volume=agent-containers-${BOX_NAME}-home:/home/box-user
 # The coding agent's clone lives in the box on the host; agent-containers
 # clones it there once with the host's key.
-Volume=${BOX_DIR}/workspace:/workspace
+Volume=${BOX_DIR}/workspace:/home/box-user/workspace
 Volume=${BOX_DIR}/run/authorized_keys:/etc/ssh/authorized_keys/box-user:ro
 Volume=${BOX_DIR}/gitconfig:/etc/gitconfig:ro
 Network=${EGRESS_NETWORK}

@@ -34,9 +34,12 @@ RUN curl -fsSL https://api.github.com/meta \
 
 # The box user, uid 1000, the same on every base. Ubuntu images since 23.04
 # ship the user ubuntu with that uid; remove it to free the uid.
+# ~/workspace exists in the image with the box user as owner: a named volume
+# mounted there instead of the bind mount copies that owner on its first
+# mount (docs/findings.md, "A mount inside the home volume").
 RUN (userdel -r ubuntu 2>/dev/null || true) \
     && useradd -m -u 1000 -U -s /bin/bash box-user \
-    && mkdir -p /workspace && chown box-user:box-user /workspace
+    && install -d -o box-user -g box-user /home/box-user/workspace
 
 COPY common/sshd/sshd.conf /etc/ssh/sshd_config.d/agent-containers.conf
 COPY common/sshd/entrypoint.sh /usr/local/bin/entrypoint.sh

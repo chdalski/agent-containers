@@ -149,7 +149,8 @@ Container with `--memory 512m --cpus 2`, then 900 MB allocated inside:
 - Root in the container is a subuid; what it creates in a bind mount is not
   the host user's.
 - `podman inspect` shows `UsernsMode=private` although keep-id is in
-  effect. → agent-containers checks the effect (`stat -c %u /workspace`).
+  effect. → agent-containers checks the effect (`stat -c %u` on the
+  workspace).
 - Switching an existing box to keep-id changes who owns its volumes: sshd
   refused a host key not owned by root, and the user could not write its
   home. → such a box needs new volumes (`box remove`, then `box up`). New

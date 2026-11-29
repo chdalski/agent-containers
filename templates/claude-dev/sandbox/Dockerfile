@@ -2,7 +2,7 @@
 #
 # The sandbox image of this box. It is yours: add what the project
 # needs. The platform (sshd, user box-user with uid 1000, entrypoint,
-# ssh-agent link, /workspace) comes from agent-containers-base and is
+# ssh-agent link, ~/workspace) comes from agent-containers-base and is
 # updated with the agent-containers repository; do not reinstall or
 # replace it here, and keep the ENTRYPOINT.
 #

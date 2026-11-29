@@ -36,6 +36,8 @@ GVISOR_URL = (
 )
 # The hostname is also the name on the jump host's network and in ssh_config.
 HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?")
+# Where the sandbox mounts the workspace (platform/box/sandbox.container).
+WORKSPACE = f"/home/{BOX_USER}/workspace"
 IMAGE_LINE = re.compile(r"^Image=(\S+)", re.MULTILINE)
 VOLUME_LINE = re.compile(r"^Volume=([^:\s]+):", re.MULTILINE)
 # FROM [localhost/]agent-containers-base[:<distro>-<version>] in a box's Dockerfile.
@@ -259,14 +261,14 @@ def check_keep_id(box: Box) -> None:
     """podman inspect reports UsernsMode "private" even with keep-id; check
     the effect: the host-owned workspace must belong to uid 1000 inside."""
     owner = run(
-        ["podman", "exec", box.container, "stat", "-c", "%u", "/workspace"],
+        ["podman", "exec", box.container, "stat", "-c", "%u", WORKSPACE],
         env=host_env(),
         capture=True,
         check=False,
     ).strip()
     if owner != "1000":
         raise Fail(
-            f"keep-id not in effect (/workspace owned by uid '{owner}', not 1000)"
+            f"keep-id not in effect ({WORKSPACE} owned by uid '{owner}', not 1000)"
         )
     ok("keep-id in effect (workspace belongs to the container user)")
 
@@ -363,8 +365,9 @@ def volumes(box: Box) -> list:
     return names
 
 
-# Volume=<box>/workspace:/workspace in a sandbox unit names its box directory.
-WORKSPACE_VOLUME = re.compile(r"^Volume=(\S+)/workspace:/workspace$", re.MULTILINE)
+# Volume=<box>/workspace:<path> in a sandbox unit names its box directory;
+# units from before the move to the home mount it at /workspace.
+WORKSPACE_VOLUME = re.compile(r"^Volume=(\S+)/workspace:\S+$", re.MULTILINE)
 
 
 def sandbox_unit_file(name: str) -> Path:
