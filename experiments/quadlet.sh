@@ -18,6 +18,12 @@
 #   isolation  a unit that fails to start leaves the others running
 #   coupling   restarting the sidecar restarts dev too, with DEV_DEPENDENCY
 #              Requires (default) or Wants (DEV_DEPENDENCY=Wants)
+#   init-order an init container (oneshot, same image, gVisor, uid 1000,
+#              the home volume) finishes before dev starts
+#   init-run   it ran under gVisor as uid 1000 and dev sees what it wrote
+#              into the shared home
+#   init-rerun it runs again when dev restarts
+#   init-fail  dev starts although the init container failed (Wants=)
 
 set -uo pipefail
 
@@ -25,17 +31,19 @@ REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 UNITS="$HOME/.config/containers/systemd"
 WORK="$(mktemp -d -t acq.XXXXXX)"
 DEPENDENCY="${DEV_DEPENDENCY:-Requires}"
-NAMES=(acq-services.network acq-db.container acq-dev.container acq-broken.container)
+NAMES=(acq-services.network acq-db.container acq-dev.container acq-broken.container acq-init.container)
 
 result() { printf '%-10s %s\n' "$1" "$2"; }
 
 cleanup() {
   systemctl --user stop acq-dev.service acq-db.service acq-broken.service \
-    acq-services-network.service >/dev/null 2>&1
+    acq-init.service acq-services-network.service >/dev/null 2>&1
   for n in "${NAMES[@]}"; do rm -f "$UNITS/$n"; done
   systemctl --user daemon-reload
-  podman rm -f -t 0 acq-dev acq-db >/dev/null 2>&1
-  podman volume rm acq-dev-hostkeys >/dev/null 2>&1
+  # Failed units stay listed after their files are gone.
+  systemctl --user reset-failed 'acq-*' >/dev/null 2>&1
+  podman rm -f -t 0 acq-dev acq-db acq-init >/dev/null 2>&1
+  podman volume rm acq-dev-hostkeys acq-home >/dev/null 2>&1
   podman network rm acq-services >/dev/null 2>&1
   rm -rf "$WORK"
 }
@@ -72,10 +80,47 @@ Notify=healthy
 PodmanArgs=--oom-score-adj=200
 EOF
 
+# The init script: what an init container would do to prepare the home
+# (copy defaults, run installers). It records who ran it, where and when;
+# INIT_EXIT in the script's file decides its exit status.
+cat > "$WORK/init.sh" <<'EOF'
+#!/bin/sh
+sleep 2
+{
+  echo "uid=$(id -u)"
+  echo "kernel=$(uname -r)"
+  echo "at=$(date +%s%N)"
+} > "$HOME/init-marker"
+exit 0
+EOF
+chmod +x "$WORK/init.sh"
+
+# The init container: dev's image, gVisor, uid 1000, the home volume; it
+# runs the script and exits. A oneshot without RemainAfterExit goes inactive
+# when done, so dev's Wants= starts it again at every start of dev.
+cat > "$UNITS/acq-init.container" <<EOF
+[Container]
+Image=localhost/agent-containers-base:ubuntu-26.04
+ContainerName=acq-init
+GlobalArgs=--runtime=$WORK/runsc-rootless
+SecurityLabelDisable=true
+UserNS=keep-id:uid=1000,gid=1000
+User=1000
+Environment=HOME=/home/box-user
+Volume=acq-home:/home/box-user
+Volume=$WORK/init.sh:/init.sh:ro
+Entrypoint=/init.sh
+
+[Service]
+Type=oneshot
+EOF
+
 cat > "$UNITS/acq-dev.container" <<EOF
 [Unit]
 $DEPENDENCY=acq-db.service
 After=acq-db.service
+Wants=acq-init.service
+After=acq-init.service
 
 [Container]
 Image=localhost/agent-containers-base:ubuntu-26.04
@@ -87,6 +132,7 @@ SecurityLabelDisable=true
 UserNS=keep-id:uid=1000,gid=1000
 User=0
 Volume=acq-dev-hostkeys:/etc/ssh/hostkeys
+Volume=acq-home:/home/box-user
 Volume=$WORK/workspace:/workspace
 Volume=$WORK/authorized_keys:/etc/ssh/authorized_keys/box-user:ro
 Network=acq-services.network
@@ -183,3 +229,43 @@ if [ "$(podman inspect acq-dev --format '{{.State.StartedAt}}' 2>/dev/null)" = "
 else
   result coupling "$DEPENDENCY: dev was restarted with the sidecar"
 fi
+
+# --- init container ---------------------------------------------------------
+
+init_state="$(systemctl --user show acq-init.service -p Result -p ActiveState --value | tr '\n' ' ')"
+init_done="$(systemctl --user show acq-init.service -p InactiveEnterTimestampMonotonic --value)"
+dev_start="$(systemctl --user show acq-dev.service -p ExecMainStartTimestampMonotonic --value)"
+if [ "$init_done" -gt 0 ] && [ "$dev_start" -ge "$init_done" ]; then
+  result init-order "OK: init finished ($init_state), dev started $(( (dev_start - init_done) / 1000 )) ms later"
+else
+  result init-order "FAIL: init done at $init_done ($init_state), dev started at $dev_start"
+fi
+
+marker="$(podman exec acq-dev cat /home/box-user/init-marker 2>/dev/null)"
+marker_owner="$(podman exec acq-dev stat -c %u /home/box-user/init-marker 2>/dev/null)"
+dev_kernel="$(podman exec acq-dev uname -r 2>/dev/null)"
+case "$marker" in
+  *uid=1000*"kernel=$dev_kernel"*)
+    result init-run "OK: ran as uid 1000 under gVisor's kernel ($dev_kernel); dev reads its file, owned by uid $marker_owner" ;;
+  *) result init-run "FAIL: marker '$(echo "$marker" | tr '\n' ' ')', dev kernel $dev_kernel" ;;
+esac
+
+first_at="$(echo "$marker" | sed -n 's/^at=//p')"
+systemctl --user restart acq-dev.service
+second_at="$(podman exec acq-dev sed -n 's/^at=//p' /home/box-user/init-marker 2>/dev/null)"
+if [ -n "$second_at" ] && [ "$second_at" != "$first_at" ]; then
+  result init-rerun "OK: init ran again when dev restarted"
+else
+  result init-rerun "FAIL: init did not run again (marker at $first_at, now $second_at)"
+fi
+
+sed -i 's/^exit 0$/exit 1/' "$WORK/init.sh"
+systemctl --user restart acq-dev.service >/dev/null 2>&1
+init_result="$(systemctl --user show acq-init.service -p Result --value)"
+dev_state="$(systemctl --user is-active acq-dev.service)"
+if [ "$init_result" != success ] && [ "$dev_state" = active ]; then
+  result init-fail "OK: init failed ($init_result), dev is $dev_state"
+else
+  result init-fail "FAIL: init $init_result, dev $dev_state"
+fi
+

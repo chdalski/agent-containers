@@ -252,3 +252,11 @@ and `Notify=healthy`, and `dev` from `agent-containers-base`.
   the start order still holds.
 - → agent-containers runs every box and the jump host as Quadlet units,
   with `Wants=` from `dev` to its sidecars.
+- **Init container** (tested with `experiments/quadlet.sh`): a `.container`
+  unit with `[Service] Type=oneshot`, dev's image, gVisor (`--runtime`),
+  `UserNS=keep-id:uid=1000,gid=1000` with `User=1000` and the home volume.
+  With `Wants=` and `After=` on it, dev started about 130 ms after it
+  finished; what it wrote into the home belonged to uid 1000 and dev saw
+  it. Without `RemainAfterExit` the oneshot goes inactive when done, so it
+  runs again at every start of dev. When it failed (exit 1), dev started
+  anyway.
