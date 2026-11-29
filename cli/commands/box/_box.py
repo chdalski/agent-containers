@@ -1,69 +1,35 @@
-"""agent-containers box: a sandbox (gVisor) and its sidecars (crun),
-with rootless Podman and systemd (Quadlet).
+"""What several `box` subcommands share."""
 
-  box new BOX_DIR [--template NAME]
-                       create a box from templates/ (default: minimal), asking
-                       for its settings
-  box templates        list the templates
-  box up [BOX_DIR]     clone, build, start, test the SSH login
-  box down [BOX_DIR]   stop and remove its units (volumes and workspace stay)
-  box remove [BOX_DIR] [--yes] [--hostkey]
-                       down, then delete its home, volumes, image and run/;
-                       asks about the host key (default: keep) and the directory
-  box autostart on|off [BOX_DIR]
-                       start the box at login or not
-
-BOX_DIR defaults to the current directory. A box is a directory outside
-this repository:
-  sandbox/     the sandbox image: Dockerfile (FROM agent-containers-base:
-               <distro>-<version> + project tools), home/, home-setup.d/
-  .env         SANDBOX_HOSTNAME, REPO_URL, SIDECARS, AUTOSTART
-               (see templates/common/.env.example)
-  gitconfig    the coding agent's Git identity, mounted as /etc/gitconfig
-  sidecars/    one folder per sidecar with <name>.container, chosen by SIDECARS
-  workspace/   the coding agent's clone (created here)
-  run/         generated files (created here)
-Its directory name is the box name. Units, containers, images, volumes and
-networks are named agent-containers-<box>-..., so boxes do not collide.
-
-Each box is a set of Quadlet units in
-~/.config/containers/systemd/agent-containers/<box>/, rendered from
-platform/box/: the sandbox (sandbox.container), its init container, its
-networks, and its sidecars. The sandbox and the init container get gVisor
-through --runtime; the sidecars run with the normal runtime (crun).
-"""
-
+import json
 import platform
 import re
 import shlex
-import shutil
 import subprocess
 import time
 from pathlib import Path
 
-from . import autostart, config, quadlet
-from . import jump as jump_host
-from .common import (
+from ... import config, quadlet
+from ...common import (
     BOX_USER,
     PROG,
     REPO_DIR,
     Fail,
-    ask,
     build_image,
-    confirm,
     host_env,
     info,
-    interactive,
     ok,
     read_env_file,
     run,
     succeeds,
     warn,
 )
-from .ssh import client_options, local_endpoint, write_authorized_keys
+from ...ssh import client_options, local_endpoint
+from ..jump import _jump as jump_host
 
 BIN = REPO_DIR / "bin"
 PLATFORM = REPO_DIR / "platform" / "box"
+BASES = REPO_DIR / "platform" / "base"
+TEMPLATES = REPO_DIR / "templates"
 GVISOR_URL = (
     "https://storage.googleapis.com/gvisor/releases/release/latest/"
     + platform.machine()
@@ -71,64 +37,12 @@ GVISOR_URL = (
 # The hostname is also the name on the jump host's network and in ssh_config.
 HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?")
 IMAGE_LINE = re.compile(r"^Image=(\S+)", re.MULTILINE)
-BASES = REPO_DIR / "platform" / "base"
-TEMPLATES = REPO_DIR / "templates"
+VOLUME_LINE = re.compile(r"^Volume=([^:\s]+):", re.MULTILINE)
 # FROM [localhost/]agent-containers-base[:<distro>-<version>] in a box's Dockerfile.
 BASE_FROM = re.compile(
     r"^\s*FROM\s+(?:localhost/)?agent-containers-base(?::([a-z]+)-(\S+))?(\s|$)",
     re.MULTILINE | re.IGNORECASE,
 )
-VOLUME_LINE = re.compile(r"^Volume=([^:\s]+):", re.MULTILINE)
-
-
-def register(commands) -> None:
-    parser = commands.add_parser(
-        "box",
-        help="create, start and stop boxes",
-        description=__doc__.split("\n\n", 1)[0],
-    )
-    actions = parser.add_subparsers(dest="action", required=True, metavar="ACTION")
-    new_parser = actions.add_parser("new", help="create a box from a template (asks)")
-    new_parser.add_argument("box_dir", metavar="BOX_DIR")
-    new_parser.add_argument(
-        "--template",
-        default="minimal",
-        metavar="NAME",
-        help="a folder in templates/ (default: minimal; see: box templates)",
-    )
-    new_parser.set_defaults(func=new)
-    actions.add_parser("templates", help="list the templates").set_defaults(
-        func=list_templates
-    )
-    for name, func, text in (
-        ("up", up, "clone, build, start, test the SSH login"),
-        ("down", down, "stop and remove its units (volumes and workspace stay)"),
-    ):
-        p = actions.add_parser(name, help=text)
-        p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
-        p.set_defaults(func=func)
-    p = actions.add_parser(
-        "remove", help="down, then delete its volumes, image and run/ (asks)"
-    )
-    p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
-    p.add_argument(
-        "--yes",
-        action="store_true",
-        help="do not ask (the host key and the directory stay)",
-    )
-    p.add_argument(
-        "--hostkey",
-        action="store_true",
-        help="also delete the SSH host key (clients see a new fingerprint)",
-    )
-    p.set_defaults(func=remove)
-    p = actions.add_parser("autostart", help="start the box at login or not")
-    p.add_argument("state", choices=("on", "off"))
-    p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
-    p.set_defaults(func=set_autostart)
-
-
-# --- box new ---------------------------------------------------------------
 
 
 def templates() -> dict:
@@ -142,78 +56,6 @@ def templates() -> dict:
         )
         found[name] = first.lstrip("# ").removeprefix(f"{name}:").strip()
     return found
-
-
-def list_templates(_args) -> None:
-    for name, description in templates().items():
-        info(f"{name:12} {description}")
-
-
-def new(args) -> None:
-    """Copies templates/common/ and the template over it, asks for the
-    settings (or takes the defaults without a terminal) and writes .env and
-    gitconfig. The template's defaults.env presets values of .env."""
-    box = Path(args.box_dir)
-    if box.exists():
-        raise Fail(f"{box} exists already", 2)
-    if not quadlet.UNIT_NAME.fullmatch(box.name):
-        raise Fail(f"box name '{box.name}': letters, digits, '.', '_' and '-' only", 2)
-    if args.template not in templates():
-        raise Fail(
-            f"no template '{args.template}' (there are: {', '.join(templates())})", 2
-        )
-    template = TEMPLATES / args.template
-    settings = {"REPO_URL": ""}
-    if (template / "defaults.env").is_file():
-        settings.update(read_env_file(template / "defaults.env"))
-    settings["SANDBOX_HOSTNAME"] = box.name
-    gname, gmail = "Coding Agent", "agent@example.invalid"
-    if interactive():
-        info(f"New box {box} from template {args.template}:")
-        settings["SANDBOX_HOSTNAME"] = ask(
-            f"Hostname of the sandbox, unique per host [{box.name}]", box.name
-        )
-        settings["REPO_URL"] = ask(
-            "Repository to clone, e.g. git@github.com:me/project.git (empty: none)"
-        )
-        gname = ask(f"Git name of the coding agent [{gname}]", gname)
-        gmail = ask(f"Git email of the coding agent [{gmail}]", gmail)
-    host = settings["SANDBOX_HOSTNAME"]
-    if not HOSTNAME.fullmatch(host):
-        raise Fail(
-            f"hostname '{host}': lowercase letters, digits and inner hyphens only", 2
-        )
-
-    box.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(TEMPLATES / "common", box)
-    shutil.copytree(
-        template, box, dirs_exist_ok=True, ignore=shutil.ignore_patterns("defaults.env")
-    )
-    lines, written = [], set()
-    for line in (box / ".env.example").read_text().splitlines(keepends=True):
-        key = line.split("=", 1)[0]
-        if "=" in line and not line.startswith("#") and key in settings:
-            lines.append(f"{key}={settings[key]}\n")
-            written.add(key)
-        else:
-            lines.append(line)
-    # Keys a template sets that templates/common/.env.example does not know.
-    for key, value in settings.items():
-        if key not in written:
-            lines.append(f"{key}={value}\n")
-    (box / ".env").write_text("".join(lines))
-    (box / ".env.example").unlink()
-    (box / "gitconfig.example").rename(box / "gitconfig")
-    run(["git", "config", "--file", str(box / "gitconfig"), "user.name", gname])
-    run(["git", "config", "--file", str(box / "gitconfig"), "user.email", gmail])
-    info(f"Created {box} from template {args.template} (SANDBOX_HOSTNAME={host}).")
-    info(
-        f"Next: add the project's tools to {box}/sandbox/Dockerfile, then: "
-        f"{PROG} box up {box}"
-    )
-
-
-# --- the box and its units -------------------------------------------------
 
 
 class Box:
@@ -279,8 +121,7 @@ class Box:
     def services(self) -> list:
         """Sidecars first, then the sandbox; systemd orders them anyway. Not
         the init container: the sandbox pulls it in (Wants=), and a failed
-        init must not make
-        the start fail."""
+        init must not make the start fail."""
         return [*self.sidecar_services(), quadlet.service(self.sandbox_unit)]
 
     def units(self, on: bool) -> dict:
@@ -486,29 +327,6 @@ def report_autostart(box: Box, on: bool) -> None:
         )
 
 
-# --- box up / down / autostart ---------------------------------------------
-
-
-def up(args) -> None:
-    quadlet.check_systemd()
-    box = Box(args.box_dir)
-    install_runsc()
-    write_runtime_wrapper(box)
-    write_authorized_keys(box.run / "authorized_keys")
-    clone_workspace(box)
-    build_images(box)
-    pull_sidecar_images(box)
-    check_ssh_access()
-    on = autostart.enabled_in(box.env_file)
-    quadlet.install(box.unit_dir, box.units(on))
-    quadlet.restart(box.services())
-    check_init(box)
-    check_runtime(box)
-    check_keep_id(box)
-    test_login(box)
-    report_autostart(box, on)
-
-
 def stop(box: Box) -> None:
     """Stops the box and removes its units and networks."""
     # The network units too: they stay "active (exited)" otherwise.
@@ -525,12 +343,6 @@ def stop(box: Box) -> None:
         f"agent-containers-{box.name}-services",
     ):
         succeeds(["podman", "network", "rm", network], env=host_env())
-
-
-def down(args) -> None:
-    box = Box(args.box_dir)
-    stop(box)
-    info(f"Box {box.name} stopped; its units are removed (volumes and workspace stay).")
 
 
 def hostkey_volume(box: Box) -> str:
@@ -551,69 +363,99 @@ def volumes(box: Box) -> list:
     return names
 
 
-def remove(args) -> None:
-    box = Box(args.box_dir)
-    # All questions first, so nothing is half done when one is declined.
-    delete_key = args.hostkey
-    if not args.yes:
-        if not interactive():
-            raise Fail("box remove deletes data; run it in a terminal or pass --yes", 2)
-        if not confirm(
-            f"Remove box {box.name}: containers, home (Orca's worktrees, "
-            "dotfiles, logins), sidecar volumes and image?"
-        ):
-            info("Nothing removed.")
-            return
-        # The host key is the box's identity for SSH clients; keeping it lets
-        # the box come back with a fresh home and the same fingerprint.
-        if not delete_key:
-            delete_key = confirm(
-                "Also delete its SSH host key? Clients will see a new fingerprint."
-            )
-    stop(box)
-    for volume in volumes(box):
-        succeeds(["podman", "volume", "rm", volume], env=host_env())
-    if delete_key:
-        succeeds(["podman", "volume", "rm", hostkey_volume(box)], env=host_env())
-    succeeds(["podman", "rmi", box.image], env=host_env())
-    shutil.rmtree(box.run, ignore_errors=True)
-    ok(
-        f"box {box.name} removed: units, containers, home and sidecar volumes, "
-        "image, run/" + ("; host key deleted" if delete_key else "; host key kept")
+# Volume=<box>/workspace:/workspace in a sandbox unit names its box directory.
+WORKSPACE_VOLUME = re.compile(r"^Volume=(\S+)/workspace:/workspace$", re.MULTILINE)
+
+
+def sandbox_unit_file(name: str) -> Path:
+    return quadlet.ROOT / name / f"{quadlet.PREFIX}{name}-sandbox.container"
+
+
+def sandbox_state(name: str) -> str:
+    """running, starting, restarting (after a failure), stopping, stopped,
+    failed, or down (no units: never up, or after down)."""
+    if not sandbox_unit_file(name).is_file():
+        return "down"
+    shown = quadlet.show(
+        quadlet.service(sandbox_unit_file(name).name),
+        "ActiveState",
+        "SubState",
+        "NRestarts",
     )
-    # The directory holds the coding agent's clone, which may have work that
-    # was never pushed; the host does not run git there to find out.
-    if interactive() and confirm(
-        f"Also delete {box.dir} (.env, gitconfig, sandbox/, sidecars/, "
-        "workspace/ with the coding agent's clone)?"
+    # A failing start cycles through activating, deactivating and
+    # auto-restart; the restart counter tells that apart from a first start
+    # or a deliberate stop.
+    if shown.get("SubState") == "auto-restart" or (
+        shown.get("ActiveState") in ("activating", "deactivating")
+        and shown.get("NRestarts", "0") != "0"
     ):
-        try:
-            shutil.rmtree(box.dir)
-        except OSError as e:
-            # Files root created in the container belong to a subuid.
-            raise Fail(
-                f"could not delete everything in {box.dir} ({e}); "
-                f"the rest: podman unshare rm -rf {box.dir}"
-            ) from e
-        ok(f"deleted {box.dir}")
-        if not delete_key:
-            info(
-                f"The host key stays in the volume {hostkey_volume(box)}: a new box "
-                f"named {box.name} takes it over; to delete it: "
-                f"podman volume rm {hostkey_volume(box)}"
+        return "restarting"
+    return {
+        "active": "running",
+        "activating": "starting",
+        "reloading": "starting",
+        "deactivating": "stopping",
+        "failed": "failed",
+    }.get(shown.get("ActiveState", ""), "stopped")
+
+
+def init_result(name: str) -> tuple:
+    """(result, when) of the init container's last run: success or failed,
+    and the local time; ("-", "") if it never ran. Read from the journal:
+    systemd forgets the result once it unloads the inactive unit."""
+    output = subprocess.run(
+        [
+            "journalctl",
+            "--user",
+            "-u",
+            f"{quadlet.PREFIX}{name}-init.service",
+            "-o",
+            "json",
+            "--output-fields=JOB_TYPE,JOB_RESULT",
+            "--no-pager",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
+    ).stdout
+    last = None
+    for line in output.splitlines():
+        entry = json.loads(line)
+        if entry.get("JOB_TYPE") == "start" and "JOB_RESULT" in entry:
+            last = entry
+    if last is None:
+        return ("-", "")
+    result = "success" if last["JOB_RESULT"] == "done" else "failed"
+    seconds = int(last.get("__REALTIME_TIMESTAMP", "0")) // 1_000_000
+    return (result, time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime(seconds)))
+
+
+def discover() -> dict:
+    """Box name -> box directory (or None if unknown): every box with units
+    on this host, plus every directory with an .env under [boxes] dir of the
+    host configuration (boxes after down or before their first up)."""
+    found = {}
+    if quadlet.ROOT.is_dir():
+        for unit_dir in sorted(quadlet.ROOT.iterdir()):
+            if not unit_dir.is_dir() or unit_dir.name == "jump":
+                continue
+            unit = sandbox_unit_file(unit_dir.name)
+            match = (
+                WORKSPACE_VOLUME.search(unit.read_text()) if unit.is_file() else None
             )
-    else:
-        info(f"{box.dir} stays; {PROG} box up {box.dir} starts the box again.")
+            found[unit_dir.name] = Path(match.group(1)) if match else None
+    boxes = config.boxes_dir()
+    if boxes is not None and boxes.is_dir():
+        for directory in sorted(boxes.iterdir()):
+            if (directory / ".env").is_file():
+                found.setdefault(directory.name, directory)
+    return found
 
 
-def set_autostart(args) -> None:
-    quadlet.check_systemd()
-    box = Box(args.box_dir)
-    if not (box.unit_dir / box.sandbox_unit).is_file():
-        raise Fail(f"box {box.name} has no units yet; run: {PROG} box up {box.dir}")
-    on = args.state == "on"
-    # A unit change takes effect without a restart: daemon-reload only
-    # rewires what starts at login.
-    quadlet.install(box.unit_dir, box.units(on))
-    autostart.record(box.env_file, on, f"{PROG} box autostart")
-    report_autostart(box, on)
+def short_path(path: Path | None) -> str:
+    if path is None:
+        return "?"
+    home = str(Path.home())
+    text = str(path)
+    return "~" + text[len(home) :] if text.startswith(home + "/") else text

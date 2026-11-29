@@ -10,6 +10,11 @@ arguments:
 
   [build.sandbox]              # every sandbox image on this host
 
+and where this host's boxes live, for `box list`:
+
+  [boxes]
+  dir = "~/dev/boxes"
+
 The bases are shared by all boxes on a host, so their arguments belong to
 the host, never to a box. VERSION is not settable: the tag in a box's FROM
 line is its only source. A Dockerfile uses an argument only if it declares
@@ -70,3 +75,13 @@ def base_build_args(distro: str, version: str) -> dict:
 def sandbox_build_args() -> dict:
     """Arguments for every sandbox image on this host."""
     return _arguments(load().get("build", {}).get("sandbox", {}), "build.sandbox")
+
+
+def boxes_dir() -> Path | None:
+    """[boxes] dir: the directory whose subdirectories are boxes."""
+    value = load().get("boxes", {}).get("dir")
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise Fail(f"{PATH}: [boxes] dir: use a string", 2)
+    return Path(value).expanduser()

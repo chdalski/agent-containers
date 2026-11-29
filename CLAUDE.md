@@ -27,6 +27,7 @@ SSH; check it before trying an alternative).
 ./agent-containers box templates             # list the templates
 ./agent-containers box up|down [BOX_DIR]     # a box: sidecars and init, then the sandbox
 ./agent-containers box|jump remove [--yes] [--hostkey]   # down, then delete home, image, run/
+./agent-containers box status [BOX_DIR] | box list      # read-only state of one box / all boxes
 ./agent-containers jump autostart on|off     # start at login (systemd)
 ./agent-containers box autostart on|off [BOX_DIR]
 experiments/sidecar-network.sh BOX_DIR       # reachability gVisor container <-> sidecar
@@ -56,10 +57,13 @@ and `journalctl --user -u …` show the units. A throwaway box comes from
 
 - `agent-containers` — the command line; Python 3.11+, standard library
   only, so it runs from the clone without installing anything
-- `cli/` — one module per command group (`box.py`, `jump.py`), shared
-  helpers in `quadlet.py` (render, install, start units), `config.py`
-  (the host's `~/.config/agent-containers/config.toml`), `autostart.py`,
-  `common.py`, `ssh.py`
+- `cli/` — the command line, laid out like its commands:
+  `cli/commands/<command>/<subcommand>.py` (e.g. `commands/box/up.py`),
+  code a command's subcommands share in `commands/<command>/_<command>.py`,
+  a command without subcommands as `commands/<command>.py`; helpers used by
+  several commands directly in `cli/`: `quadlet.py` (render, install, start
+  units), `config.py` (the host's `~/.config/agent-containers/config.toml`),
+  `autostart.py`, `common.py`, `ssh.py`
 - `platform/` — used directly by every box, never copied; see
   `platform/README.md` for the contract of `agent-containers-base`
   - `base/` — `common/` files and one folder per base distribution (`ubuntu/`);

@@ -101,6 +101,8 @@ $EDITOR sandbox/Dockerfile               # the project's tools
 agent-containers box up                      # BOX_DIR defaults to the current directory
 agent-containers box down                    # stops the box; volumes and workspace stay
 agent-containers box remove                  # down, then delete volumes, image, run/ (asks)
+agent-containers box status                  # state of the box: sandbox, init, sidecars, image, autostart
+agent-containers box list                    # all boxes of this host, one line each
 ```
 
 `box new` copies `templates/common/` (`.env`, `gitconfig`) and the chosen
@@ -159,6 +161,9 @@ APT_MIRROR = "http://ftp.fau.de/ubuntu"
 [build.base."ubuntu-24.04"]      # one base tag; overrides the table above
 
 [build.sandbox]                  # every sandbox image on this host
+
+[boxes]
+dir = "~/dev/boxes"              # where this host's boxes live, for box list
 ```
 
 - The bases are shared by all boxes of a host, so their arguments belong
@@ -301,6 +306,15 @@ Host <box>-<host>
 
 `box down` stops the services, removes the units and the box's networks.
 Volumes and the workspace stay; `box up` brings the box back as it was.
+
+`box status` and `box list` only read. `box list` shows every box with
+units on this host (each that had a `box up`), and with `[boxes] dir` in the
+host configuration also those after `box down` or before their first `up`.
+Its STATE is the sandbox's: running, starting, restarting (systemd retries
+after a failure), stopping, stopped, failed, or down (no units). INIT is the
+init container's last run, from the journal. `box status` adds when each
+part started, the image's build time, and the next step for a box that is
+not running, e.g. the `journalctl` command for its logs.
 
 `box remove` does the same and then deletes the box's home, the volumes its
 sidecars name, its image and `run/`. It asks first, default no; without a

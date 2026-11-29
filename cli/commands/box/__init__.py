@@ -1,0 +1,92 @@
+"""agent-containers box: a sandbox (gVisor) and its sidecars (crun),
+with rootless Podman and systemd (Quadlet).
+
+  box new BOX_DIR [--template NAME]
+                       create a box from templates/ (default: minimal), asking
+                       for its settings
+  box templates        list the templates
+  box up [BOX_DIR]     clone, build, start, test the SSH login
+  box down [BOX_DIR]   stop and remove its units (volumes and workspace stay)
+  box remove [BOX_DIR] [--yes] [--hostkey]
+                       down, then delete its home, volumes, image and run/;
+                       asks about the host key (default: keep) and the directory
+  box autostart on|off [BOX_DIR]
+                       start the box at login or not
+  box status [BOX_DIR] the state of one box: units, init, image, autostart
+  box list             the boxes of this host, one line each
+
+BOX_DIR defaults to the current directory. A box is a directory outside
+this repository:
+  sandbox/     the sandbox image: Dockerfile (FROM agent-containers-base:
+               <distro>-<version> + project tools), home/, home-setup.d/
+  .env         SANDBOX_HOSTNAME, REPO_URL, SIDECARS, AUTOSTART
+               (see templates/common/.env.example)
+  gitconfig    the coding agent's Git identity, mounted as /etc/gitconfig
+  sidecars/    one folder per sidecar with <name>.container, chosen by SIDECARS
+  workspace/   the coding agent's clone (created here)
+  run/         generated files (created here)
+Its directory name is the box name. Units, containers, images, volumes and
+networks are named agent-containers-<box>-..., so boxes do not collide.
+
+Each box is a set of Quadlet units in
+~/.config/containers/systemd/agent-containers/<box>/, rendered from
+platform/box/: the sandbox (sandbox.container), its init container, its
+networks, and its sidecars. The sandbox and the init container get gVisor
+through --runtime; the sidecars run with the normal runtime (crun).
+"""
+
+from . import autostart, down, new, remove, status, templates, up
+from . import list as list_
+
+
+def register(commands) -> None:
+    parser = commands.add_parser(
+        "box",
+        help="create, start and stop boxes",
+        description=__doc__.split("\n\n", 1)[0],
+    )
+    actions = parser.add_subparsers(dest="action", required=True, metavar="ACTION")
+    new_parser = actions.add_parser("new", help="create a box from a template (asks)")
+    new_parser.add_argument("box_dir", metavar="BOX_DIR")
+    new_parser.add_argument(
+        "--template",
+        default="minimal",
+        metavar="NAME",
+        help="a folder in templates/ (default: minimal; see: box templates)",
+    )
+    new_parser.set_defaults(func=new.new)
+    actions.add_parser("templates", help="list the templates").set_defaults(
+        func=templates.list_templates
+    )
+    for name, func, text in (
+        ("up", up.up, "clone, build, start, test the SSH login"),
+        ("down", down.down, "stop and remove its units (volumes and workspace stay)"),
+    ):
+        p = actions.add_parser(name, help=text)
+        p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
+        p.set_defaults(func=func)
+    p = actions.add_parser(
+        "remove", help="down, then delete its volumes, image and run/ (asks)"
+    )
+    p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
+    p.add_argument(
+        "--yes",
+        action="store_true",
+        help="do not ask (the host key and the directory stay)",
+    )
+    p.add_argument(
+        "--hostkey",
+        action="store_true",
+        help="also delete the SSH host key (clients see a new fingerprint)",
+    )
+    p.set_defaults(func=remove.remove)
+    p = actions.add_parser("status", help="the state of one box (read-only)")
+    p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
+    p.set_defaults(func=status.box_status)
+    actions.add_parser("list", help="the boxes of this host").set_defaults(
+        func=list_.list_boxes
+    )
+    p = actions.add_parser("autostart", help="start the box at login or not")
+    p.add_argument("state", choices=("on", "off"))
+    p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
+    p.set_defaults(func=autostart.set_autostart)

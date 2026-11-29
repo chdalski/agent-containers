@@ -1,0 +1,38 @@
+"""agent-containers box up."""
+
+from ... import autostart, quadlet
+from ...ssh import write_authorized_keys
+from ._box import (
+    Box,
+    build_images,
+    check_init,
+    check_keep_id,
+    check_runtime,
+    check_ssh_access,
+    clone_workspace,
+    install_runsc,
+    pull_sidecar_images,
+    report_autostart,
+    test_login,
+    write_runtime_wrapper,
+)
+
+
+def up(args) -> None:
+    quadlet.check_systemd()
+    box = Box(args.box_dir)
+    install_runsc()
+    write_runtime_wrapper(box)
+    write_authorized_keys(box.run / "authorized_keys")
+    clone_workspace(box)
+    build_images(box)
+    pull_sidecar_images(box)
+    check_ssh_access()
+    on = autostart.enabled_in(box.env_file)
+    quadlet.install(box.unit_dir, box.units(on))
+    quadlet.restart(box.services())
+    check_init(box)
+    check_runtime(box)
+    check_keep_id(box)
+    test_login(box)
+    report_autostart(box, on)

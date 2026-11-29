@@ -136,3 +136,16 @@ def result_of(service: str) -> str:
         text=True,
         check=False,
     ).stdout.strip()
+
+
+def show(service: str, *properties: str) -> dict:
+    """systemd properties of a service (e.g. ActiveState), as strings; a
+    service systemd does not know reports ActiveState=inactive."""
+    output = subprocess.run(
+        ["systemctl", "--user", "show", service, *[f"-p{p}" for p in properties]],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
+    ).stdout
+    return dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
