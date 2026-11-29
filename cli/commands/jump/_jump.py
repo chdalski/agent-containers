@@ -106,6 +106,33 @@ def published_port() -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
+def login_result(published: str) -> tuple[str, str]:
+    """One login attempt: ("ok", "") when the key login works and the
+    session is refused (nologin), ("shell", "") when a command ran, else
+    ("failed", ssh's output)."""
+    _, port, host = local_endpoint(published)
+    result = subprocess.run(
+        [
+            "ssh",
+            "-n",
+            *client_options(RUN / "known_hosts"),
+            "-p",
+            port,
+            f"jump@{host}",
+            "true",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
+    )
+    if result.returncode == 0:
+        return ("shell", "")
+    if "account is not available" in result.stdout:
+        return ("ok", "")
+    return ("failed", result.stdout.strip())
+
+
 def test_login() -> None:
     """A session must be refused (nologin); the key login itself must work."""
     published = published_port()
@@ -115,25 +142,10 @@ def test_login() -> None:
     where = f"{bind}:{port}" + (f" (login tested via {host})" if host != bind else "")
     out = ""
     for _ in range(20):
-        result = subprocess.run(
-            [
-                "ssh",
-                "-n",
-                *client_options(RUN / "known_hosts"),
-                "-p",
-                port,
-                f"jump@{host}",
-                "true",
-            ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            check=False,
-        )
-        out = result.stdout.strip()
-        if result.returncode == 0:
+        result, out = login_result(published)
+        if result == "shell":
             raise Fail("jump host ran a command; it must refuse sessions")
-        if "account is not available" in out:
+        if result == "ok":
             ok(f"jump host listening on {where}, key login works, no shell")
             return
         time.sleep(1)

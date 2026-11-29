@@ -28,6 +28,7 @@ SSH; check it before trying an alternative).
 ./agent-containers box up|down [BOX_DIR]     # a box: sidecars and init, then the sandbox
 ./agent-containers box|jump remove [--yes] [--hostkey]   # down, then delete home, image, run/
 ./agent-containers box status [BOX_DIR] | box list      # read-only state of one box / all boxes
+./agent-containers doctor [BOX_DIR] [--quick]           # read-only check of host, jump host, boxes
 ./agent-containers jump autostart on|off     # start at login (systemd)
 ./agent-containers box autostart on|off [BOX_DIR]
 experiments/sidecar-network.sh BOX_DIR       # reachability gVisor container <-> sidecar
@@ -57,10 +58,12 @@ and `journalctl --user -u …` show the units. A throwaway box comes from
 
 - `agent-containers` — the command line; Python 3.11+, standard library
   only, so it runs from the clone without installing anything
-- `cli/` — the command line, laid out like its commands:
-  `cli/commands/<command>/<subcommand>.py` (e.g. `commands/box/up.py`),
-  code a command's subcommands share in `commands/<command>/_<command>.py`,
-  a command without subcommands as `commands/<command>.py`; helpers used by
+- `cli/` — the command line, laid out like its commands: every command is a
+  package `cli/commands/<command>/` whose `__init__.py` registers it; in it,
+  a module without a leading underscore is a subcommand
+  (`commands/box/up.py` is `box up`), one with an underscore is internal
+  code (`commands/box/_box.py`, `commands/doctor/_host.py`). A command
+  without subcommands (`doctor`) has only `_` modules. Helpers used by
   several commands directly in `cli/`: `quadlet.py` (render, install, start
   units), `config.py` (the host's `~/.config/agent-containers/config.toml`),
   `autostart.py`, `common.py`, `ssh.py`

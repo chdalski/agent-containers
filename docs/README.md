@@ -103,6 +103,7 @@ agent-containers box down                    # stops the box; volumes and worksp
 agent-containers box remove                  # down, then delete volumes, image, run/ (asks)
 agent-containers box status                  # state of the box: sandbox, init, sidecars, image, autostart
 agent-containers box list                    # all boxes of this host, one line each
+agent-containers doctor                      # check host, jump host and boxes; next step per problem
 ```
 
 `box new` copies `templates/common/` (`.env`, `gitconfig`) and the chosen
@@ -315,6 +316,19 @@ after a failure), stopping, stopped, failed, or down (no units). INIT is the
 init container's last run, from the journal. `box status` adds when each
 part started, the image's build time, and the next step for a box that is
 not running, e.g. the `journalctl` command for its logs.
+
+`doctor` checks whether things work, from the bottom up: the host (tools,
+Podman and Quadlet, the systemd user manager, subuid/subgid ranges, gVisor,
+the host configuration, a key in the ssh-agent), the jump host (with a key
+login), access from the network when the jump host listens on 0.0.0.0
+(avahi-daemon, nss-mdns, the host's `.local` name), every box (running,
+gVisor, keep-id, init, sidecars, a login through the jump host), autostart
+of boxes without the jump host, and leftovers: volumes and images of no
+known box, untagged images, build containers. Each problem comes with the
+next step. It only reads: it never builds, starts, deletes or asks for
+root, so the firewall stays unchecked (it names the command to check it).
+It exits with 1 if a line is marked ✗. `doctor BOX_DIR` checks the host,
+the jump host and that box; `--quick` skips the logins.
 
 `box remove` does the same and then deletes the box's home, the volumes its
 sidecars name, its image and `run/`. It asks first, default no; without a

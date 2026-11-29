@@ -1,8 +1,9 @@
-"""The commands of agent-containers, one module or package each, as typed:
-a command with subcommands is a package (one module per subcommand, shared
-code in _<command>.py), a command without is a module."""
+"""The commands of agent-containers, one package each. In a command's
+package, a module without a leading underscore is a subcommand (box/up.py
+is `box up`); one with an underscore is internal code (box/_box.py,
+doctor/_host.py). __init__.py registers the command."""
 
-from . import box, jump
+from . import box, doctor, jump
 
 # In the order `agent-containers -h` lists them.
-COMMANDS = (jump, box)
+COMMANDS = (jump, box, doctor)

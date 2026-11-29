@@ -1,0 +1,97 @@
+"""Boxes: each box's state and checks, and autostart without the jump host."""
+
+from ... import quadlet
+from ...common import PROG, Fail
+from ..box import _box
+from ..jump import _jump as jump_host
+from ._report import ERROR, NOTE, OK, WARN, Report
+
+
+def check_box(report: Report, name: str, directory, published: str, quick: bool):
+    """One box; returns its Box, or None if its directory is unusable."""
+    if directory is None:
+        report.line(
+            WARN,
+            f"{name}: units without a known box directory",
+            f"{PROG} box up BOX_DIR, or {PROG} box remove BOX_DIR",
+        )
+        return None
+    try:
+        box = _box.Box(str(directory))
+    except Fail as e:
+        report.line(ERROR, f"{name}: {e}")
+        return None
+    state = _box.sandbox_state(name)
+    service = quadlet.service(box.sandbox_unit)
+    if state == "down":
+        report.line(NOTE, f"{name}: down (no units)", f"{PROG} box up {box.dir}")
+        return box
+    if state in ("stopped", "stopping", "starting"):
+        report.line(NOTE, f"{name}: {state}", f"{PROG} box up {box.dir}")
+        return box
+    if state in ("failed", "restarting"):
+        report.line(
+            ERROR,
+            f"{name}: {state}",
+            f"why: journalctl --user -u {service} -n 50; then {PROG} box up {box.dir}",
+        )
+        return box
+    problems = []
+    if _box.sandbox_runtime(box) != str(box.runtime):
+        problems.append("not on gVisor")
+    if _box.workspace_owner(box) != "1000":
+        problems.append("keep-id not in effect")
+    if problems:
+        report.line(
+            ERROR,
+            f"{name}: running, but {', '.join(problems)}",
+            f"{PROG} box up {box.dir}",
+        )
+        return box
+    parts = ["running", "gVisor", "keep-id"]
+    result, _ = _box.init_result(name)
+    init_hint = ""
+    if result == "success":
+        parts.append("init ok")
+    else:
+        parts.append("init failed")
+        init_hint = (
+            f"init log: journalctl --user -u {quadlet.service(box.init_unit)} -n 50"
+        )
+    for sidecar, (unit, _) in box.sidecars.items():
+        active = quadlet.show(quadlet.service(unit), "ActiveState").get("ActiveState")
+        if active != "active":
+            problems.append(f"sidecar {sidecar} {active}")
+    if not quick and published:
+        if _box.login_works(box, published, quiet=True):
+            parts.append("login ok")
+        else:
+            problems.append("SSH login through the jump host fails")
+    elif not quick:
+        parts.append("login not tested (jump host not running)")
+    if problems:
+        report.line(
+            ERROR,
+            f"{name}: {', '.join(parts)}; but {', '.join(problems)}",
+            f"details: {PROG} box status {box.dir}",
+        )
+    elif init_hint:
+        report.line(WARN, f"{name}: {', '.join(parts)}", init_hint)
+    else:
+        report.line(OK, f"{name}: {', '.join(parts)}")
+    return box
+
+
+def check_autostart(report: Report, boxes: list) -> None:
+    starting = [
+        box.name
+        for box in boxes
+        if quadlet.has_autostart(box.unit_dir / box.sandbox_unit)
+    ]
+    if starting and not jump_host.has_autostart():
+        report.line(
+            WARN,
+            f"autostart is on for {', '.join(starting)}, but not for the jump host: "
+            "SSH clients cannot reach them after login until it runs",
+            f"{PROG} jump autostart on",
+        )

@@ -260,12 +260,28 @@ def check_init(box: Box) -> None:
         )
 
 
-def check_runtime(box: Box) -> None:
-    runtime = run(
+def sandbox_runtime(box: Box) -> str:
+    """The OCI runtime the running sandbox uses; empty if it does not run."""
+    return run(
         ["podman", "inspect", box.container, "--format", "{{.OCIRuntime}}"],
         env=host_env(),
         capture=True,
+        check=False,
     ).strip()
+
+
+def workspace_owner(box: Box) -> str:
+    """The uid that owns the workspace inside the running sandbox."""
+    return run(
+        ["podman", "exec", box.container, "stat", "-c", "%u", WORKSPACE],
+        env=host_env(),
+        capture=True,
+        check=False,
+    ).strip()
+
+
+def check_runtime(box: Box) -> None:
+    runtime = sandbox_runtime(box)
     if runtime != str(box.runtime):
         raise Fail(f"the sandbox runs on '{runtime}', not on gVisor ({box.runtime})")
     ok("sandbox runs on gVisor (runsc)")
@@ -274,17 +290,38 @@ def check_runtime(box: Box) -> None:
 def check_keep_id(box: Box) -> None:
     """podman inspect reports UsernsMode "private" even with keep-id; check
     the effect: the host-owned workspace must belong to uid 1000 inside."""
-    owner = run(
-        ["podman", "exec", box.container, "stat", "-c", "%u", WORKSPACE],
-        env=host_env(),
-        capture=True,
-        check=False,
-    ).strip()
+    owner = workspace_owner(box)
     if owner != "1000":
         raise Fail(
             f"keep-id not in effect ({WORKSPACE} owned by uid '{owner}', not 1000)"
         )
     ok("keep-id in effect (workspace belongs to the container user)")
+
+
+def login_works(box: Box, published: str, quiet: bool = False) -> bool:
+    """One login through the jump host at `published` (podman port output),
+    the way an SSH client does with ProxyJump."""
+    _, jport, jhost = local_endpoint(published)
+    opts = client_options(box.run / "known_hosts")
+    proxy = shlex.join(["ssh", *opts, "-W", "%h:%p", "-p", jport, f"jump@{jhost}"])
+    output = subprocess.DEVNULL if quiet else None
+    return (
+        subprocess.run(
+            [
+                "ssh",
+                "-n",
+                *opts,
+                "-o",
+                f"ProxyCommand={proxy}",
+                f"{BOX_USER}@{box.hostname}",
+                "dmesg | head -1; hostname",
+            ],
+            stdout=output,
+            stderr=output,
+            check=False,
+        ).returncode
+        == 0
+    )
 
 
 def test_login(box: Box) -> None:
@@ -296,25 +333,9 @@ def test_login(box: Box) -> None:
         raise Fail(f"jump host not running ({PROG} jump up)")
     jbind, jport, jhost = local_endpoint(published)
     name = box.hostname
-    opts = client_options(box.run / "known_hosts")
-    proxy = shlex.join(["ssh", *opts, "-W", "%h:%p", "-p", jport, f"jump@{jhost}"])
     info(f"Testing: ssh -J jump@{jhost}:{jport} {BOX_USER}@{name}")
     for _ in range(20):
-        if (
-            subprocess.run(
-                [
-                    "ssh",
-                    "-n",
-                    *opts,
-                    "-o",
-                    f"ProxyCommand={proxy}",
-                    f"{BOX_USER}@{name}",
-                    "dmesg | head -1; hostname",
-                ],
-                check=False,
-            ).returncode
-            == 0
-        ):
+        if login_works(box, published):
             ok(
                 f"box {box.name}: SSH login through the jump host works (tested via {jhost}:{jport})"
             )

@@ -1,0 +1,67 @@
+"""Leftovers: volumes, images and build containers no known box uses."""
+
+from ... import quadlet
+from ..box import _box
+from ..jump import _jump as jump_host
+from ._report import NOTE, OK, WARN, Report, names
+
+
+def check_leftovers(report: Report, boxes: list, others: list) -> None:
+    """Volumes and images with the prefix that no known box uses. Boxes
+    after down are known only through [boxes] dir, so name that too.
+    `others` are boxes with units but no usable directory: their volumes
+    are not reported, as their names cannot be read from their units."""
+    report.section("Leftovers")
+    known_volumes = {jump_host.HOSTKEYS}
+    known_images = {jump_host.IMAGE}
+    for box in boxes:
+        known_volumes.update(_box.volumes(box) + [_box.hostkey_volume(box)])
+        known_images.add(box.image)
+    prefixes = tuple(f"{quadlet.PREFIX}{name}-" for name in others)
+    volumes = [
+        v
+        for v in names(["podman", "volume", "ls", "--format", "{{.Name}}"])
+        if v.startswith(quadlet.PREFIX)
+        and v not in known_volumes
+        and not (prefixes and v.startswith(prefixes))
+    ]
+    images = [
+        i.removesuffix(":latest")
+        for i in names(["podman", "images", "--format", "{{.Repository}}:{{.Tag}}"])
+        if i.startswith(f"localhost/{quadlet.PREFIX}")
+        and not i.startswith("localhost/agent-containers-base:")
+        and i.removesuffix(":latest") not in known_images
+    ]
+    dangling = names(["podman", "images", "--filter", "dangling=true", "--quiet"])
+    external = [
+        line
+        for line in names(
+            ["podman", "ps", "--all", "--external", "--format", "{{.Status}}"]
+        )
+        if line.lower().startswith("storage")
+    ]
+    if volumes:
+        report.line(
+            WARN,
+            f"volumes of no known box: {', '.join(volumes)}",
+            "a box after down is known only with [boxes] dir in the host configuration; "
+            "if its box is gone: podman volume rm NAME (deletes its data)",
+        )
+    if images:
+        report.line(
+            WARN, f"images of no known box: {', '.join(images)}", "podman rmi NAME"
+        )
+    if dangling:
+        report.line(
+            NOTE,
+            f"{len(dangling)} untagged images from earlier builds",
+            "podman image prune (removes only untagged images)",
+        )
+    if external:
+        report.line(
+            NOTE,
+            f"{len(external)} leftover build containers",
+            "list: podman ps --all --external; remove one: podman rm -f ID",
+        )
+    if not (volumes or images or dangling or external):
+        report.line(OK, "none")
