@@ -43,7 +43,8 @@ design in [docs/security/secrets.md](../../../docs/security/secrets.md).
    on.
 4. `agent-containers box up BOX_DIR`.
 
-`gh` and `glab` come from the box's own `sandbox/Dockerfile`. GitHub's MCP
+`gh` and `glab` come with `claude-dev`; other boxes install them in their
+`sandbox/Dockerfile`. GitHub's MCP
 server for Claude Code in the sandbox, without a header:
 `claude mcp add --transport http github https://api.githubcopilot.com/mcp/`.
 GitLab's (`https://gitlab.com/api/v4/mcp`) answers only once it is turned

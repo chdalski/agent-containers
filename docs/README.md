@@ -116,7 +116,7 @@ defaults. Edit both files later as needed.
 |---|---|
 | `minimal` | Ubuntu 26.04 with common command-line tools |
 | `postgres` | `minimal` plus a Postgres sidecar (`SIDECARS=postgres`), the example of a test service |
-| `claude-dev` | Claude Code (in the home of `box-user`, where it updates itself; user settings with auto mode and no auto memory), fish with starship in terminals, mise for project tools (in the home volume, so they survive rebuilds), and a C toolchain (`build-essential`, `pkg-config`) with which tools and libraries build without root |
+| `claude-dev` | Claude Code (in the home of `box-user`, where it updates itself; user settings with auto mode and no auto memory), fish with starship in terminals, mise for project tools (in the home volume, so they survive rebuilds), a C toolchain (`build-essential`, `pkg-config`) with which tools and libraries build without root, `gh` and `glab`, and the libraries for headless Electron apps under `xvfb` (e.g. VS Code extension tests) |
 
 A template is a folder in `templates/box/` with the same layout as a box:
 `sandbox/` with the `Dockerfile` (its first comment line is the description

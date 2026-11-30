@@ -1,4 +1,5 @@
-# claude-dev: Claude Code, fish with starship in terminals, mise for project tools.
+# claude-dev: Claude Code, fish with starship in terminals, mise for project tools,
+# gh and glab, and libraries for headless Electron apps (xvfb).
 #
 # The sandbox image of this box. It is yours: add what the project
 # needs. The platform (sshd, user box-user with uid 1000, entrypoint,
@@ -67,3 +68,20 @@ RUN printf '%s\n' '' \
        '  export AC_FISH=1' \
        '  exec fish' \
        'fi' >> /etc/bash.bashrc
+
+# Libraries for Electron apps run headless under xvfb, e.g. the integration
+# tests of VS Code extensions. System libraries need root, so they belong
+# here; a project's own tools come from its repository (mise.toml).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       xvfb libgtk-3-0t64 libgbm1 libnss3 libatk-bridge2.0-0t64 libdrm2 \
+       libxkbcommon0 libatspi2.0-0t64 libxcomposite1 libxdamage1 libxfixes3 \
+       libxrandr2 libcups2t64 libpango-1.0-0 libcairo2 libdbus-1-3 \
+       libasound2t64 \
+    && rm -rf /var/lib/apt/lists/*
+
+# gh and glab, the GitHub and GitLab CLIs. Their tokens come from the box's
+# egress proxy (egress.toml), not from the sandbox.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gh glab \
+    && rm -rf /var/lib/apt/lists/*
