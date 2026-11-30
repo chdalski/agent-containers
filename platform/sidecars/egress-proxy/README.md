@@ -9,12 +9,17 @@ design in [docs/security/secrets.md](../../../docs/security/secrets.md).
 ## Turning it on
 
 1. **Tokens,** one per hoster, into the host's Secret Service, `KEY`
-   being `github` or `gitlab`:
+   being `github` or `gitlab` and `NAME` the box's name (its directory's),
+   or the name `tokens` in `egress.toml` gives:
 
    ```sh
-   secret-tool store --label="agent-containers BOX KEY" \
-     service agent-containers box BOX key KEY
+   secret-tool store --label="agent-containers NAME KEY" \
+     service agent-containers box NAME key KEY
    ```
+
+   With `tokens`, the boxes of one project on several hosts find the same
+   entry, e.g. in a KeePassXC database that both hosts use; each host
+   still needs it in its own Secret Service.
 
    - GitHub: a fine-grained personal access token for the box's
      repositories (Contents read and write, Metadata read; more for
@@ -27,6 +32,9 @@ design in [docs/security/secrets.md](../../../docs/security/secrets.md).
 2. **`BOX_DIR/egress.toml`,** one table per hoster:
 
    ```toml
+   tokens = "myproject"         # optional: the NAME above; default: the
+                                # box's name
+
    [github]
    repos = ["owner/repo"]       # git gets the token for these only
    api = true                   # the token for the API and the MCP server
@@ -57,7 +65,7 @@ on for a group.
 | `run/egress-proxy/ca/` | A CA valid only for the hosters' names (name constraints): `github.com` (with its subdomains) and `api.githubcopilot.com`, the GitLab host. Made again when the names change. The key stays here; only the proxy mounts it. |
 | `run/egress-proxy/Caddyfile` | `Caddyfile` next to this file plus one part per hoster (`github.caddy`, `gitlab.caddy`): the token for git only on the paths of `repos`; anything else (public clones, downloads, web pages) passes without it. With `api`, the token for every API request (`api.github.com` and GitHub's MCP server; GitLab's `/api/v4/` and `/api/graphql`); without, none, and the sandbox's own token headers are removed. |
 | `run/egress-proxy/environment` | `NODE_EXTRA_CA_CERTS`; with `api` placeholders `GH_TOKEN`, `GITLAB_TOKEN` (the CLIs need some token to run; the proxy replaces it), `GITLAB_HOST` for a self-managed GitLab; `insteadOf` from `git@<host>:` to `https://<host>/` as `GIT_CONFIG_*` variables, so the box's gitconfig stays as it is |
-| Podman secrets `agent-containers-BOX-KEY` | References to the Secret Service entries through `platform/host/secret-service-driver.sh`, which `box up` installs to `~/.local/share/agent-containers/`: a secret names its driver by path and needs that path to be deleted again. No value on disk. |
+| Podman secrets `agent-containers-BOX-KEY` | References to the Secret Service entries through `platform/host/secret-service-driver.sh`, which `box up` installs to `~/.local/share/agent-containers/`: a secret names its driver by path and needs that path to be deleted again. No value on disk. Those of hosters `egress.toml` no longer names are deleted after the restart. |
 | Units | `egress-proxy.container` next to this file as a sidecar of the box; the sandbox mounts the CA's certificate and the environment file, and its entrypoint trusts the one and adds the other to `/etc/environment` (pam_env). |
 
 `box remove` deletes the Podman secrets and `run/`; the tokens stay in the

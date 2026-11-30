@@ -16,7 +16,7 @@ from ._box import (
     test_login,
     write_runtime_wrapper,
 )
-from ._egress import check_forward_agent
+from ._egress import check_forward_agent, remove_unused_secrets
 
 
 def up(args) -> None:
@@ -35,6 +35,7 @@ def up(args) -> None:
     on = autostart.enabled_in(box.env_file)
     quadlet.install(box.unit_dir, box.units(on))
     quadlet.restart(box.services())
+    remove_unused_secrets(box.name, box.egress)
     check_init(box)
     check_runtime(box)
     check_keep_id(box)

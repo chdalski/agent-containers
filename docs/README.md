@@ -198,6 +198,7 @@ agent-containers box autostart on [BOX_DIR]  # or off
   starts at login.
 - **`off`** removes the section and writes `AUTOSTART=no`.
 - `box up` and `jump up` write the units with the `AUTOSTART` of the `.env`.
+  Before a box's first `box up`, `box autostart` only writes the `.env`.
 - When you log out, systemd stops the units again.
 - SSH clients reach a box only through the jump host, so a box on autostart
   warns if the jump host is not. Access through Podman works without it.

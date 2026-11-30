@@ -48,6 +48,21 @@ def test_gitlab_host_defaults_and_can_be_set(make_box):
     assert gitlab.host == "git.example.test"
 
 
+def test_tokens_are_found_by_the_box_name_by_default(make_box):
+    [github] = load(make_box, GITHUB).hosters
+    assert github.attributes == [
+        "service", "agent-containers", "box", "demo", "key", "github",
+    ]  # fmt: skip
+
+
+def test_tokens_can_be_named_for_boxes_on_several_hosts(make_box):
+    egress = load(make_box, 'tokens = "project"\n' + BOTH, "project-laptop")
+    for h in egress.hosters:
+        assert h.attributes[3] == "project"
+        # The Podman secret stays the box's own.
+        assert h.secret == f"agent-containers-project-laptop-{h.key}"
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -60,6 +75,8 @@ def test_gitlab_host_defaults_and_can_be_set(make_box):
         "[github]\nrepos = ['a/b']\napi = 'yes'\n",
         "[gitlab]\nhost = 'not a host'\nrepos = ['g/p']\n",
         "[github\n",  # no TOML
+        "tokens = 'two words'\n[github]\nrepos = ['a/b']\n",
+        "tokens = 1\n[github]\nrepos = ['a/b']\n",
     ],
 )
 def test_invalid_files_fail(make_box, text):
@@ -204,3 +221,21 @@ def test_the_ca_is_made_once_and_again_when_the_names_change(make_box):
     ).stdout  # fmt: skip
     for name in ("github.com", "api.githubcopilot.com", "gitlab.com"):
         assert f"DNS:{name}" in shown
+
+
+def test_box_up_removes_the_secrets_of_hosters_no_longer_named(make_box, monkeypatch):
+    existing = {"agent-containers-demo-github", "agent-containers-demo-gitlab"}
+    removed = []
+
+    def succeeds(cmd, env=None):
+        name = cmd[-1]
+        if cmd[2] == "rm":
+            removed.append(name)
+        return name in existing
+
+    monkeypatch.setattr(_egress, "succeeds", succeeds)
+    _egress.remove_unused_secrets("demo", load(make_box, GITHUB))
+    assert removed == ["agent-containers-demo-gitlab"]
+    removed.clear()
+    _egress.remove_unused_secrets("demo", None)
+    assert removed == ["agent-containers-demo-github", "agent-containers-demo-gitlab"]

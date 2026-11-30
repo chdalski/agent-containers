@@ -4,6 +4,9 @@ sandbox.
 A box turns it on with an egress.toml next to its .env, one table per
 hoster:
 
+  tokens = "myproject"            # optional: the name the tokens are
+                                  # stored under (default: the box's name)
+
   [github]
   repos = ["owner/repo"]          # the token goes to git only for these
   api = true                      # and to the API and the MCP server
@@ -15,7 +18,9 @@ hoster:
   api = true
 
 Each hoster's token lives in the host's Secret Service under the attributes
-`service agent-containers box <box> key <hoster>`. box up then renders the
+`service agent-containers box <tokens> key <hoster>`; <tokens> is the box's
+name unless egress.toml names it, so boxes of one project on several hosts
+can share one entry (e.g. in a synced KeePassXC database). box up then renders the
 proxy's unit from platform/sidecars/egress-proxy/, writes its Caddyfile, a
 CA and the sandbox's settings into run/egress-proxy/, and creates one
 Podman secret per hoster that refers to its token. See
@@ -41,11 +46,19 @@ DRIVER = (
     / "agent-containers"
     / "secret-service-driver"
 )
+# Where the driver keeps each secret's attributes, by secret ID.
+SECRETS = DRIVER.parent / "secrets"
 NAME = "egress-proxy"
 FILE = "egress.toml"
+TOKENS = re.compile(r"[A-Za-z0-9_.-]+")
 HOST = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
 # Where the sandbox sees the CA; the entrypoint trusts agent-containers-*.crt.
 SANDBOX_CA = "/usr/local/share/ca-certificates/agent-containers-egress-proxy.crt"
+
+
+def secret_name(box_name: str, key: str) -> str:
+    """The Podman secret of one hoster's token in one box."""
+    return f"{quadlet.PREFIX}{box_name}-{key}"
 
 
 class Hoster:
@@ -57,8 +70,9 @@ class Hoster:
     repo = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
     repo_form = "owner/repo"
 
-    def __init__(self, box_name: str, settings: dict, where: str):
+    def __init__(self, box_name: str, tokens: str, settings: dict, where: str):
         self.box_name = box_name
+        self.tokens = tokens
         repos = settings.get("repos", [])
         if not isinstance(repos, list) or not repos:
             raise Fail(f'{where}: repos = ["{self.repo_form}", …] is missing', 2)
@@ -70,9 +84,9 @@ class Hoster:
         if not isinstance(self.api, bool):
             raise Fail(f"{where}: api: use true or false", 2)
         self.host = self.default_host
-        self.secret = f"{quadlet.PREFIX}{box_name}-{self.key}"
+        self.secret = secret_name(box_name, self.key)
         self.attributes = [
-            "service", "agent-containers", "box", box_name, "key", self.key,
+            "service", "agent-containers", "box", tokens, "key", self.key,
         ]  # fmt: skip
 
     default_host = ""
@@ -133,8 +147,8 @@ class GitLab(Hoster):
     repo = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+")
     repo_form = "group/project"
 
-    def __init__(self, box_name: str, settings: dict, where: str):
-        super().__init__(box_name, settings, where)
+    def __init__(self, box_name: str, tokens: str, settings: dict, where: str):
+        super().__init__(box_name, tokens, settings, where)
         host = settings.get("host", self.default_host)
         if not isinstance(host, str) or not HOST.fullmatch(host):
             raise Fail(f"{where}: host: '{host}' is not a host name", 2)
@@ -171,12 +185,17 @@ class Egress:
             settings = tomllib.loads(path.read_text())
         except tomllib.TOMLDecodeError as e:
             raise Fail(f"{path}: {e}", 2) from e
+        tokens = settings.pop("tokens", box_name)
+        if not isinstance(tokens, str) or not TOKENS.fullmatch(tokens):
+            raise Fail(
+                f"{path}: tokens: '{tokens}' is not a name (letters, digits, _ . -)", 2
+            )
         known = {h.key: h for h in HOSTERS}
         for table in settings:
             if table not in known:
                 raise Fail(f"{path}: [{table}]: use {', '.join(known)}", 2)
         hosters = [
-            h(box_name, settings[h.key], f"{path} [{h.key}]")
+            h(box_name, tokens, settings[h.key], f"{path} [{h.key}]")
             for h in HOSTERS
             if h.key in settings
         ]
@@ -276,9 +295,9 @@ class Egress:
         ).stdout
         if not found.strip():
             raise Fail(
-                f"no {h.label} token for box {self.box_name} in the Secret Service; "
-                f"store one for {', '.join(h.repos)} with: secret-tool store "
-                f"--label='agent-containers {self.box_name} {h.key}' "
+                f"no {h.label} token '{h.tokens}' for box {self.box_name} in the "
+                f"Secret Service; store one for {', '.join(h.repos)} with: "
+                f"secret-tool store --label='agent-containers {h.tokens} {h.key}' "
                 + " ".join(h.attributes),
                 2,
             )
@@ -286,15 +305,15 @@ class Egress:
     def _create_secret(self, h: Hoster) -> None:
         """The Podman secret: a reference to the Secret Service entry,
         through the shell driver. Made again if it points to another
-        driver (a moved repository)."""
+        driver (a moved repository) or entry (tokens changed)."""
         install_driver()
         lookup = f"{DRIVER} lookup"
-        shown = run(
+        secret_id, _, shown = run(
             ["podman", "secret", "inspect", h.secret,
-             "--format", "{{.Spec.Driver.Options.lookup}}"],
+             "--format", "{{.ID}}|{{.Spec.Driver.Options.lookup}}"],
             env=host_env(), capture=True, check=False,
-        ).strip()  # fmt: skip
-        if shown == lookup:
+        ).strip().partition("|")  # fmt: skip
+        if shown == lookup and stored_attributes(secret_id) == h.attributes:
             return
         if shown and not succeeds(["podman", "secret", "rm", h.secret], env=host_env()):
             old = shown.removesuffix(" lookup")
@@ -317,6 +336,29 @@ class Egress:
     def remove_secrets(self) -> None:
         for h in self.hosters:
             succeeds(["podman", "secret", "rm", h.secret], env=host_env())
+
+
+def remove_unused_secrets(box_name: str, egress: "Egress | None") -> None:
+    """Deletes the Podman secrets of hosters egress.toml no longer names
+    (or of all, without egress.toml). Run after the units are replaced:
+    the proxy's old unit still refers to them."""
+    used = {h.secret for h in egress.hosters} if egress else set()
+    for h in HOSTERS:
+        name = secret_name(box_name, h.key)
+        if name in used or not succeeds(
+            ["podman", "secret", "exists", name], env=host_env()
+        ):
+            continue
+        if succeeds(["podman", "secret", "rm", name], env=host_env()):
+            info(f"Removed the Podman secret {name}: {FILE} names no {h.label} now")
+        else:
+            warn(f"could not remove the Podman secret {name}")
+
+
+def stored_attributes(secret_id: str) -> list:
+    """The attributes the driver keeps for a secret (see the driver)."""
+    path = SECRETS / secret_id
+    return path.read_text().split() if secret_id and path.is_file() else []
 
 
 def check_forward_agent(hostname: str) -> None:
