@@ -25,11 +25,22 @@ FROM localhost/agent-containers-base:ubuntu-26.04
 # rustup: cargo and rustc in /usr/bin, toolchains in the home (~/.rustup),
 # chosen per project by rust-toolchain.toml. mold: the linker that
 # home/.cargo/config.toml selects.
+# gh and glab: the GitHub and GitLab CLIs; their tokens come from the box's
+# egress proxy (egress.toml), not from the sandbox.
+# xvfb and the libraries after it: Electron apps run headless, e.g. VS Code
+# for the integration tests of VS Code extensions. System libraries need
+# root, so they belong here; a project's own tools come from its repository
+# (mise.toml).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        fish less nano vim ripgrep fd-find make unzip xz-utils \
        build-essential pkg-config procps gnupg bind9-dnsutils \
        rustup mold \
+       gh glab \
+       xvfb libgtk-3-0t64 libgbm1 libnss3 libatk-bridge2.0-0t64 libdrm2 \
+       libxkbcommon0 libatspi2.0-0t64 libxcomposite1 libxdamage1 libxfixes3 \
+       libxrandr2 libcups2t64 libpango-1.0-0 libcairo2 libdbus-1-3 \
+       libasound2t64 \
     && rm -rf /var/lib/apt/lists/*
 
 # starship (prompt) and mise (tool versions per project), system-wide.
@@ -68,20 +79,3 @@ RUN printf '%s\n' '' \
        '  export AC_FISH=1' \
        '  exec fish' \
        'fi' >> /etc/bash.bashrc
-
-# Libraries for Electron apps run headless under xvfb, e.g. the integration
-# tests of VS Code extensions. System libraries need root, so they belong
-# here; a project's own tools come from its repository (mise.toml).
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-       xvfb libgtk-3-0t64 libgbm1 libnss3 libatk-bridge2.0-0t64 libdrm2 \
-       libxkbcommon0 libatspi2.0-0t64 libxcomposite1 libxdamage1 libxfixes3 \
-       libxrandr2 libcups2t64 libpango-1.0-0 libcairo2 libdbus-1-3 \
-       libasound2t64 \
-    && rm -rf /var/lib/apt/lists/*
-
-# gh and glab, the GitHub and GitLab CLIs. Their tokens come from the box's
-# egress proxy (egress.toml), not from the sandbox.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends gh glab \
-    && rm -rf /var/lib/apt/lists/*
