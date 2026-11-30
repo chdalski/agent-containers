@@ -116,7 +116,7 @@ defaults. Edit both files later as needed.
 |---|---|
 | `minimal` | Ubuntu 26.04 with common command-line tools |
 | `postgres` | `minimal` plus a Postgres sidecar (`SIDECARS=postgres`), the example of a test service |
-| `claude-dev` | Claude Code (in the home of `box-user`, where it updates itself), fish with starship in terminals, mise for project tools (in the home volume, so they survive rebuilds), and a C toolchain (`build-essential`, `pkg-config`) with which tools and libraries build without root |
+| `claude-dev` | Claude Code (in the home of `box-user`, where it updates itself; user settings with auto mode and no auto memory), fish with starship in terminals, mise for project tools (in the home volume, so they survive rebuilds), and a C toolchain (`build-essential`, `pkg-config`) with which tools and libraries build without root |
 
 A template is a folder in `templates/box/` with the same layout as a box:
 `sandbox/` with the `Dockerfile` (its first comment line is the description
@@ -404,8 +404,9 @@ gVisor (`platform/base/common/home-init`):
 
 Templates and boxes fill both with `COPY` in their Dockerfile, from folders
 next to it in `sandbox/`: `home-defaults/` and `home-setup.d/`. `claude-dev` uses them for the
-cargo config (`~/.cargo/config.toml`, linking with mold) and for Claude
-Code's installer. An existing box gets a new default or script with its
+cargo config (`~/.cargo/config.toml`, linking with mold), Claude Code's
+user settings (`~/.claude/settings.json`: auto mode, no auto memory, no
+attribution lines) and Claude Code's installer. An existing box gets a new default or script with its
 next `box up`, without a fresh home. What needs root (system packages)
 belongs in the Dockerfile; a project's own tools belong in its repository
 (e.g. `mise.toml`, `rust-toolchain.toml`).

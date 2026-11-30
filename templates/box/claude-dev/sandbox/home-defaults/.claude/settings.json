@@ -1,0 +1,9 @@
+{
+  "attribution": { "commit": "", "pr": "" },
+  "permissions": {
+    "defaultMode": "auto"
+  },
+  "autoMemoryEnabled": false,
+  "skipDangerousModePermissionPrompt": true,
+  "autoCompactEnabled": true
+}

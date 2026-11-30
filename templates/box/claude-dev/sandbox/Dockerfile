@@ -36,8 +36,8 @@ RUN curl -fsSL https://starship.rs/install.sh | sh -s -- --yes --bin-dir /usr/lo
     && curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh
 
 # Home defaults and setup scripts for the init container: the cargo config
-# for mold, and Claude Code's installer (Claude Code lives in the home,
-# where it updates itself).
+# for mold, Claude Code's user settings, and Claude Code's installer (Claude
+# Code lives in the home, where it updates itself).
 COPY home-defaults/ /etc/agent-containers/home-defaults/
 COPY home-setup.d/ /etc/agent-containers/home-setup.d/
 
