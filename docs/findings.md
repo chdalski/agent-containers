@@ -414,6 +414,10 @@ with TLS under GitHub's own names.
   (`start-limit-hit`) and the proxy did not return when KeePassXC started.
   → `StartLimitIntervalSec=0` and `RestartSec=30`: it came back on its own
   about 20 s after KeePassXC was started and unlocked.
+- **At login** (after a reboot): the box's units start before KeePassXC.
+  The proxy failed three times as above and started at the fourth try,
+  about 90 s after the rest of the box; git, `gh` and `glab` in the box
+  worked without a manual step.
 - **The sandbox** kept running in every case (`Wants=` on the sidecar).
   Without KeePassXC it was not reachable anyway: the ssh-agent's keys come
   from KeePassXC too.
