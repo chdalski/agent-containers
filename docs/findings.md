@@ -258,6 +258,15 @@ the Compose setup did.
 - `rootlessport` and pasta forward published ports in user space, so the
   host's firewalld zones apply to them.
 - Rootful Docker forwards published ports past firewalld zones.
+- **The sandbox reaches the LAN.** Measured from a sandbox (TCP connects
+  through its `egress` network): the home router's web interface (80, 443;
+  it answers) and DNS (53), and a service the host offers on all
+  interfaces through a Docker bridge address of the host and through
+  `host.containers.internal` (169.254.1.2). Not reached: the host's
+  loopback-only services (also not through `host.containers.internal`)
+  and, oddly, the host's own LAN address. pasta makes the connections
+  from the host, so the LAN sees the host. → planned: a gateway per box
+  that blocks private ranges (TODO).
 
 ## SSH
 
