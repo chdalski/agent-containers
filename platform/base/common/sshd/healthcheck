@@ -1,0 +1,53 @@
+#!/bin/bash
+# The sandbox's health check (HealthCmd= in platform/box/sandbox.container);
+# Podman runs it in the container every HealthInterval. Healthy means a
+# client can log in:
+#
+#   1. sshd listens on port 22. Read from /proc/net/tcp: connecting to it
+#      instead would write two lines to sshd's log at every check.
+#   2. No session before the login is older than sshd's LoginGraceTime
+#      allows.
+#      Seen once: sshd accepted a key and then never answered; each login
+#      stayed as an "sshd-auth" process after the client had gone, and at
+#      ten of them MaxStartups dropped every new login, banner and all.
+#
+# Exit 0: healthy; 1: unhealthy, with the reason on stdout (podman
+# healthcheck run and podman inspect show it).
+set -u
+
+# Older than LoginGraceTime (120 s) plus a margin: sshd should have ended it.
+STALE_AFTER=${STALE_AFTER:-300}
+
+# 1. A listening socket (state 0A) on port 22 (hex 0016).
+if ! awk '$4 == "0A" && $2 ~ /:0016$/ { found = 1 } END { exit !found }' \
+  /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
+  echo "sshd does not listen on port 22"
+  exit 1
+fi
+
+# 2. Pre-auth sessions by age: field 22 of /proc/<pid>/stat is the start in
+# clock ticks since boot (after the command in parentheses, field 2).
+ticks=$(getconf CLK_TCK)
+read -r uptime _ </proc/uptime
+now=${uptime%.*}
+stale=0
+for dir in /proc/[0-9]*; do
+  # sshd sets the title over its arguments. Before the login it is
+  # "sshd-session: [accepted]", then "sshd-auth: <user> [net]".
+  title=$(head -c 64 "$dir/cmdline" 2>/dev/null | tr '\0' ' ') || continue
+  case $title in "sshd-auth:"* | "sshd-session: [accepted]"*) ;; *) continue ;; esac
+  stat=$(cat "$dir/stat" 2>/dev/null) || continue
+  # shellcheck disable=SC2086 # split the fields after "(comm) "
+  set -- ${stat##*) }
+  age=$(( now - ${20} / ticks ))
+  # The hanging sessions seen once had a start after "now" (ps showed an
+  # elapsed time of millions of days), so a clearly negative age counts too.
+  if [ "$age" -gt "$STALE_AFTER" ] || [ "$age" -lt -60 ]; then
+    stale=$((stale + 1))
+  fi
+done
+if [ "$stale" -gt 0 ]; then
+  echo "$stale pre-auth sshd sessions older than ${STALE_AFTER}s"
+  exit 1
+fi
+exit 0

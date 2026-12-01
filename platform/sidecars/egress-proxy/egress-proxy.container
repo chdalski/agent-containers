@@ -30,6 +30,15 @@ ${EGRESS_SECRETS}
 # x-access-token and oauth2), for the API as Bearer; the Caddyfile cannot
 # encode base64 itself.
 Entrypoint=/bin/sh
+# Health: Caddy listens on 443. Unhealthy three times in a row: kill, and
+# Restart= starts it again; Notify=healthy: started once Caddy listens.
+HealthCmd=nc -z 127.0.0.1 443
+HealthInterval=30s
+HealthTimeout=5s
+HealthRetries=3
+HealthStartPeriod=30s
+HealthOnFailure=kill
+Notify=healthy
 Exec=-c 'if [ -n "$GITHUB_TOKEN" ]; then export GITHUB_AUTH="$(printf "x-access-token:%%s" "$GITHUB_TOKEN" | base64 -w0)"; fi; if [ -n "$GITLAB_TOKEN" ]; then export GITLAB_AUTH="$(printf "oauth2:%%s" "$GITLAB_TOKEN" | base64 -w0)"; fi; exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile'
 
 [Service]

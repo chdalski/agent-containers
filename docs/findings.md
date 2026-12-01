@@ -273,6 +273,19 @@ the Compose setup did.
   behind and refuse connections, so a file test (`-S`) is not enough. →
   `ssh-agent-relink` tests with `ssh-add -l`.
 - **OpenSSH 10** places forwarded ssh-agent sockets in `~/.ssh/agent/`.
+- **Logins hanging before authentication** (seen once, after about four
+  hours): the sandbox's sshd accepted the key and then never answered.
+  Each login stayed as an `sshd-auth: box-user [net]` process after the
+  client and the jump host had closed, and `LoginGraceTime` did not end
+  it; `ps` showed a start time in the future for them. At ten,
+  `MaxStartups` dropped every new login. Restarting the sandbox fixed it;
+  the same agent and key logged in at once. Cause unknown (gVisor?). A
+  connection held open before the login, as a test, was ended by
+  `LoginGraceTime` as it should be, so the fault cannot be provoked that
+  way. → the sandbox's health check counts sessions before the login that
+  are older than 300 seconds (or start in the future); Podman kills an
+  unhealthy sandbox (tested under gVisor: exit 137) and systemd starts it
+  again.
 
 ## Orca
 

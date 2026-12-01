@@ -378,6 +378,15 @@ not the units. Podman's generator turns each `X.container` into
 
 - `Wants=`, not `Requires=`: restarting a sidecar leaves the sandbox and the
   coding agents in it running.
+- **Health checks:** the sandbox is healthy while sshd listens and no login
+  hangs before authentication for more than 300 seconds
+  (`platform/base/common/sshd/healthcheck`); the egress proxy while Caddy
+  listens. Podman checks every 30 seconds; after three failures it kills
+  the container and `Restart=on-failure` starts it again. With
+  `Notify=healthy` a start counts as done only once the check passes, so
+  `box up` and the units after it wait for a box that takes logins.
+  `box status` and `doctor` show the state; `podman healthcheck run
+  agent-containers-<box>-sandbox` checks at once.
 - The prefix keeps a unit from hiding a system unit of the same name.
 
 ```sh

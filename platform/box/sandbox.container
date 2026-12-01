@@ -55,5 +55,18 @@ Network=${SERVICES_NETWORK}
 Network=agent-containers-ssh-access
 NetworkAlias=${SANDBOX_HOSTNAME}
 
+# Health: sshd listens and no login hangs before authentication
+# (platform/base/common/sshd/healthcheck). Unhealthy three times in a row:
+# kill, and Restart= starts the sandbox again. Notify=healthy: the start
+# counts as done once the check passed, so box up and the units after this
+# one wait for a box that takes logins.
+HealthCmd=/usr/local/bin/agent-containers-healthcheck
+HealthInterval=30s
+HealthTimeout=10s
+HealthRetries=3
+HealthStartPeriod=60s
+HealthOnFailure=kill
+Notify=healthy
+
 [Service]
 Restart=on-failure

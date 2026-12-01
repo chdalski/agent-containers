@@ -28,6 +28,8 @@ Dockerfile may add anything, but must not undo them:
   `/etc/agent-containers/home-defaults/` and `/etc/agent-containers/home-setup.d/`:
   the init container prepares the home from them (see
   `common/home-init`)
+- `/usr/local/bin/agent-containers-healthcheck` (bash, `/proc`): the
+  sandbox unit's health check (see `common/sshd/healthcheck`)
 - git, curl and tar: Orca creates worktrees and installs its server
 
 Tools a project may change (editors, toolchains, CLIs) belong in the box's

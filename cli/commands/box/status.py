@@ -6,7 +6,7 @@ import time
 from ... import quadlet
 from ...common import BOX_USER, PROG, host_env, info
 from ..jump import _jump as jump_host
-from ._box import Box, init_result, sandbox_state
+from ._box import Box, health, init_result, sandbox_state
 
 
 def _since(service: str, prop: str) -> str:
@@ -40,6 +40,14 @@ def box_status(args) -> None:
     info(f"box {box.name}  {box.dir}")
     if state == "running":
         info(f"  sandbox    running since {_since(sandbox, 'ActiveEnterTimestamp')}")
+        status, reason = health(box.container)
+        if status:
+            info(f"  health     {status}" + (f": {reason}" if reason else ""))
+        if status == "unhealthy":
+            hints.append(
+                "systemd restarts it after three failed checks; "
+                f"check now: podman healthcheck run {box.container}"
+            )
     elif state == "restarting":
         info("  sandbox    restarting after a failure (systemd tries again)")
         hints.append(f"why: journalctl --user -u {sandbox} -n 50")
@@ -66,7 +74,8 @@ def box_status(args) -> None:
     for name, (unit, _) in box.sidecars.items():
         service = quadlet.service(unit)
         active = quadlet.show(service, "ActiveState").get("ActiveState", "?")
-        info(f"  sidecar    {name}: {active}")
+        status, _ = health(f"{quadlet.PREFIX}{box.name}-{name}")
+        info(f"  sidecar    {name}: {active}" + (f", {status}" if status else ""))
         if active == "failed":
             hints.append(f"sidecar log: journalctl --user -u {service} -n 50")
 

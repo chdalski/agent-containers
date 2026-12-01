@@ -46,6 +46,8 @@ COPY common/sshd/entrypoint.sh /usr/local/bin/entrypoint.sh
 # Fixed ssh-agent socket path that survives reconnects (see ssh-agent-relink).
 COPY --chmod=755 common/sshd/ssh-agent-relink /usr/local/bin/ssh-agent-relink
 COPY common/sshd/sshrc /etc/ssh/sshrc
+# The sandbox unit's health check (HealthCmd=): sshd listens, no login hangs.
+COPY --chmod=755 common/sshd/healthcheck /usr/local/bin/agent-containers-healthcheck
 COPY common/profile.d/ssh-agent-sock.sh /etc/profile.d/ssh-agent-sock.sh
 COPY common/fish/ssh-agent-sock.fish /etc/fish/conf.d/agent-containers-ssh-agent.fish
 # The init container's script and the places templates and boxes fill with

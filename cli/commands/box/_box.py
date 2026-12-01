@@ -427,6 +427,24 @@ def sandbox_unit_file(name: str) -> Path:
     return quadlet.ROOT / name / f"{quadlet.PREFIX}{name}-sandbox.container"
 
 
+def health(container: str) -> tuple:
+    """(status, reason) of a container's health check: status healthy,
+    unhealthy or starting, and the last check's output; ("", "") without a
+    check or container."""
+    shown = subprocess.run(
+        ["podman", "inspect", container],
+        env=host_env(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        text=True, check=False,
+    ).stdout  # fmt: skip
+    try:
+        state = (json.loads(shown) or [{}])[0].get("State", {})
+    except json.JSONDecodeError:
+        return "", ""
+    checked = state.get("Health") or {}
+    log = checked.get("Log") or [{}]
+    return checked.get("Status", ""), (log[-1].get("Output") or "").strip()
+
+
 def sandbox_state(name: str) -> str:
     """running, starting, restarting (after a failure), stopping, stopped,
     failed, or down (no units: never up, or after down)."""

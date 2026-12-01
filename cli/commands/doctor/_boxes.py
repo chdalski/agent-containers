@@ -49,6 +49,11 @@ def check_box(report: Report, name: str, directory, published: str, quick: bool)
         )
         return box
     parts = ["running", "gVisor", "keep-id"]
+    status, reason = _box.health(box.container)
+    if status == "unhealthy":
+        problems.append(f"unhealthy ({reason})" if reason else "unhealthy")
+    elif status:
+        parts.append(status)
     result, _ = _box.init_result(name)
     init_hint = ""
     if result == "success":
@@ -62,6 +67,8 @@ def check_box(report: Report, name: str, directory, published: str, quick: bool)
         active = quadlet.show(quadlet.service(unit), "ActiveState").get("ActiveState")
         if active != "active":
             problems.append(f"sidecar {sidecar} {active}")
+        elif _box.health(f"{quadlet.PREFIX}{box.name}-{sidecar}")[0] == "unhealthy":
+            problems.append(f"sidecar {sidecar} unhealthy")
     if not quick and published:
         if _box.login_works(box, published, quiet=True):
             parts.append("login ok")
