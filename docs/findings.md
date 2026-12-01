@@ -267,6 +267,26 @@ the Compose setup did.
   and, oddly, the host's own LAN address. pasta makes the connections
   from the host, so the LAN sees the host. → planned: a gateway per box
   that blocks private ranges (TODO).
+- **Two ways out today:** the sandbox has a default route through
+  `egress` and another through the jump host's `ssh-access`; both reach
+  the internet and the LAN.
+- **A gateway keeps the sandbox out of the LAN**
+  (`experiments/gateway.sh`): the sandbox on a network with
+  `no_default_route=true` and `--route 0.0.0.0/0,<gateway>`; the gateway an
+  Alpine container (crun) with `NET_ADMIN` in its own namespace,
+  forwarding, masquerade and an nftables rule that drops private ranges.
+  - gVisor takes the network's route: the sandbox's only default route is
+    the gateway. DNS, HTTPS to the internet work.
+  - The router (web interface, DNS) and the host (through a Docker bridge
+    address and `host.containers.internal`) are not reached; a control
+    container without the gateway reaches all of them.
+  - Root in the sandbox cannot get around it: a route over netlink and raw
+    sockets are refused (no `NET_ADMIN`, no `NET_RAW`, Podman's default).
+  - On an `--internal` network Podman's DNS answers no outside names, not
+    even with `--dns` on the network; hence a normal network without its
+    default route.
+  - The gateway gets the default route to itself through the inner
+    network too, and deletes it at its start.
 
 ## SSH
 

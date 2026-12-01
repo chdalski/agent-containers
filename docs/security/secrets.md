@@ -134,8 +134,12 @@ mechanism, not one for all and not one per hoster:
 - A box enables only the sidecars it needs; each costs a unit and a few
   MB of memory.
 - The limit: a taken-over sidecar can still pass its secrets out through
-  the sandbox, which has its own way out today. The separation is complete
-  only once the sandbox reaches the outside through the proxies alone.
+  the sandbox, which has its own way out. The separation would be
+  complete only if the sandbox reached the outside through the proxies
+  alone; that is not planned. An allowlist usable for work (GitHub,
+  registries, the Claude API) is a way out of its own, and the code goes
+  to the model's provider anyway. Planned instead: a gateway that keeps
+  the sandbox out of the LAN (see [architecture.md](../architecture.md#gaps)).
 
 ## Where the secrets come from
 

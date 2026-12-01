@@ -308,7 +308,8 @@ Host <box>-<host>
 8. Restarts the box's services. systemd starts the networks, the sidecars
    and the init container, then the sandbox: it waits until the init
    container is done and sidecars that declare `Notify=healthy` are
-   healthy.
+   healthy. The sandbox declares it too, so the restart returns once the
+   sandbox takes logins (see the health checks under [Units](#units)).
 9. Reports whether the init container succeeded, checks that the sandbox
    runs on runsc and that keep-id is in effect, then logs
    in through the jump host the way a client does.
@@ -509,6 +510,11 @@ volume and wins over it.
   their unit (e.g. `MemoryMax=` in `[Service]`, or `PodmanArgs=--memory`).
 - All sandboxes share `agent-containers-ssh-access` and can reach each
   other's port 22.
+- The sandbox reaches the LAN (the router's web interface, the host's
+  services on all interfaces) and has two default routes, through
+  `egress` and through `ssh-access`. A gateway per box that blocks private
+  ranges is tested (`experiments/gateway.sh`, findings "Firewall"), not
+  built yet.
 - Orca's worktrees are in the home volume and not safe from
   `podman volume prune` whenever the box is not running.
 
@@ -523,6 +529,7 @@ Podman.
 experiments/sidecar-network.sh <box>   # gVisor container <-> sidecar, with and without network=host
 experiments/network-matrix.sh <box>    # published-port variants for a gVisor container
 experiments/quadlet.sh                  # a throwaway box as Quadlet units (systemd)
+experiments/gateway.sh <box>           # a gateway that keeps a gVisor container out of the LAN
 ```
 
 The first two need a box that was started once (for its

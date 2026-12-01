@@ -59,7 +59,8 @@ is in [README.md](README.md#agent-containers-box-up-box_dir).
 3. Checks with `secret-tool lookup` that the token is there; a locked
    Secret Service asks to unlock.
 4. Builds the base image, then the sandbox image.
-5. Writes the Quadlet units; systemd restarts init, proxy and sandbox.
+5. Writes the Quadlet units; systemd restarts init, proxy and sandbox and
+   waits until proxy and sandbox pass their health checks.
 6. Deletes the Podman secrets of hosters `egress.toml` no longer names,
    then tests the login through the jump host.
 
@@ -74,8 +75,12 @@ With `AUTOSTART=yes`, without a command:
 3. The proxy needs its token. While the Secret Service is not running, its
    start fails and systemd retries every 30 seconds; while it is locked,
    the start waits for the unlock.
-4. The sandbox does not wait for the proxy; git over HTTPS works once the
-   proxy runs (see [findings.md](findings.md#secrets-through-an-egress-proxy)).
+4. The sandbox starts after the proxy's start ends: at once when the
+   start failed (git over HTTPS then works from the proxy's next try, see
+   [findings.md](findings.md#secrets-through-an-egress-proxy)), after the
+   unlock when the start waits for it.
+5. From then on Podman checks sandbox and proxy every 30 seconds; after
+   three failed checks it kills the container and systemd starts it again.
 
 ### A `git push` from the box
 
@@ -122,8 +127,13 @@ replaces it on every API request.
 
 ## Gaps
 
-- **Direct way out:** the sandbox is also on the `egress` network, so what
-  does not go through the proxy leaves directly, without a token.
+- **Direct way out:** the sandbox has default routes through `egress`
+  and through `ssh-access`, so what does not go through the proxy leaves
+  directly, without a token, and reaches the LAN too (the router, the
+  host's services). Planned: a gateway per box that drops private ranges,
+  tested in `experiments/gateway.sh`. An allowlist for the internet is not
+  planned: the code goes to the model's provider anyway, and any usable
+  list (GitHub, registries, the Claude API) is a way out of its own.
 - **One token per hoster and box:** all repositories of a hoster share it;
   a GitHub App could give each box a token limited to its repositories.
 - **One repository per box:** `REPO_URL` takes one address, cloned on the
