@@ -7,7 +7,8 @@ reach a box over SSH through the host's **jump host**.
 
 What we tested on the way to this design, about gVisor, Podman and the
 network, is in [findings.md](findings.md); the terms used here are defined
-in [glossary.md](glossary.md).
+in [glossary.md](glossary.md). How the parts work together, as diagrams, is
+in [architecture.md](architecture.md).
 
 ## Building blocks
 

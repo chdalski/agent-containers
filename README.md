@@ -60,6 +60,8 @@ To use the boxes of one host from another machine, see "Several hosts" in
 
 - [docs/README.md](docs/README.md): building blocks, usage (boxes, SSH,
   Orca, several hosts), how it works, known limitations.
+- [docs/architecture.md](docs/architecture.md): how host, box, jump host,
+  egress proxy and Secret Service interact, with diagrams.
 - [docs/findings.md](docs/findings.md): what we tested about gVisor,
   rootless Podman, networking and SSH, and what the setup does because of it.
 - [docs/glossary.md](docs/glossary.md): the terms this project defines (box,
