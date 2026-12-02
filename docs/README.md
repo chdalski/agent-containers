@@ -383,7 +383,8 @@ not the units. Podman's generator turns each `X.container` into
   hangs before authentication for more than 300 seconds
   (`platform/base/common/sshd/healthcheck`); the egress proxy while Caddy
   listens. Podman checks every 30 seconds; after three failures it kills
-  the container and `Restart=on-failure` starts it again. With
+  the container and `Restart=on-failure` starts it again. A startup check
+  runs every 2 seconds until it passes once. With
   `Notify=healthy` a start counts as done only once the check passes, so
   `box up` and the units after it wait for a box that takes logins.
   `box status` and `doctor` show the state; `podman healthcheck run

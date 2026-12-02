@@ -62,6 +62,13 @@ NetworkAlias=${SANDBOX_HOSTNAME}
 # one wait for a box that takes logins.
 HealthCmd=/usr/local/bin/agent-containers-healthcheck
 HealthInterval=30s
+# The startup check runs every 2 seconds until it passes once; without it
+# the first check, and with Notify=healthy the start, waits a whole
+# HealthInterval.
+HealthStartupCmd=/usr/local/bin/agent-containers-healthcheck
+HealthStartupInterval=2s
+HealthStartupTimeout=10s
+HealthStartupSuccess=1
 HealthTimeout=10s
 HealthRetries=3
 HealthStartPeriod=60s

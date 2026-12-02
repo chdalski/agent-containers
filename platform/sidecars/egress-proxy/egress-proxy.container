@@ -34,6 +34,11 @@ Entrypoint=/bin/sh
 # Restart= starts it again; Notify=healthy: started once Caddy listens.
 HealthCmd=nc -z 127.0.0.1 443
 HealthInterval=30s
+# Every 2 seconds until Caddy listens; otherwise the start waits 30.
+HealthStartupCmd=nc -z 127.0.0.1 443
+HealthStartupInterval=2s
+HealthStartupTimeout=5s
+HealthStartupSuccess=1
 HealthTimeout=5s
 HealthRetries=3
 HealthStartPeriod=30s

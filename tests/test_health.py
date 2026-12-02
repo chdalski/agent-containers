@@ -15,6 +15,9 @@ def test_sandbox_and_proxy_have_a_check_and_start_once_healthy(make_box):
     proxy = units["agent-containers-demo-egress-proxy.container"]
     assert "\nHealthCmd=/usr/local/bin/agent-containers-healthcheck\n" in sandbox
     for unit in (sandbox, proxy):
+        # Without a startup check the first check, and the start, waits a
+        # whole HealthInterval (30 s).
+        assert "\nHealthStartupInterval=2s\n" in unit
         assert "\nHealthOnFailure=kill\n" in unit
         assert "\nNotify=healthy\n" in unit
         # Restart= is what brings a killed container back.

@@ -315,6 +315,16 @@ the Compose setup did.
   are older than 300 seconds (or start in the future); Podman kills an
   unhealthy sandbox (tested under gVisor: exit 137) and systemd starts it
   again.
+- **Start time:** with `Notify=healthy`, systemd counted a start as done
+  only after the first health check, which Podman runs one
+  `HealthInterval` (30 s) after the start. → a startup check every 2
+  seconds (`HealthStartupCmd=`); the proxy was ready after 1 s. The
+  sandbox then took 24 s after a reboot and after a new image, 5.5 s on a
+  later start: `update-ca-certificates` in its entrypoint runs at every
+  start (the container is new each time, the CA is mounted at run time)
+  and kept sshd from listening for 19 s cold, 3.7 s warm. Kept: it is
+  the distribution's way to trust a CA (it also runs the hooks in
+  `/etc/ca-certificates/update.d/`, e.g. for Java).
 
 ## Orca
 
