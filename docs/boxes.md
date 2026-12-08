@@ -33,8 +33,8 @@ From the platform, whatever the template:
     `jq`;
   - GitHub's SSH host keys in `/etc/ssh/ssh_known_hosts`, fetched at
     build time, so a clone over SSH needs no fingerprint prompt;
-  - `box-user` with bash and `~/workspace`; no `sudo`, so nothing in the
-    sandbox gets root;
+  - `box-user` with bash and `~/workspace`; no `sudo`, so `box-user`
+    cannot become root;
   - the ssh-agent link `~/.ssh/agent.sock`, which survives reconnects
     ([how](architecture.md#forwarded-ssh-agent));
   - the entrypoint, the health check and `agent-containers-home-init`.
