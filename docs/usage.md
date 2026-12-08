@@ -1,0 +1,265 @@
+# Usage
+
+Tasks, step by step. Every command and setting is in
+[reference.md](reference.md).
+
+## Set up a host
+
+1. Check the [requirements](reference.md#host-requirements); `doctor`
+   shows what is missing.
+2. Optional: put the command into your `PATH`:
+   `ln -s "$PWD/agent-containers" ~/.local/bin/` in the clone.
+3. Start the jump host once per host:
+
+   ```sh
+   agent-containers jump up
+   ```
+
+   The first run asks whether the jump host is reachable from this host
+   only (`127.0.0.1`, the default) or from the network (`0.0.0.0`), and
+   for the port (default `2222`). For the network, see
+   [Several hosts](#several-hosts).
+
+## Create a box
+
+```sh
+agent-containers box templates                                   # minimal, postgres, claude-dev
+agent-containers box new ~/boxes/myproject --template claude-dev # asks: hostname, repository, Git identity
+cd ~/boxes/myproject
+$EDITOR sandbox/Dockerfile                                       # the project's system packages
+agent-containers box up
+```
+
+- What each template brings and how to write the Dockerfile:
+  [boxes.md](boxes.md).
+- `box up` takes some minutes the first time (images, gVisor). It ends
+  with `OK:` lines; an `ERROR:` names the step that failed.
+- Change `.env`, `gitconfig`, `egress.toml`, `gateway.toml` or the
+  Dockerfile at any time; they take effect at the next `box up`, which
+  restarts the box. Coding agents in it lose their session.
+
+## Connect with SSH and Orca
+
+`~/.ssh/config` on the workstation:
+
+```
+Match originalhost devgw
+  HostName 127.0.0.1                 # or <host>.local for another host
+  Port 2222
+  User jump
+
+Host myproject
+  HostName myproject                 # SANDBOX_HOSTNAME of the box
+  User box-user
+  ProxyJump devgw
+  ForwardAgent no
+```
+
+Then `ssh myproject`.
+
+- **ForwardAgent:** keep it `no` and let git go through the
+  [egress proxy](#git-through-the-egress-proxy). With `yes`, git in the
+  box pushes with your key, and so can everything else in the box
+  ([security](security.md#ssh-access)).
+- The jump host is a `Match originalhost` block, not a `Host` block:
+  OpenSSH treats both alike, but Orca imports only `Host` blocks as
+  targets, and the jump host is no target (it has no shell).
+- In Orca: **Settings → SSH → Add Target → OpenSSH config**. Orca reads
+  the alias at every connect (`ssh -G`), so a changed config needs a
+  reconnect, not a restart. Targets with `ProxyJump` use the system
+  OpenSSH and its `~/.ssh/known_hosts`.
+- The first connect asks for the host key's fingerprint. Orca opens
+  several connections at once, so several prompts may appear; confirm
+  one.
+- A target removed in Orca is not imported again under the same alias:
+  use **Restore removed hosts…** or a new alias.
+- Orca installs its server in the home volume; the pairing survives a
+  new container. It reconnects on its own after the box restarts.
+
+## Git through the egress proxy
+
+The box gets git, `gh`, `glab` and the hosters' MCP servers without a
+token in the sandbox ([how](architecture.md#egress-proxy)).
+
+1. **Create a token** per hoster:
+   - GitHub: a fine-grained personal access token for the box's
+     repositories: Contents read and write, Metadata read; more for
+     `gh pr`, issues and so on.
+   - GitLab: a project access token, role Developer, scopes
+     `read_repository` and `write_repository`, and `api` for `glab`. A
+     personal access token works too, but holds for all your projects.
+2. **Store it** in the host's Secret Service. `NAME` is the box name, or
+   the value of `tokens` in `egress.toml`; `KEY` is `github` or `gitlab`:
+
+   ```sh
+   secret-tool store --label="agent-containers NAME KEY" \
+     service agent-containers box NAME key KEY
+   ```
+
+   With `tokens`, the boxes of one project on several hosts use the same
+   entry, e.g. from a KeePassXC database both hosts open. Each host needs
+   it in its own Secret Service.
+3. **Write `<box>/egress.toml`** ([keys](reference.md#egresstoml)):
+
+   ```toml
+   [github]
+   repos = ["owner/repo"]
+   api = true
+   ```
+
+4. Set `ForwardAgent no` for the box in `~/.ssh/config`.
+5. `agent-containers box up`.
+
+`gh` and `glab` come with `claude-dev`; other boxes install them in their
+Dockerfile. GitHub's MCP server for Claude Code in the sandbox needs no
+header: `claude mcp add --transport http github
+https://api.githubcopilot.com/mcp/`. GitLab's
+(`https://gitlab.com/api/v4/mcp`) answers only once it is turned on for a
+group.
+
+When the Secret Service is locked at `box up` or at login, KeePassXC
+asks to unlock it and the proxy waits; when it is not running, the proxy
+retries every 30 seconds.
+
+## Let a box reach something in the LAN
+
+The gateway drops private addresses. Name the exceptions in
+`<box>/gateway.toml` ([rules](reference.md#gatewaytoml)), then `box up`:
+
+```toml
+allow = ["192.168.178.10:443"]
+```
+
+## Autostart at login
+
+```sh
+agent-containers jump autostart on           # or off
+agent-containers box autostart on [BOX_DIR]  # or off
+```
+
+- Off by default. `on` makes systemd start the unit at login; nothing
+  restarts now. Clients need the jump host too: a box on autostart warns
+  if the jump host is not.
+- When you log out, systemd stops the units. A box that runs without a
+  login needs `loginctl enable-linger` for your user (not tested).
+- KeePassXC need not start at login: the egress proxy waits for it and
+  the sandbox starts then.
+
+## Several hosts
+
+Every host that runs boxes has its own jump host. A workstation reaches
+the boxes of all hosts, one alias per jump host.
+
+On a host whose boxes other machines use:
+
+1. Answer "the network" at the first `jump up` (`JUMP_BIND=0.0.0.0` in
+   `platform/jump/.env`).
+2. Open `JUMP_PORT` only in the firewall zone of trusted networks, never
+   in the default zone. rootless Podman forwards the port in user space,
+   so firewalld's zones apply. With firewalld:
+
+   ```sh
+   sudo firewall-cmd --zone=<trusted zone> --add-port=2222/tcp --permanent
+   sudo firewall-cmd --reload
+   ```
+
+3. Make the host findable by name, e.g. with mDNS (`<host>.local`: Avahi
+   and `nss-mdns`, the `mdns` service open in the trusted zone) and a
+   unique hostname per host. `doctor` checks this when the jump host
+   listens on the network.
+
+On the workstation:
+
+```
+Match originalhost devgw-<host>
+  HostName <host>.local
+  Port 2222
+  User jump
+
+Host <box>-<host>
+  HostName <box>-<host>
+  User box-user
+  ProxyJump devgw-<host>
+  ForwardAgent no
+```
+
+- Keep `SANDBOX_HOSTNAME` unique across hosts: OpenSSH stores host keys
+  under the name it connects to, and two boxes with one name would clash
+  ("host key changed").
+- `jump up` and `box up` authorize the keys in the ssh-agent of the host
+  they run on. Add the workstation's key there, or put it into the host's
+  agent another way.
+
+## Update
+
+| What | How |
+|---|---|
+| agent-containers | `git pull` in the clone, then `jump up` and `box up` for each box: units and images change only then |
+| The base image and its packages | `podman pull docker.io/library/ubuntu:<version>`, then `box up`: the base and the box image build again on the new layers |
+| Packages of the box image only | `podman rmi localhost/agent-containers-<box>-sandbox`, then `box up` |
+| Gateway, jump host | `podman pull docker.io/library/alpine:3`, then `box up` (gateway) and `jump up` |
+| Sidecar images | `podman pull <image>` (e.g. `docker.io/library/caddy:2-alpine`), then `box up` |
+| gVisor | `rm -r bin/runsc bin/gvisor-bin bin/containerd-shim-runsc-v1` in the clone, then `box up` downloads the latest |
+| Claude Code in `claude-dev` | Updates itself in the home |
+
+`box up` restarts the box; coding agents in it lose their session.
+
+## Check and repair
+
+- `agent-containers doctor` checks host, jump host and boxes, and names
+  the next step for each problem; start with the first ✗.
+- `agent-containers box status` shows one box; `box list` all of them.
+- Logs: `journalctl --user -u agent-containers-<box>-sandbox` (or `-init`,
+  `-gateway`, `-egress-proxy`).
+- **Logins hang:** once a login hangs for more than 5 minutes, the health
+  check fails, and after three failed checks (about 90 seconds) systemd
+  restarts the sandbox. `podman healthcheck run agent-containers-<box>-sandbox` checks
+  at once.
+- **"default route past the gateway":** a network created before the
+  gateway existed. Stop all boxes (`box down` each) and the jump host
+  (`jump down`), `podman network rm agent-containers-ssh-access`, then
+  `jump up` and `box up` each. Podman keeps an existing network as it was
+  created.
+- **A box directory is gone but its units are left:** stop and delete the
+  units by hand:
+
+  ```sh
+  systemctl --user stop 'agent-containers-<box>-*'
+  rm -r ~/.config/containers/systemd/agent-containers/<box>
+  systemctl --user daemon-reload
+  podman volume rm agent-containers-<box>-home agent-containers-<box>-hostkeys
+  podman rmi localhost/agent-containers-<box>-sandbox
+  podman secret rm agent-containers-<box>-github   # if it exists; also -gitlab
+  ```
+
+### Podman by hand
+
+- Start and stop boxes with agent-containers or `systemctl --user`, not
+  `podman start/stop`: systemd owns the containers.
+- `podman exec`, `inspect` and `logs` on `agent-containers-<box>-sandbox`
+  work. `podman exec` runs as root unless you add `--user box-user`.
+- `podman cp` into the sandbox does not work (its file system is inside
+  gVisor); use `podman exec -i … sh -c 'cat > …'`.
+- `podman update` on the sandbox stores its change and then fails with
+  "cgroup cannot be nil": rootless gVisor has no cgroups to update.
+- A gVisor container by hand: `podman --runtime <box>/run/runsc-rootless
+  run --security-opt label=disable …`.
+- **Never `podman volume prune`** (or `podman system prune --volumes`):
+  whenever a box is not running, no container uses its volumes, and prune
+  deletes its home (Orca's server and worktrees) and its host key. Remove
+  volumes by name.
+
+## Remove
+
+```sh
+agent-containers box down          # stop; everything stays
+agent-containers box remove        # delete home, image, run/; asks about host key and directory
+agent-containers jump remove       # the jump host; asks about its host key
+```
+
+A box removed with its host key kept comes back with `box up` with a
+fresh home and the same fingerprint. The box directory holds
+`workspace/`, which may have work that was never pushed: `box remove`
+deletes it only when you confirm in a terminal. Files root created in the
+container belong to a subuid; remove what is left with `podman unshare
+rm -rf <box>`. Tokens stay in the Secret Service.

@@ -9,7 +9,7 @@ private addresses in a gateway.toml next to its .env:
   allow = ["192.168.178.10:443", "192.168.178.0/24"]
 
 ADDRESS[/PREFIX][:PORT]; a port holds for TCP and UDP. box up writes the
-rules into run/gateway/gateway.nft. See docs/README.md and
+rules into run/gateway/gateway.nft. See docs/architecture.md and
 experiments/gateway.sh.
 """
 
