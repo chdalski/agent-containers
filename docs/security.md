@@ -228,12 +228,14 @@ e.g. OSC 52 into the clipboard. Nothing in agent-containers limits this.
 
 ## Images and updates
 
-- **No automatic updates.** The base runs `apt-get upgrade`, but only
-  when its layer is built again: `box up` builds with the cache and
-  without `--pull`. The Ubuntu
-  base image, `alpine:3` (gateway, jump host) and cached package layers
-  stay as they were first fetched. Sidecar images (`caddy:2-alpine`,
-  `postgres:17-alpine`) are pulled only when missing. How to update: [usage](usage.md#update).
+- **Updates only on request.** `box up` builds with the cache, so an
+  image keeps the packages of its last full build. `agent-containers
+  update` builds every image without the cache (the base with
+  `apt-get upgrade` and a newer Ubuntu image) and pulls the sidecar
+  images; containers switch at their next start
+  ([usage](usage.md#update)). Nothing runs it on a schedule: `box status`
+  and `doctor` warn once a box's image is 7 days old. A box that runs for
+  weeks without a restart keeps its old packages.
 - **gVisor:** a fixed release (`platform/gvisor.toml`), checked against
   the SHA-512 in this repository, not against one from the download
   server. A forged download fails. The sums are as trustworthy as the

@@ -130,8 +130,10 @@ A new setting of a box: read it in `Box.__init__`
 
 ## Gotchas
 
-- Images are built with `podman build` by the CLI, without `--pull`; units
-  use them with `Pull=never`.
+- Images are built with `podman build` by the CLI: `box up` with the
+  cache, `update` without it (`--no-cache`, and `--pull=newer` for images
+  FROM a registry); units use them with `Pull=never`, so a container takes
+  a new image at its next start.
 - `--runtime` works per container only through the plain podman CLI, which
   Quadlet uses (`GlobalArgs=--runtime=…`); the Docker-compatible API ignores
   `runtime:` and `HostConfig.Runtime`.

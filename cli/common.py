@@ -87,13 +87,23 @@ def build_image(
     context: Path,
     dockerfile: Path | None = None,
     build_args: dict | None = None,
+    fresh: bool = False,
+    pull: bool = False,
 ) -> None:
     """podman build, quiet unless it fails: a build step's messages on
     stderr (e.g. chpasswd's "password … changed") say nothing when it
     works, and all of it is needed when it does not. A line before and
     after, because a first build or a changed Dockerfile can take minutes
-    with no other sign of progress."""
-    info(f"Building {tag} (a first build or a changed Dockerfile can take minutes)")
+    with no other sign of progress.
+
+    fresh: every step runs again (--no-cache), so package installs and
+    upgrades fetch what is current. pull: a newer upstream FROM image is
+    fetched first (--pull=newer); only for images FROM a registry, not FROM
+    one of ours under localhost/."""
+    if fresh:
+        info(f"Building {tag} from scratch (takes minutes)")
+    else:
+        info(f"Building {tag} (a first build or a changed Dockerfile can take minutes)")
     started = time.monotonic()
     result = subprocess.run(
         [
@@ -103,6 +113,8 @@ def build_image(
             tag,
             *(["-f", str(dockerfile)] if dockerfile else []),
             *[f"--build-arg={k}={v}" for k, v in (build_args or {}).items()],
+            *(["--no-cache"] if fresh else []),
+            *(["--pull=newer"] if pull else []),
             str(context),
         ],
         env=host_env(),
@@ -142,3 +154,24 @@ def read_env_file(path: Path) -> dict:
         key, value = line.split("=", 1)
         values[key.strip()] = value
     return values
+
+
+def image_inspect(image: str, field: str) -> str:
+    """One field of an image (podman's Go template), or empty if the image
+    is missing."""
+    return subprocess.run(
+        ["podman", "image", "inspect", image, "--format", "{{" + field + "}}"],
+        env=host_env(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
+    ).stdout.strip()
+
+
+def image_age_days(image: str) -> int | None:
+    """Whole days since the image was built, or None if it is missing."""
+    created = image_inspect(image, ".Created.Unix")
+    if not created.isdigit():
+        return None
+    return int((time.time() - int(created)) // 86400)

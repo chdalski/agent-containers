@@ -1,12 +1,11 @@
 """agent-containers box status: the state of one box, read-only."""
 
-import subprocess
 import time
 
 from ... import quadlet
-from ...common import BOX_USER, PROG, host_env, info
+from ...common import BOX_USER, PROG, image_age_days, image_inspect, info
 from ..jump import _jump as jump_host
-from ._box import Box, health, init_result, sandbox_state
+from ._box import UPDATE_AFTER_DAYS, Box, health, init_result, sandbox_state
 
 
 def _since(service: str, prop: str) -> str:
@@ -17,14 +16,7 @@ def _since(service: str, prop: str) -> str:
 
 def _image_built(image: str) -> str:
     """When the image was built, in local time like systemd's timestamps."""
-    created = subprocess.run(
-        ["podman", "image", "inspect", image, "--format", "{{.Created.Unix}}"],
-        env=host_env(),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        check=False,
-    ).stdout.strip()
+    created = image_inspect(image, ".Created.Unix")
     if not created.isdigit():
         return ""
     return time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime(int(created)))
@@ -81,6 +73,9 @@ def box_status(args) -> None:
 
     built = _image_built(box.image)
     info(f"  image      {box.image}, " + (f"built {built}" if built else "not built"))
+    age = image_age_days(box.image)
+    if age is not None and age >= UPDATE_AFTER_DAYS:
+        hints.append(f"image {age} days old; current packages: {PROG} update")
     unit_file = box.unit_dir / box.sandbox_unit
     if unit_file.is_file():
         autostart = "on" if quadlet.has_autostart(unit_file) else "off"

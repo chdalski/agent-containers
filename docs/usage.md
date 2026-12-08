@@ -214,13 +214,25 @@ Host <box>-<host>
 
 ## Update
 
-| What | How |
+**Packages and images:** run
+
+```sh
+agent-containers update
+```
+
+It builds every image of the host anew, without the cache: each base once
+(with a newer Ubuntu image if there is one, and `apt-get upgrade`), every
+box's image, the gateway's and the jump host's, and it pulls the sidecars'
+images. It restarts nothing: coding agents keep working. Each container
+switches to its new image at its next start: `box up`, a login with
+autostart, or a restart by its health check. At the end it names the
+containers that still run a previous image. It takes some minutes per box.
+
+`box status` and `doctor` remind you once a box's image is 7 days old.
+
+| Other parts | How |
 |---|---|
 | agent-containers | `git pull` in the clone, then `jump up` and `box up` for each box: units and images change only then |
-| The base image and its packages | `podman pull docker.io/library/ubuntu:<version>`, then `box up`. A newer Ubuntu image makes the base build again, and with it the box image; the base's `apt-get upgrade` then also takes the updates published since that image. With the same image, the cached layers stay. |
-| Packages of the box image only | `box down`, `podman rmi localhost/agent-containers-<box>-sandbox`, then `box up` |
-| Gateway, jump host | `podman pull docker.io/library/alpine:3`, then `box up` (gateway) and `jump up` |
-| Sidecar images | `podman pull <image>` (e.g. `docker.io/library/caddy:2-alpine`), then `box up` |
 | gVisor | Comes with agent-containers: `platform/gvisor.toml` pins a tested release, and `box up` installs it when `bin/` holds another. Running sandboxes switch at their next start. |
 | Claude Code in `claude-dev` | Updates itself in the home |
 

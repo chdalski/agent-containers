@@ -36,6 +36,9 @@ WORKSPACE = f"/home/{BOX_USER}/workspace"
 IMAGE_LINE = re.compile(r"^Image=(\S+)", re.MULTILINE)
 VOLUME_LINE = re.compile(r"^Volume=([^:\s]+):", re.MULTILINE)
 # FROM [localhost/]agent-containers-base[:<distro>-<version>] in a box's Dockerfile.
+# After this many days `box status` and `doctor` suggest `agent-containers
+# update`: security updates reach a box only through a new image.
+UPDATE_AFTER_DAYS = 7
 BASE_FROM = re.compile(
     r"^\s*FROM\s+(?:localhost/)?agent-containers-base(?::([a-z]+)-(\S+))?(\s|$)",
     re.MULTILINE | re.IGNORECASE,
@@ -226,12 +229,12 @@ def clone_workspace(box: Box) -> None:
     run(["git", "clone", box.repo_url, str(target)])
 
 
-def build_images(box: Box) -> None:
-    """The base the box's FROM line names, then the box's image on top of
-    it. The tag <distro>-<version> names the folder in platform/base/ and
-    the release passed as VERSION. Podman's cache makes an unchanged build
-    cheap."""
+def bases(box: Box) -> list:
+    """The bases the box's FROM lines name: (tag, build arguments). The tag
+    <distro>-<version> names the folder in platform/base/ and the release
+    passed as VERSION."""
     dockerfile = box.dir / "sandbox" / "Dockerfile"
+    found = []
     for distro, version, _ in BASE_FROM.findall(dockerfile.read_text()):
         if not distro:
             raise Fail(
@@ -242,22 +245,63 @@ def build_images(box: Box) -> None:
         if not (BASES / distro / "Dockerfile").is_file():
             known = ", ".join(sorted(p.parent.name for p in BASES.glob("*/Dockerfile")))
             raise Fail(f"no base '{distro}' in {BASES} (there are: {known})", 2)
-        tag = f"localhost/agent-containers-base:{distro}-{version}"
         arguments = config.base_build_args(distro, version)
         arguments["VERSION"] = version
-        build_image(tag, BASES, BASES / distro / "Dockerfile", arguments)
-    build_image(box.image, box.dir / "sandbox", build_args=config.sandbox_build_args())
-    build_image(_gateway.IMAGE, _gateway.PLATFORM)
+        found.append((f"localhost/agent-containers-base:{distro}-{version}", arguments))
+    return found
+
+
+def build_base(tag: str, arguments: dict, fresh: bool = False) -> None:
+    distro = tag.rsplit(":", 1)[1].split("-", 1)[0]
+    build_image(
+        tag, BASES, BASES / distro / "Dockerfile", arguments, fresh=fresh, pull=fresh
+    )
+
+
+def build_sandbox(box: Box, fresh: bool = False) -> None:
+    build_image(
+        box.image,
+        box.dir / "sandbox",
+        build_args=config.sandbox_build_args(),
+        fresh=fresh,
+    )
+
+
+def build_gateway(fresh: bool = False) -> None:
+    build_image(_gateway.IMAGE, _gateway.PLATFORM, fresh=fresh, pull=fresh)
+
+
+def build_images(box: Box) -> None:
+    """The bases the box's FROM lines name, the box's image on top, and the
+    gateway's. Podman's cache makes an unchanged build cheap."""
+    for tag, arguments in bases(box):
+        build_base(tag, arguments)
+    build_sandbox(box)
+    build_gateway()
+
+
+def sidecar_images(box: Box) -> list:
+    """The registry images of the box's sidecars (not ours under localhost/)."""
+    return [
+        image
+        for _, source in box.sidecars.values()
+        for image in IMAGE_LINE.findall(source.read_text())
+        if not image.startswith("localhost/")
+    ]
+
+
+def containers(box: Box) -> list:
+    """The names of the box's long-running containers."""
+    return [box.container] + [f"{quadlet.PREFIX}{box.name}-{n}" for n in box.sidecars]
 
 
 def pull_sidecar_images(box: Box) -> None:
     """Pulls missing sidecar images before the units start: a pull inside a
     unit counts against systemd's start timeout and shows no progress."""
-    for _, source in box.sidecars.values():
-        for image in IMAGE_LINE.findall(source.read_text()):
-            if not succeeds(["podman", "image", "exists", image], env=host_env()):
-                info(f"Pulling {image}")
-                run(["podman", "pull", "-q", image], env=host_env(), quiet=True)
+    for image in sidecar_images(box):
+        if not succeeds(["podman", "image", "exists", image], env=host_env()):
+            info(f"Pulling {image}")
+            run(["podman", "pull", "-q", image], env=host_env(), quiet=True)
 
 
 def check_ssh_access() -> None:

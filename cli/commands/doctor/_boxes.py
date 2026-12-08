@@ -1,7 +1,7 @@
 """Boxes: each box's state and checks, and autostart without the jump host."""
 
 from ... import quadlet
-from ...common import PROG, Fail
+from ...common import PROG, Fail, image_age_days
 from ..box import _box
 from ..jump import _jump as jump_host
 from ._report import ERROR, NOTE, OK, WARN, Report
@@ -21,6 +21,9 @@ def check_box(report: Report, name: str, directory, published: str, quick: bool)
     except Fail as e:
         report.line(ERROR, f"{name}: {e}")
         return None
+    age = image_age_days(box.image)
+    if age is not None and age >= _box.UPDATE_AFTER_DAYS:
+        report.line(WARN, f"{name}: image {age} days old", f"{PROG} update")
     state = _box.sandbox_state(name)
     service = quadlet.service(box.sandbox_unit)
     if state == "down":
