@@ -7,6 +7,7 @@ from ...common import (
 )
 from ._box import (
     Box,
+    check_dir,
     report_autostart,
 )
 
@@ -26,6 +27,7 @@ def set_autostart(args) -> None:
         return
     # A unit change takes effect without a restart: daemon-reload only
     # rewires what starts at login.
+    check_dir(box.dir)
     quadlet.install(box.unit_dir, box.units(on))
     autostart.record(box.env_file, on, f"{PROG} box autostart")
     report_autostart(box, on)

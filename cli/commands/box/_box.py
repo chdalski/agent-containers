@@ -58,6 +58,27 @@ def templates() -> dict:
     return found
 
 
+# Characters a box directory's path may not hold: units carry it as written.
+# Quadlet splits GlobalArgs= at whitespace and removes quotes and
+# backslashes, Volume= takes ':' as separator, and systemd expands '%'
+# specifiers and '$' variables in ExecStart= (tried with quadlet -dryrun).
+UNIT_UNSAFE = set("%$:'\"\\")
+
+
+def check_dir(path: Path) -> None:
+    """Refuses a box directory whose path the units cannot carry."""
+    bad = sorted(
+        {c for c in str(path) if c in UNIT_UNSAFE or c.isspace() or not c.isprintable()}
+    )
+    if bad:
+        shown = " ".join(repr(c) for c in bad)
+        raise Fail(
+            f"{path}: units cannot carry {shown} in a box directory's path; "
+            "use a path without whitespace, control characters or % $ : ' \" \\",
+            2,
+        )
+
+
 def _read(path: Path) -> str:
     return path.read_text() if path.is_file() else ""
 

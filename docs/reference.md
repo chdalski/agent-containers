@@ -55,7 +55,9 @@ defaults to the current directory.
 The directory name is the box name: letters, digits, `.`, `_` and `-`,
 starting with a letter or digit; not `jump`. Without a terminal, `box new`
 uses the box name as `SANDBOX_HOSTNAME`, which allows only lowercase
-letters, digits and `-`.
+letters, digits and `-`. The units carry the directory's full path as
+written, so it may not hold whitespace, control characters or `%` `$` `:`
+`'` `"` `\`; `box new`, `box up` and `box autostart` refuse such a path.
 
 | Path | Written by | Content |
 |---|---|---|

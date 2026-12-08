@@ -15,6 +15,7 @@ from ...common import (
 from ._box import (
     HOSTNAME,
     TEMPLATES,
+    check_dir,
     check_name,
     templates,
 )
@@ -28,6 +29,7 @@ def new(args) -> None:
     if box.exists():
         raise Fail(f"{box} exists already", 2)
     check_name(box.name)
+    check_dir(box.absolute())
     if args.template not in templates():
         raise Fail(
             f"no template '{args.template}' (there are: {', '.join(templates())})", 2

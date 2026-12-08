@@ -6,6 +6,7 @@ from . import _gvisor
 from ._box import (
     Box,
     build_images,
+    check_dir,
     check_gateway,
     check_init,
     check_keep_id,
@@ -23,6 +24,7 @@ from ._egress import check_forward_agent, remove_unused_secrets
 def up(args) -> None:
     quadlet.check_systemd()
     box = Box(args.box_dir)
+    check_dir(box.dir)
     _gvisor.install()
     box.run.mkdir(exist_ok=True)
     write_runtime_wrapper(box)
