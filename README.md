@@ -2,8 +2,42 @@
 
 Sandboxed dev environments for coding agents, reachable over SSH.
 
+## Why
+
+A coding agent is most useful when it may work on its own: run commands,
+install tools, build and test, push a branch, without asking before each
+step. On your own machine that means trusting it with everything you can
+reach: your files, your SSH keys and tokens, other projects, your LAN.
+And an agent can be steered by what it reads: a web page, an issue, a
+dependency.
+
+agent-containers gives each project its own **box**, a dev environment in
+which the agent can do all of that while the rest stays out of reach:
+
+- **Your machine stays safe.** The agent runs in a container under
+  [gVisor](https://gvisor.dev), a kernel in user space, started by
+  rootless [Podman](https://podman.io). It sees its project, not your
+  home, your keys or your other projects.
+- **Secrets stay outside.** git, `gh` and `glab` work in the box, but the
+  GitHub and GitLab tokens stay in a sidecar next to it; the agent can
+  use them while it runs, never take them away.
+- **Your network stays closed.** The box reaches the internet, but not
+  your LAN or the host.
+- **You work as usual.** Connect with any SSH client: a terminal, an
+  editor's remote mode, or [Orca](https://github.com/stablyai/orca). The
+  box runs on your machine or on another host, starts at login if you
+  want, and survives restarts and rebuilds.
+- **Each project gets what it needs.** A Dockerfile per box for its tools,
+  test services such as databases next to it, a template to start from.
+
+What exactly is protected and what stays open is in
+[docs/security.md](docs/security.md).
+
+## How it is built
+
 - **Sandbox under gVisor:** the coding agent works in a container with
-  gVisor's user-space kernel, run by rootless Podman.
+  gVisor's user-space kernel, run by rootless Podman as systemd units
+  ([Quadlet](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html)).
 - **Sidecars without gVisor:** test services (databases, emulators) run next
   to it. The coding agent reaches them only over the network; it gets no
   container API, so it cannot start containers outside gVisor.
@@ -63,16 +97,29 @@ For git in the box without your key there, give the box an
 
 ## Documentation
 
-| Document | Answers |
-|---|---|
-| [docs/usage.md](docs/usage.md) | How do I set up a host, create a box, connect, use git, update, repair? |
-| [docs/boxes.md](docs/boxes.md) | What does every box get, what do the templates add, what is optional? |
-| [docs/architecture.md](docs/architecture.md) | How are the parts built and how do they work together? |
-| [docs/security.md](docs/security.md) | What is protected, against whom, and what stays open? |
-| [docs/reference.md](docs/reference.md) | Every command, file, setting and name |
-| [docs/findings.md](docs/findings.md) | What was tested about gVisor, Podman, networking and SSH, and what the setup does because of it |
-| [docs/glossary.md](docs/glossary.md) | The terms this project defines |
-| [CLAUDE.md](CLAUDE.md) | How to change this repository: layout, conventions, pitfalls |
+Read in this order; each builds on the one before:
+
+1. [docs/concepts.md](docs/concepts.md): the parts (host, jump host, box,
+   sandbox, gateway, egress proxy, platform, template) and how they fit
+   together
+2. [docs/boxes.md](docs/boxes.md): what every box gets, what the
+   templates add, what is optional
+3. [docs/usage.md](docs/usage.md): set up a host, create a box, connect,
+   use git, update, repair
+4. [docs/architecture.md](docs/architecture.md): how the parts work
+   inside: units, networks, the steps of `box up`
+5. [docs/security.md](docs/security.md): what is protected, against whom,
+   and what stays open
+
+To look up:
+
+- [docs/reference.md](docs/reference.md): every command, file, setting
+  and name
+- [docs/glossary.md](docs/glossary.md): the terms this project defines
+- [docs/findings.md](docs/findings.md): what was tested about gVisor,
+  Podman, networking and SSH, and what the setup does because of it
+- [AGENTS.md](AGENTS.md): for coding agents and contributors: what to read
+  before which change, layout, conventions, pitfalls
 
 ## Development
 

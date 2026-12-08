@@ -5,51 +5,9 @@ and files are listed in [reference.md](reference.md); why each part is
 there for security, in [security.md](security.md); what was tested on
 the way, in [findings.md](findings.md).
 
-The coding agent works in a gVisor sandbox and sees neither your SSH key
-nor a token. Clients reach the sandbox only through the host's jump host.
-Git, `gh` and `glab` reach GitHub and GitLab through the box's egress
-proxy, the only part that gets the token, at its start, from the host's
-Secret Service. Everything else leaves through the box's gateway, which
-keeps the sandbox out of the LAN.
-
-## Overview
-
-```mermaid
-%%{init: {"theme": "neutral", "flowchart": {"htmlLabels": false, "curve": "step"}}}%%
-flowchart LR
-  ws["Workstation<br/>Orca, terminal"]
-  subgraph host["Host"]
-    jump["jump (crun)<br/>forwarding only"]
-    subgraph box["Box"]
-      sb["sandbox (gVisor)<br/>sshd, coding agent"]
-      proxy["egress-proxy (crun)<br/>Caddy, own CA"]
-      sec["Podman secret<br/>attributes only"]
-      gw["gateway (crun)<br/>nftables"]
-    end
-    ss["Secret Service<br/>e.g. KeePassXC"]
-  end
-  hoster["GitHub, GitLab"]
-  net["Internet"]
-  lan["LAN, host"]
-
-  ws -- "ssh -J" --> jump
-  jump -- "port 22" --> sb
-  sb -- "HTTPS" --> proxy
-  proxy -- "+ token" --> hoster
-  sec -- "secret-tool lookup" --> ss
-  sec -- "token at start" --> proxy
-  sb -. "no token" .-> gw
-  gw -. "forwards" .-> net
-  gw -- "dropped" --x lan
-  linkStyle 3,4,5 stroke:#ff7a1a,stroke-width:3px
-```
-
-Arrows point from the caller. Orange marks the token: at the proxy's
-start, Podman reads it through the secret's driver from the Secret Service
-and hands it to the proxy, which adds it only to requests to the hosters.
-The dotted arrows are the sandbox's other way out: through the box's
-gateway to the internet, never to private ranges (LAN, host, other
-container networks) except what the box's `gateway.toml` allows.
+The parts and how they fit together are introduced in
+[concepts.md](concepts.md), with an overview diagram; this page goes into
+each of them.
 
 ## Containers and networks
 
@@ -345,3 +303,5 @@ with the host).
 | init | container, gVisor | prepares the home, then exits | nothing | token |
 | gateway | container, crun | forwards, masquerades, drops private ranges | its rules | token, the content of TLS connections |
 | jump | container, crun | the host's only SSH port | its host key, `authorized_keys` | the content of connections |
+
+Next: [security.md](security.md), what is protected and what stays open.

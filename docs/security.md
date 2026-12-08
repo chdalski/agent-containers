@@ -262,3 +262,6 @@ e.g. OSC 52 into the clipboard. Nothing in agent-containers limits this.
 prompt. The sandbox is the boundary, not the agent's prompts: what the
 agent may do in the sandbox is limited by the mechanisms above, not by
 asking you.
+
+To look up details: [reference.md](reference.md); the tests behind these
+statements: [findings.md](findings.md).

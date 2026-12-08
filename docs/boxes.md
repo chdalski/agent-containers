@@ -139,3 +139,5 @@ start a container outside gVisor.
 - **Limits:** sidecars take CPU and memory limits from their unit (e.g.
   `PodmanArgs=--memory=1g`); the sandbox cannot have them yet
   ([findings](findings.md#resource-limits)).
+
+Next: [usage.md](usage.md), how to set up a host, create a box and work with it.

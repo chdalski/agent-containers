@@ -1,7 +1,8 @@
 # Glossary
 
 The terms this project defines, what each means, and where it shows up. Use
-them as written here in code, docs and messages.
+them as written here in code, docs and messages. How the parts fit
+together: [concepts.md](concepts.md).
 
 ## Parts of a box
 

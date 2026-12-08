@@ -1,7 +1,7 @@
-# CLAUDE.md
+# AGENTS.md
 
-This file guides Claude Code (claude.ai/code) when it works in this
-repository.
+This file guides coding agents (Claude Code, Codex and others that read
+`AGENTS.md`) when they work in this repository.
 
 ## Project
 
@@ -17,6 +17,7 @@ and the templates for new boxes; boxes live outside it.
 
 | Before you | Read |
 |---|---|
+| do anything | `docs/concepts.md` (the parts and their names) |
 | change how something works | `docs/architecture.md`, then `docs/findings.md` (what was tested; check it before trying an alternative) |
 | touch the sandbox, networks, SSH, secrets or images | `docs/security.md` |
 | add or change a command, file or setting | `docs/reference.md` |
@@ -101,7 +102,8 @@ A new setting of a box: read it in `Box.__init__`
 ## Conventions
 
 - **Docs describe the current state.** Each fact lives in one document
-  (see the table in `README.md`): commands, files and settings in
+  (see the list in `README.md`): the parts and their names in
+  `concepts.md`; commands, files and settings in
   `reference.md`; how it works in `architecture.md`; why it is safe and
   what stays open in `security.md`; what a box contains in `boxes.md`;
   tasks in `usage.md`; test results in `findings.md`. Link to the owner

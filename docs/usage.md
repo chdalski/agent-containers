@@ -310,3 +310,5 @@ fresh home and the same fingerprint. The box directory holds
 deletes it only when you confirm in a terminal. Files root created in the
 container belong to a subuid; remove what is left with `podman unshare
 rm -rf <box>`. Tokens stay in the Secret Service.
+
+Next: [architecture.md](architecture.md), how the parts work inside.
