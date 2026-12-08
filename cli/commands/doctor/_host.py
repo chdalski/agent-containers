@@ -9,7 +9,7 @@ from ...common import Fail
 from ..box import _box
 from ._report import ERROR, NOTE, OK, WARN, Report, output
 
-TOOLS = ("podman", "git", "ssh", "ssh-add", "curl", "tar", "zstd")
+TOOLS = ("podman", "git", "ssh", "ssh-add", "curl", "tar", "zstd", "ip")
 QUADLET = ("/usr/libexec/podman/quadlet", "/usr/lib/podman/quadlet")
 
 
@@ -33,7 +33,7 @@ def check_host(report: Report) -> None:
     if any(Path(path).exists() for path in QUADLET):
         report.line(OK, "Quadlet (podman's systemd generator)")
     else:
-        report.line(ERROR, "Quadlet not found", "install podman 4.4 or newer")
+        report.line(ERROR, "Quadlet not found", "install podman 5 or newer")
     if output(["systemctl", "--user", "show-environment"])[0] == 0:
         report.line(OK, "systemd user manager answers")
     else:
