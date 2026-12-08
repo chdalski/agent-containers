@@ -1,0 +1,247 @@
+# Security
+
+What a box protects, against whom, with which mechanism, and what each
+mechanism leaves open. Tests behind the statements are in
+[findings.md](findings.md).
+
+## The model
+
+**Not trusted:** everything in the sandbox. The coding agent may follow
+instructions planted in a web page, an issue or a dependency, or a
+dependency may run code of its own. Assume that anything in the sandbox
+does what an attacker wants.
+
+**Trusted:** the host user, the host's Podman and systemd, the box
+directory, this repository, the Secret Service, and the workstation's
+SSH client.
+
+| Asset | Protected by | What stays open |
+|---|---|---|
+| The host: its files, other projects, processes | [gVisor, rootless Podman](#sandbox) | A gVisor escape plus a Podman escape |
+| Your SSH key | [No key in the sandbox](#ssh-access); `ForwardAgent no` | With `ForwardAgent yes`, every process in the box signs with it while you are connected |
+| Tokens for GitHub and GitLab | [Egress proxy](#egress-proxy) | Their use while the box runs, within the token's scope |
+| LAN and host services | [Gateway](#gateway) | What `gateway.toml` allows; DNS names through the host's resolver |
+| Other boxes | Own networks per box | Every port of other sandboxes on `ssh-access` |
+| The workstation | Little | [Clients](#clients) can be steered by what runs in the sandbox |
+| The project's code and data | Nothing | The sandbox has it and the internet; it goes to the model's provider anyway |
+
+The internet stays open on purpose. The code goes to the model's
+provider anyway, and any list open enough for work (GitHub, package
+registries, the model's API) is a way out of its own. The gateway closes
+what an open internet does not need: the LAN and the host.
+
+## Sandbox
+
+**Mechanism:** the sandbox and the init container run under gVisor
+(`runsc`), a kernel in user space: system calls of the sandbox reach
+gVisor, not the host kernel. Rootless Podman runs them as your user with
+user namespaces; `keep-id` maps `box-user` to you, and root in the
+container to a subuid without rights on the host. The sandbox has no
+container API (no Podman socket), no `sudo`, and no capability
+`NET_ADMIN` or `NET_RAW`. `box up` and `doctor` check that the sandbox
+runs on runsc and that keep-id is in effect.
+
+**Protects against:** a process in the sandbox that attacks the host
+kernel, starts containers outside gVisor, reads files of the host, or
+changes routes and firewall rules.
+
+**Leaves open:**
+
+- What is mounted: the workspace (read-write, your files on the host),
+  `run/authorized_keys` and `gitconfig` (read-only), the egress proxy's CA
+  certificate and environment (read-only).
+- SELinux labels are off for the two gVisor containers
+  (`SecurityLabelDisable`): gVisor does not run with them. The boundary
+  is gVisor alone.
+- Root inside the sandbox: an image may contain setuid programs; there
+  is no `sudo`, but nothing stops a box's Dockerfile from adding one.
+
+## Gateway
+
+**Mechanism:** the sandbox and the init container sit on the box's
+`outbound` network. It has no route of its own (`no_default_route`) and
+one default route to the box's gateway, an Alpine container with
+nftables. The gateway forwards to the internet and masquerades. It drops
+traffic to private and reserved ranges (`10/8`, `172.16/12`, `192.168/16`,
+`100.64/10`, `169.254/16`, `127/8`, `0/8`, `224/3`), all IPv6, and all
+traffic that does not come from the box's subnet. `gateway.toml` allows
+single addresses and ports ([reference](reference.md#gatewaytoml)). The
+network to the jump host (`ssh-access`) has no default route either.
+gVisor refuses route changes and raw sockets without `NET_ADMIN` and
+`NET_RAW`, so root in the sandbox cannot go around the gateway. `box up`
+and `doctor` check that the gateway is the sandbox's only default route.
+
+**Protects against:** the sandbox reaching the router, printers, NAS and
+other machines in the LAN, services on the host (through bridge
+addresses or `host.containers.internal`), and other container networks.
+
+**Leaves open:**
+
+- The internet, including uploads of anything the sandbox can read.
+- **DNS** does not pass the gateway: the sandbox asks Podman's resolver,
+  which asks the host's. The sandbox can resolve LAN names and send data
+  out in DNS queries.
+- A second way out: the [egress proxy](#egress-proxy), for the hosters'
+  names only.
+- Addresses outside the private ranges that belong to the LAN, e.g. a
+  host on a public address or `198.18.0.0/15`.
+- **Other sandboxes:** all sandboxes of a host share `ssh-access`, a
+  bridge without filters, so they reach every port of each other there
+  (follows from the bridge; not tested).
+
+## Sidecars
+
+A sidecar runs with crun, not gVisor; the sandbox reaches it only over
+the internal `services` network, which has no internet. A sidecar on the
+`egress` network as well (`${EGRESS_NETWORK}`) leaves the box: whatever
+the sandbox can make it do, it then does outside, past the gateway. So
+only the platform's own sidecars that go out for the sandbox (gateway,
+egress proxy) join `egress`, and each secret mechanism gets its own
+sidecar: a hole in one gives away only its secrets.
+
+Passwords of test services (e.g. `POSTGRES_PASSWORD=test`) are in the
+unit and reachable by the sandbox; they guard throwaway data only.
+
+## SSH access
+
+**Mechanism:**
+
+- **Jump host:** the host's only SSH port, bound to `127.0.0.1` unless
+  you choose the network. Key login only, user `jump` only, no shell
+  (`ForceCommand /sbin/nologin`), no TTY, no agent or X11 forwarding, no
+  tunnels; forwarding only to port 22 (`PermitOpen *:22`). `jump up`
+  tests that a session is refused.
+- **Sandbox:** sshd with key login only, only for `box-user`, no root
+  login. The sandbox publishes no port; only the jump host reaches it.
+- **End to end:** the client logs in to the sandbox through the jump
+  host; the jump host forwards encrypted data only.
+- **Host keys** stay on volumes, so a fingerprint changes only when you
+  delete the volume.
+
+**Leaves open:**
+
+- **Authorized keys:** every key in your ssh-agent at `jump up` and `box
+  up` may log in to the jump host and to every box. A key removed from
+  the agent stays authorized until the next `up`.
+- `PermitOpen *:22` lets any authorized key reach port 22 of every
+  sandbox on the host.
+- `PerSourcePenalties no` on the jump host: behind Podman's port
+  forwarding all clients share one address, and OpenSSH's penalties
+  locked them all out ([findings](findings.md#ssh)). There is no
+  brute-force penalty; with key-only login that costs little.
+- **A port open to the network:** with `JUMP_BIND=0.0.0.0` the firewall
+  zone decides who reaches it ([usage](usage.md#several-hosts)).
+- **Forwarding in the sandbox:** its sshd allows agent and TCP forwarding,
+  so `ForwardAgent yes` and port forwards work if the client asks for
+  them.
+- **`ForwardAgent yes`** gives every process in the box your key while
+  you are connected: it can push anywhere with it and log in to other
+  hosts. `box up` warns for a box with `egress.toml`. Without the egress
+  proxy, pushing from the box needs the forwarded agent.
+
+## Egress proxy
+
+**Mechanism:** a sidecar (Caddy, crun) holds the box's GitHub and GitLab
+tokens and adds them on the way out. In the sandbox the hosters' names
+resolve to the proxy, which answers with certificates of a CA of its own.
+The CA is valid only for the hosters' names (X.509 name constraints), and
+only the sandbox trusts it. The proxy adds the token:
+
+- for git, only on the paths of the box's `repos`; public clones and
+  downloads pass without it;
+- for the APIs and MCP servers only with `api = true`; otherwise it
+  removes the sandbox's own token headers;
+- for `api.githubcopilot.com`, only on `/mcp`; everything else there
+  gets 403.
+
+The token comes from the host's Secret Service at each start of the
+proxy. `box up` checks that it exists; nothing writes it to disk.
+
+**Protects against:** the token leaving the box. The sandbox can use the
+token's permissions while the box runs, but cannot take the token away.
+
+**Leaves open:**
+
+- **Use within scope:** with `api = true`, GraphQL and the MCP servers
+  name no repository in their path; there the token's own permissions
+  are the only limit. Give each token only what the box needs (e.g. a
+  fine-grained token for its repositories).
+- **One token per hoster and box;** all `repos` of a hoster share it.
+- **The CA key** lies unencrypted in `<box>/run/egress-proxy/ca/root.key`
+  (mode 600), valid for 10 years; it is made again only when the names
+  change. Whoever reads it can make certificates for the hosters' names
+  that the sandbox trusts.
+- **Upstream DNS:** the proxy resolves the hosters through `9.9.9.9` and
+  `1.1.1.1` (IPv4), because inside the box their names point to itself.
+- **During `box up`** the CLI reads the token once to check it, in
+  memory only.
+- A taken-over proxy can pass its tokens out through the sandbox, which
+  has its own way out.
+
+## Secrets on the host
+
+The Podman secret of a box holds only the attributes of its Secret
+Service entry (`service agent-containers box <tokens> key <hoster>`), in
+`~/.local/share/agent-containers/secrets/`; a shell driver
+(`platform/host/secret-service-driver.sh`) looks the value up at each
+start. The sandbox has no access to the host's D-Bus.
+
+**Leaves open:** any process of the host user can read and delete
+Secret Service entries without a prompt while the database is unlocked
+(tested with KeePassXC). The host user is trusted.
+
+## Workspace and box directory
+
+- `box up` clones `REPO_URL` once, on the host, with your SSH key. After
+  that the host never runs git in `<box>/workspace/`: the coding agent can
+  write `.git/config` (e.g. `core.fsmonitor`) and hooks there, which git
+  on the host would run as you. If you must, use
+  `git -c core.fsmonitor= -c core.hooksPath=/dev/null`.
+- Box directories live outside this repository and the project's
+  repository: their files decide what runs on the host and what is
+  mounted, so neither the coding agent nor a change to a project may
+  reach them.
+- What root in the sandbox creates in the workspace belongs to a subuid,
+  not to you.
+
+## Clients
+
+Orca, VS Code and similar clients install a server into the sandbox's
+home, which the coding agent can write. A taken-over sandbox can change
+that server, and the client then talks to code the agent controls.
+Client–server protocols are no security boundary: Microsoft's Remote-SSH
+documentation warns that a compromised remote can run code on the local
+machine. Known ways in VS Code: automatic port forwarding to the
+client's `localhost`, opening URLs, extensions that run on the client.
+Orca is not checked. Terminals can be written to with escape sequences,
+e.g. OSC 52 into the clipboard. Nothing in agent-containers limits this.
+
+## Images and updates
+
+- **No automatic updates.** `box up` builds without `--pull`: the Ubuntu
+  base image, `alpine:3` (gateway, jump host) and cached package layers
+  stay as they were first fetched. Sidecar images (`caddy:2-alpine`,
+  `postgres:17-alpine`) are pulled only when missing. gVisor is
+  downloaded once. How to update: [usage](usage.md#updating).
+- **gVisor download:** the latest release, checked against a SHA-512 from
+  the same server. That catches a broken download, not a forged one.
+- **Install scripts:** `claude-dev` runs the install scripts of starship,
+  mise and Claude Code (`curl … | sh`) without pinning a version.
+- **GitHub's SSH host keys** are fetched over TLS from GitHub's API at
+  build time.
+
+## Availability
+
+- The sandbox has no CPU or memory limit: rootless gVisor cannot set up
+  cgroups, so it would not see its limits
+  ([findings](findings.md#resource-limits)). A box can slow down or
+  starve the host.
+- A health check restarts a sandbox whose sshd stops listening or whose
+  logins hang before authentication ([units](architecture.md#units)).
+
+## The coding agent's own settings
+
+`claude-dev` starts Claude Code in auto mode without its permission
+prompt. The sandbox is the boundary, not the agent's prompts: what the
+agent may do in the sandbox is limited by the mechanisms above, not by
+asking you.

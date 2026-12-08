@@ -57,6 +57,6 @@ them as written here in code, docs and messages.
 | Term | Meaning | Where |
 |---|---|---|
 | **Platform** | What every box uses directly from this repository, never copied: base images, unit templates of the box and the jump host, rules for sidecars. `git pull` updates it for all boxes. | `platform/` |
-| **Template** | The start of a new box, copied once by `box new`; the copy belongs to the box. `common/` plus one template folder. Sidecar templates are added to a box by hand. | `templates/box/<name>/`, `templates/box/common/`, `templates/sidecars/<name>/` |
+| **Template** | The start of a new box, copied once by `box new`; the copy belongs to the box. `common/` plus one template folder. | `templates/box/<name>/`, `templates/box/common/` |
 | **Experiments** | Scripts that test the substrate (gVisor, Podman, networking), not this code; their results are the findings. | `experiments/` |
 | **Findings** | What was tested about the substrate and what the setup does because of it. | `docs/findings.md` |

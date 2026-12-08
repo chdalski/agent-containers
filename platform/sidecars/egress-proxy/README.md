@@ -4,7 +4,7 @@ A sidecar (Caddy, crun) that holds the box's tokens and adds them on the
 way out: git, and with `api = true` also `gh`, `glab` and the hosters' MCP
 servers, work in the sandbox with the real URLs, without a key or token
 there. Results in [docs/findings.md](../../../docs/findings.md#secrets-through-an-egress-proxy),
-design in [docs/security/secrets.md](../../../docs/security/secrets.md).
+security in [docs/security.md](../../../docs/security.md#egress-proxy).
 
 ## Turning it on
 
