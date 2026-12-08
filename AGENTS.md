@@ -99,6 +99,15 @@ A new setting of a box: read it in `Box.__init__`
 - `bin/`, `platform/jump/.env`, `platform/jump/run/` — generated or
   personal, gitignored
 
+## Language
+
+Everything written to this repository is in English, whatever language
+the user chats in: code, comments, docs, tests, templates, unit files,
+CLI output, commit messages, and local notes such as `TODO.md`. No
+exceptions: translate quoted non-English material (the user's words,
+notes from a box or a project) before it goes into a file or a commit
+message. Chat replies may use the user's language.
+
 ## Conventions
 
 - **Docs describe the current state.** Each fact lives in one document
@@ -110,7 +119,6 @@ A new setting of a box: read it in `Box.__init__`
   instead of repeating a fact; a copy drifts when one is updated and the
   other is not. Update the owning document in the same commit as the
   code. Plans and rejected options go nowhere in the repository.
-- Everything in English: code, comments, docs.
 - No personal data in tracked files (names, domains, private paths, hosts).
   Personal values go into gitignored files with a tracked `.example`.
 - Comments explain why, especially for workarounds; each workaround names
