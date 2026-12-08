@@ -3,7 +3,6 @@
 import shutil
 from pathlib import Path
 
-from ... import quadlet
 from ...common import (
     PROG,
     Fail,
@@ -16,6 +15,7 @@ from ...common import (
 from ._box import (
     HOSTNAME,
     TEMPLATES,
+    check_name,
     templates,
 )
 
@@ -27,8 +27,7 @@ def new(args) -> None:
     box = Path(args.box_dir)
     if box.exists():
         raise Fail(f"{box} exists already", 2)
-    if not quadlet.UNIT_NAME.fullmatch(box.name):
-        raise Fail(f"box name '{box.name}': letters, digits, '.', '_' and '-' only", 2)
+    check_name(box.name)
     if args.template not in templates():
         raise Fail(
             f"no template '{args.template}' (there are: {', '.join(templates())})", 2

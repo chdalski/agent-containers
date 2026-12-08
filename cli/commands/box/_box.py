@@ -65,6 +65,16 @@ def _read(path: Path) -> str:
     return path.read_text() if path.is_file() else ""
 
 
+def check_name(name: str) -> None:
+    """A box name becomes part of unit, container and volume names. "jump"
+    is the jump host's: its unit directory and its hostkeys volume would be
+    the box's, and box up would remove the jump host's units."""
+    if not quadlet.UNIT_NAME.fullmatch(name):
+        raise Fail(f"box name '{name}': letters, digits, '.', '_' and '-' only", 2)
+    if name == jump_host.UNIT_DIR.name:
+        raise Fail(f"box name '{name}' is the jump host's; choose another", 2)
+
+
 class Box:
     """Paths, names and settings of one box directory."""
 
@@ -98,10 +108,7 @@ class Box:
                     2,
                 )
         self.name = self.dir.name
-        if not quadlet.UNIT_NAME.fullmatch(self.name):
-            raise Fail(
-                f"box name '{self.name}': letters, digits, '.', '_' and '-' only", 2
-            )
+        check_name(self.name)
         self.run = self.dir / "run"
         self.env_file = self.dir / ".env"
         self.runtime = self.run / "runsc-rootless"
