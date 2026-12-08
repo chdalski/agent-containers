@@ -16,8 +16,8 @@
 # root in the sandbox can get around the gateway: a route over netlink and
 # raw sockets (needs NET_ADMIN or NET_RAW, which Podman does not grant).
 # Finally the gateway's drop counter. A control container on a plain
-# network (no gateway), as every sandbox is today, shows the same targets
-# reached.
+# network (no gateway), as every sandbox was before the gateway, shows the
+# same targets reached.
 #
 # Needs: a box that was started once (for its run/runsc-rootless) and
 # agent-containers-base:ubuntu-26.04. Builds two images and removes them.

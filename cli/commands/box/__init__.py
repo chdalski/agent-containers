@@ -18,7 +18,8 @@ with rootless Podman and systemd (Quadlet).
 BOX_DIR defaults to the current directory. A box is a directory outside
 this repository:
   sandbox/     the sandbox image: Dockerfile (FROM agent-containers-base:
-               <distro>-<version> + project tools), home/, home-setup.d/
+               <distro>-<version> + project tools), home-defaults/,
+               home-setup.d/
   .env         SANDBOX_HOSTNAME, REPO_URL, SIDECARS, AUTOSTART
                (see templates/box/common/.env.example)
   gitconfig    the coding agent's Git identity, mounted as /etc/gitconfig

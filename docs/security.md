@@ -222,7 +222,7 @@ e.g. OSC 52 into the clipboard. Nothing in agent-containers limits this.
   base image, `alpine:3` (gateway, jump host) and cached package layers
   stay as they were first fetched. Sidecar images (`caddy:2-alpine`,
   `postgres:17-alpine`) are pulled only when missing. gVisor is
-  downloaded once. How to update: [usage](usage.md#updating).
+  downloaded once. How to update: [usage](usage.md#update).
 - **gVisor download:** the latest release, checked against a SHA-512 from
   the same server. That catches a broken download, not a forged one.
 - **Install scripts:** `claude-dev` runs the install scripts of starship,

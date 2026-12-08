@@ -24,7 +24,7 @@ FROM localhost/agent-containers-base:ubuntu-26.04
 # with which the coding agent builds libraries into ~/.local without root.
 # rustup: cargo and rustc in /usr/bin, toolchains in the home (~/.rustup),
 # chosen per project by rust-toolchain.toml. mold: the linker that
-# home/.cargo/config.toml selects.
+# home-defaults/.cargo/config.toml selects.
 # gh and glab: the GitHub and GitLab CLIs; their tokens come from the box's
 # egress proxy (egress.toml), not from the sandbox.
 # xvfb and the libraries after it: Electron apps run headless, e.g. VS Code

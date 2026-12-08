@@ -55,7 +55,7 @@ Compose 5.8 as Compose provider, OpenSSH 10.2 in the container, on Fedora 45
   policy and does not restart it, but exits 125: Podman then runs `runsc
   update --resources`, which fails rootless ("cgroup cannot be nil"). On
   crun containers it exits 0. The Compose setup read the policy back; the
-  Quadlet setup uses no restart policy.
+  Quadlet setup sets none in Podman: systemd restarts (`Restart=on-failure`).
 
 ## Publishing a port to a gVisor container
 
@@ -79,7 +79,7 @@ Tested from the same machine, via `127.0.0.1` and via the LAN address:
 - A connection over the container network does reach the own netstack: a
   `socat` container with crun on the same bridge, publishing the port and
   forwarding to `dev:22`, worked from `127.0.0.1`.
-- → No port on the dev container. The jump host (crun) reaches it over the
+- → No port on the sandbox. The jump host (crun) reaches it over the
   container network; gVisor keeps its own netstack.
 
 ## A gVisor container and its sidecars
@@ -112,7 +112,7 @@ API?
   driver (gVisor issue #13944, open).
 - A socket to a Podman outside gVisor lets the sandbox start any container
   outside gVisor, which bypasses it.
-- → Test services run as sidecars that the dev container reaches only over
+- → Test services run as sidecars that the sandbox reaches only over
   the network.
 
 ## Resource limits
@@ -160,8 +160,8 @@ service (`[Service]`):
   size themselves to the host (e.g. 16 build jobs on 2 CPUs).
 - A memory overrun without swap ends sshd, Orca's server and all agents
   at once; with swap allowed the box slows down instead.
-- → The sandbox runs without limits until gVisor sets up cgroups without
-  root; then `--ignore-cgroups` goes and limits become visible inside.
+- → The sandbox runs without limits (`--ignore-cgroups`), as long as gVisor
+  cannot set up cgroups without root.
   Sidecars (crun) take limits from their unit as usual.
 
 ## User namespaces and bind mounts
@@ -356,12 +356,12 @@ the Compose setup did.
 Can a box run as Quadlet units (systemd, `~/.config/containers/systemd/`)
 instead of two Compose projects? Tested with `experiments/quadlet.sh`
 (Podman 6.2.1): an internal network, a Postgres sidecar with a healthcheck
-and `Notify=healthy`, and `dev` from `agent-containers-base`.
+and `Notify=healthy`, and the sandbox from `agent-containers-base`.
 
 - **Runtime per container:** `GlobalArgs=--runtime=<path>/runsc-rootless`
-  runs `dev` under gVisor. Quadlet calls plain `podman run`, which honours
+  runs the sandbox under gVisor. Quadlet calls plain `podman run`, which honours
   `--runtime`; only the Compose API ignores it. No private Podman service.
-- **Order:** with `After=` on the sidecar and `Notify=healthy` there, `dev`
+- **Order:** with `After=` on the sidecar and `Notify=healthy` there, the sandbox
   started 70–560 ms after the sidecar became healthy.
 - **keep-id** (`UserNS=keep-id`, `User=0`), the internal network, the
   shared network with `NetworkAlias=` and the SSH login through the jump
@@ -372,17 +372,17 @@ and `Notify=healthy`, and `dev` from `agent-containers-base`.
 - **Isolation:** a unit that fails to start (missing image) leaves the other
   units running; each unit is its own service.
 - **Coupling:** with `Requires=` on the sidecar, restarting the sidecar
-  restarts `dev` too. With `Wants=` (plus `After=`) `dev` keeps running and
+  restarts the sandbox too. With `Wants=` (plus `After=`) the sandbox keeps running and
   the start order still holds.
 - → agent-containers runs every box and the jump host as Quadlet units,
-  with `Wants=` from `dev` to its sidecars.
+  with `Wants=` from the sandbox to its sidecars.
 - **Init container** (tested with `experiments/quadlet.sh`): a `.container`
-  unit with `[Service] Type=oneshot`, dev's image, gVisor (`--runtime`),
+  unit with `[Service] Type=oneshot`, the sandbox's image, gVisor (`--runtime`),
   `UserNS=keep-id:uid=1000,gid=1000` with `User=1000` and the home volume.
-  With `Wants=` and `After=` on it, dev started about 130 ms after it
-  finished; what it wrote into the home belonged to uid 1000 and dev saw
+  With `Wants=` and `After=` on it, the sandbox started about 130 ms after it
+  finished; what it wrote into the home belonged to uid 1000 and the sandbox saw
   it. Without `RemainAfterExit` the oneshot goes inactive when done, so it
-  runs again at every start of dev. When it failed (exit 1), dev started
+  runs again at every start of the sandbox. When it failed (exit 1), the sandbox started
   anyway.
 
 ## Secrets through an egress proxy
@@ -420,7 +420,7 @@ with TLS under GitHub's own names.
   gives `404`, and Claude Code connects to GitHub's hosted MCP server
   (`https://api.githubcopilot.com/mcp/`) without a header (46 tools).
 - **CA file mode:** Claude Code warned "Ignoring extra certs … Permission
-  denied" for a certificate with mode 600; `COPY --chmod=644`.
+  denied" for a certificate with mode 600; → `box up` gives it mode 644.
 - **As part of the platform** (`egress.toml`, see
   `platform/sidecars/egress-proxy/`): the same results with nothing added
   to the box's Dockerfile or gitconfig. The sandbox mounts the CA's
