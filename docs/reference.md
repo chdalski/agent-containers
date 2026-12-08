@@ -1,0 +1,211 @@
+# Reference
+
+Every command, file and setting of agent-containers, with its rules. How
+to use them is in [usage.md](usage.md); what they do inside is in
+[architecture.md](architecture.md).
+
+## Host requirements
+
+- Linux with systemd (a user manager: `systemctl --user`), cgroup v2.
+- Rootless Podman 5 or newer with Quadlet (tested with 6.2), and
+  subuid/subgid ranges for your user.
+- OpenSSH (`ssh`, `ssh-add`) with an ssh-agent that holds your key.
+- Python 3.11 or newer (standard library only), `git`, `curl`, `tar`,
+  `zstd`, `sha512sum`, `ip` (iproute2), `journalctl`.
+- For a box with `egress.toml`: `openssl` and `secret-tool` (libsecret),
+  and a Secret Service such as KeePassXC or GNOME Keyring.
+- x86_64 or arm64: gVisor is downloaded for the host's architecture.
+
+`doctor` checks `podman`, `git`, `ssh`, `ssh-add`, `curl`, `tar`, `zstd`
+and `ip`, Quadlet, the systemd user manager and the subuid/subgid ranges.
+
+## Commands
+
+`agent-containers` runs from the clone of this repository. `BOX_DIR`
+defaults to the current directory.
+
+| Command | What it does |
+|---|---|
+| `jump up` | Builds and starts the jump host, then tests a login. Asks for its settings at the first run. |
+| `jump down` | Stops it and removes its units. The host key volume stays. |
+| `jump remove [--yes] [--hostkey]` | `down`, then deletes its image, `platform/jump/run/` and the network `agent-containers-ssh-access` once no box uses it. Asks about the host key (default: keep). `platform/jump/.env` stays. |
+| `jump autostart on\|off` | Starts the jump host at login, or not. Needs its units (one `jump up`). |
+| `box new BOX_DIR [--template NAME]` | Creates a box from `templates/box/` (default `minimal`). Asks for hostname, repository and Git identity; without a terminal it takes the defaults. Fails if `BOX_DIR` exists. |
+| `box templates` | Lists the templates with the first comment line of their Dockerfile. |
+| `box up [BOX_DIR]` | Clones, builds, writes the units, restarts the box and checks it ([steps](architecture.md#box-up)). |
+| `box down [BOX_DIR]` | Stops the box, removes its units and networks. Volumes, workspace, Podman secrets and `run/` stay. |
+| `box remove [BOX_DIR] [--yes] [--hostkey]` | `down`, then deletes the home volume, the volumes its sidecars name, the image, `run/` and (while `egress.toml` exists) its Podman secrets. Asks first; `--yes` does not ask and keeps the host key and the directory. Asks about the host key (`--hostkey` deletes it) and then about the box directory (never deleted without a terminal). |
+| `box autostart on\|off [BOX_DIR]` | Starts the box at login, or not. Before the first `box up` it only writes `.env`. |
+| `box status [BOX_DIR]` | Reads the state of one box: units, health, init, image, autostart, next step. |
+| `box list` | One line per box: BOX, STATE, AUTOSTART, INIT, HOSTNAME, DIRECTORY, then the jump host. Lists boxes with units, and with `[boxes] dir` also the boxes there without units. |
+| `doctor [BOX_DIR] [--quick]` | Reads and checks host, jump host and boxes from the bottom up, with the next step per problem. `BOX_DIR`: only that box (without the network and leftover sections). `--quick`: no login tests. |
+
+- **Exit codes:** 0 success; 1 a step failed (also `doctor` with a ✗
+  line); 2 wrong input (a missing file, a bad name or value); 130 Ctrl-C.
+- **Output:** `OK:` lines on stdout; `WARNING:` and `ERROR:` on stderr.
+  `doctor` marks lines with ✓ (works), ✗ (broken), ! (warning) and ·
+  (note).
+- **Read-only:** `box status`, `box list` and `doctor` change nothing.
+  `doctor` never asks for root, so it does not check the firewall.
+
+## Box directory
+
+The directory name is the box name: letters, digits, `.`, `_` and `-`,
+starting with a letter or digit; not `jump`.
+
+| Path | Written by | Content |
+|---|---|---|
+| `.env` | you (`box new`) | [Settings](#env) |
+| `gitconfig` | you (`box new`) | The coding agent's Git identity; read-only as `/etc/gitconfig` |
+| `sandbox/Dockerfile` | you (template) | The sandbox image: `FROM localhost/agent-containers-base:<distribution>-<version>` plus the project's tools. Built with `sandbox/` as context. |
+| `sandbox/home-defaults/` | you (template), optional | Files copied into the home when missing ([how](architecture.md#preparing-the-home)) |
+| `sandbox/home-setup.d/` | you (template), optional | Scripts run in the home when new or changed |
+| `sidecars/<name>/<name>.container` | you (template), optional | A [sidecar](boxes.md#sidecars), started when `SIDECARS` names it |
+| `gateway.toml` | you, optional | [LAN exceptions](#gatewaytoml) |
+| `egress.toml` | you, optional | [The egress proxy](#egresstoml) |
+| `defaults.env` | template only | Values `box new` puts into `.env`; not read after that |
+| `workspace/<name>/` | `box up`, then the coding agent | The clone of `REPO_URL` |
+| `run/` | `box up` | Generated; see below |
+
+| `run/` file | Content |
+|---|---|
+| `authorized_keys` | The public keys of `ssh-add -L` at the last `box up` |
+| `runsc-rootless` | runsc with `--ignore-cgroups`; the runtime of sandbox and init container |
+| `known_hosts` | The sandbox's host key, for the login test |
+| `gateway/gateway.nft` | The gateway's nftables rules |
+| `egress-proxy/ca/` | With `egress.toml`: the proxy's CA (`root.crt`, `root.key`, `names`) |
+| `egress-proxy/Caddyfile`, `egress-proxy/environment` | With `egress.toml`: the proxy's config, the sandbox's environment |
+
+### `.env`
+
+`KEY=value` lines. Values are taken as written: no quotes are removed, and
+`#` starts a comment only at the start of a line. Other keys are ignored.
+Changes take effect at the next `box up`. No secrets: values end up in
+unit files.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `SANDBOX_HOSTNAME` | box name | The sandbox's hostname and its name on `agent-containers-ssh-access`, the `HostName` in `ssh_config`. Lowercase letters, digits and `-`. Must be unique per host (not checked) and should be unique across hosts. `DEV_HOSTNAME` is read if it is missing. |
+| `REPO_URL` | empty | The repository `box up` clones once into `workspace/<name>`; `<name>` is the last part of the URL without `.git`. Empty: no clone. |
+| `SIDECARS` | empty | Folder names in `sidecars/`, separated by spaces. Not `gateway`; not `egress-proxy` while `egress.toml` exists. |
+| `AUTOSTART` | `no` | `yes` or `no`. Set with `box autostart`. |
+
+### `gateway.toml`
+
+```toml
+allow = ["192.168.178.10:443", "192.168.178.32/28"]
+```
+
+`allow` is the only key. Each entry is `ADDRESS[/PREFIX][:PORT]`: an IPv4
+address or network inside a private range, a port from 1 to 65535 that
+holds for TCP and UDP. Without a port, every port. The private ranges the
+gateway drops unless allowed: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`,
+`127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.168.0.0/16`,
+`224.0.0.0/3`. IPv6 is dropped completely.
+
+### `egress.toml`
+
+```toml
+tokens = "myproject"         # optional; default: the box name
+
+[github]
+repos = ["owner/repo"]       # git gets the token for these only
+api = true                   # optional, default false
+
+[gitlab]
+host = "gitlab.com"          # optional; a self-managed GitLab's name
+repos = ["group/sub/project"]
+api = true
+```
+
+| Key | Rules |
+|---|---|
+| `tokens` | Letters, digits, `.`, `_`, `-`. The `box` attribute of the Secret Service entries ([how to store them](usage.md#git-through-the-egress-proxy)). |
+| `[github]`, `[gitlab]` | One table per hoster; at least one. Other top-level keys are errors. Unknown keys inside a table are ignored. GitHub Enterprise is not supported (no `host`). |
+| `repos` | GitHub `owner/repo`; GitLab `group(/subgroup)*/project`. Git requests to these paths get the token. |
+| `api` | `true` or `false`. `true`: every API request gets the token (GitHub's REST, GraphQL and MCP server; GitLab's `/api/v4/` and `/api/graphql`). `false`: the sandbox's own token headers are removed. |
+| `host` | GitLab only; a DNS name with at least one dot. |
+
+### `defaults.env`
+
+In a template only. `box new` puts each key into the new box's `.env`,
+also keys `.env.example` does not have.
+
+## Host configuration
+
+`~/.config/agent-containers/config.toml` (`$XDG_CONFIG_HOME` is honoured).
+Optional; without it every default applies.
+
+```toml
+[build.base.ubuntu]              # build arguments of every Ubuntu base
+APT_MIRROR = "http://mirror.example/ubuntu"
+
+[build.base."ubuntu-24.04"]      # of one base tag; wins over the table above
+
+[build.sandbox]                  # of every sandbox image
+
+[boxes]
+dir = "~/boxes"                  # box list and doctor also find boxes here
+```
+
+- Values are strings or numbers; booleans are errors, nested tables are
+  skipped. `VERSION` is an error: the box's `FROM` tag sets it.
+- A Dockerfile uses an argument only if it declares it with `ARG`. The
+  Ubuntu base knows `APT_MIRROR`: a mirror instead of `archive.ubuntu.com`
+  and `security.ubuntu.com`, also for every box image on that base.
+- A changed base argument rebuilds that base, and then every box on it.
+- `[build.sandbox]` does not reach the images of the gateway and the jump
+  host.
+
+## Jump host settings
+
+`platform/jump/.env`, gitignored, written by the first `jump up`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `JUMP_BIND` | `127.0.0.1` | `127.0.0.1`: this host only. `0.0.0.0`: the network; the firewall decides per zone. |
+| `JUMP_PORT` | `2222` | The host port. |
+| `AUTOSTART` | `no` | `yes` or `no`. Set with `jump autostart`. |
+
+Edit the file, or delete it and run `jump up` to be asked again.
+
+## Sidecar units
+
+A sidecar unit is a Quadlet `.container` file. agent-containers installs
+it as `agent-containers-<box>-<name>.container` and replaces `${NAME}` for
+these names; any other text stays as written, so a misspelt placeholder
+reaches the unit unchanged.
+
+| Placeholder | Value |
+|---|---|
+| `${BOX_NAME}` | The box name |
+| `${BOX_DIR}` | The box directory; use it for files of the sidecar (relative paths would point into the unit directory) |
+| `${SERVICES_NETWORK}` | The box's internal network, for `Network=` |
+| `${EGRESS_NETWORK}` | The box's network to the internet; only for a sidecar that must leave the box ([why](security.md#sidecars)) |
+
+The other values the box's own units use are filled in too
+(`SANDBOX_HOSTNAME`, `OUTBOUND_NETWORK`, `GATEWAY_IP` …); do not rely on
+them in a sidecar.
+
+## Names
+
+Everything is named `agent-containers-…`, so nothing hides a system unit
+and boxes do not collide:
+
+| Of | Names |
+|---|---|
+| A box | Units and containers `-<box>-sandbox`, `-<box>-init`, `-<box>-gateway`, `-<box>-egress-proxy`, `-<box>-<sidecar>`; networks `-<box>-outbound`, `-<box>-egress`, `-<box>-services`; image `-<box>-sandbox`; volumes `-<box>-home`, `-<box>-hostkeys`; Podman secrets `-<box>-github`, `-<box>-gitlab` |
+| The jump host | Unit and container `agent-containers-jump`, volume `agent-containers-jump-hostkeys`, image `agent-containers-jump` |
+| Shared | Network `agent-containers-ssh-access`; images `agent-containers-base:<tag>`, `agent-containers-gateway` |
+
+## Files on the host
+
+| Path | Content |
+|---|---|
+| `~/.config/containers/systemd/agent-containers/<box>/`, `…/jump/` | The generated units. Do not edit them; edit their templates. |
+| `~/.config/agent-containers/config.toml` | Host configuration |
+| `~/.local/share/agent-containers/` | The Secret Service driver and the attribute files of the Podman secrets (no values) |
+| `bin/` in this repository | gVisor (`runsc`), gitignored |
+| `platform/jump/.env`, `platform/jump/run/` | Jump host settings, its `authorized_keys` and `known_hosts`; gitignored |
+| `<box>/run/` | See [Box directory](#box-directory) |
+| In the home volume: `~/.local/state/agent-containers/home-setup/` | Checksums of the home setup scripts that ran |
