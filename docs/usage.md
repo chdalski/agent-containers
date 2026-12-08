@@ -217,7 +217,7 @@ Host <box>-<host>
 | What | How |
 |---|---|
 | agent-containers | `git pull` in the clone, then `jump up` and `box up` for each box: units and images change only then |
-| The base image and its packages | `podman pull docker.io/library/ubuntu:<version>`, then `box up`. A newer Ubuntu image makes the base build again, and with it the box image. Nothing runs `apt-get upgrade`: updates arrive with the Ubuntu images Docker Hub publishes. |
+| The base image and its packages | `podman pull docker.io/library/ubuntu:<version>`, then `box up`. A newer Ubuntu image makes the base build again, and with it the box image; the base's `apt-get upgrade` then also takes the updates published since that image. With the same image, the cached layers stay. |
 | Packages of the box image only | `box down`, `podman rmi localhost/agent-containers-<box>-sandbox`, then `box up` |
 | Gateway, jump host | `podman pull docker.io/library/alpine:3`, then `box up` (gateway) and `jump up` |
 | Sidecar images | `podman pull <image>` (e.g. `docker.io/library/caddy:2-alpine`), then `box up` |

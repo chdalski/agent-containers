@@ -228,7 +228,9 @@ e.g. OSC 52 into the clipboard. Nothing in agent-containers limits this.
 
 ## Images and updates
 
-- **No automatic updates.** `box up` builds without `--pull`: the Ubuntu
+- **No automatic updates.** The base runs `apt-get upgrade`, but only
+  when its layer is built again: `box up` builds with the cache and
+  without `--pull`. The Ubuntu
   base image, `alpine:3` (gateway, jump host) and cached package layers
   stay as they were first fetched. Sidecar images (`caddy:2-alpine`,
   `postgres:17-alpine`) are pulled only when missing. gVisor is
