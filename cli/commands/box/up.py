@@ -8,6 +8,7 @@ from ._box import (
     build_images,
     check_dir,
     check_gateway,
+    check_hostname,
     check_init,
     check_keep_id,
     check_runtime,
@@ -25,6 +26,7 @@ def up(args) -> None:
     quadlet.check_systemd()
     box = Box(args.box_dir)
     check_dir(box.dir)
+    check_hostname(box.name, box.hostname)
     _gvisor.install()
     box.run.mkdir(exist_ok=True)
     write_runtime_wrapper(box)

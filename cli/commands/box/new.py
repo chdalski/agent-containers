@@ -16,6 +16,7 @@ from ._box import (
     HOSTNAME,
     TEMPLATES,
     check_dir,
+    check_hostname,
     check_name,
     templates,
 )
@@ -55,6 +56,7 @@ def new(args) -> None:
         raise Fail(
             f"hostname '{host}': lowercase letters, digits and inner hyphens only", 2
         )
+    check_hostname(box.name, host)
 
     box.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(TEMPLATES / "common", box)

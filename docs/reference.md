@@ -91,7 +91,7 @@ unit files.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `SANDBOX_HOSTNAME` | required; `box new` writes the box name | The sandbox's hostname and its name on `agent-containers-ssh-access`, the `HostName` in `ssh_config`. Lowercase letters, digits and `-`. Must be unique per host (not checked) and should be unique across hosts. `DEV_HOSTNAME` is read if it is missing. |
+| `SANDBOX_HOSTNAME` | required; `box new` writes the box name | The sandbox's hostname and its name on `agent-containers-ssh-access`, the `HostName` in `ssh_config`. Lowercase letters, digits and `-`. Must be unique per host: `box new`, `box up` and `box autostart` refuse a name the units of another box use (a box after `down` has none). It should also be unique across hosts. `DEV_HOSTNAME` is read if it is missing. |
 | `REPO_URL` | empty | The repository `box up` clones once into `workspace/<name>`; `<name>` is the last part of the URL without `.git`. Empty: no clone. |
 | `SIDECARS` | empty | Folder names in `sidecars/`, separated by spaces. Not `gateway`; not `egress-proxy` while `egress.toml` exists. |
 | `AUTOSTART` | `no` | `yes` or `no`. Set with `box autostart`. |

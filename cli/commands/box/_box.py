@@ -63,6 +63,7 @@ def templates() -> dict:
 # backslashes, Volume= takes ':' as separator, and systemd expands '%'
 # specifiers and '$' variables in ExecStart= (tried with quadlet -dryrun).
 UNIT_UNSAFE = set("%$:'\"\\")
+HOSTNAME_LINE = re.compile(r"^HostName=(\S+)$", re.MULTILINE)
 
 
 def check_dir(path: Path) -> None:
@@ -77,6 +78,25 @@ def check_dir(path: Path) -> None:
             "use a path without whitespace, control characters or % $ : ' \" \\",
             2,
         )
+
+
+def check_hostname(name: str, hostname: str) -> None:
+    """Refuses a hostname another box on this host already uses: both
+    sandboxes would claim the same alias on agent-containers-ssh-access, and
+    a login could reach either. Read from the units of the other boxes, so a
+    box after down no longer counts."""
+    if not quadlet.ROOT.is_dir():
+        return
+    for unit_dir in sorted(quadlet.ROOT.iterdir()):
+        if unit_dir.name in (name, jump_host.UNIT_DIR.name):
+            continue
+        unit = sandbox_unit_file(unit_dir.name)
+        if unit.is_file() and hostname in HOSTNAME_LINE.findall(unit.read_text()):
+            raise Fail(
+                f"SANDBOX_HOSTNAME={hostname} is used by the box {unit_dir.name} "
+                "already; choose another in .env (the name must be unique per host)",
+                2,
+            )
 
 
 def _read(path: Path) -> str:
