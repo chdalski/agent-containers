@@ -164,7 +164,6 @@ class Box:
                 f"{prefix}-{_egress.NAME}.container",
                 _egress.PLATFORM / f"{_egress.NAME}.container",
             )
-        self.run.mkdir(exist_ok=True)
 
     def sidecar_services(self) -> list:
         return [quadlet.service(unit) for unit, _ in self.sidecars.values()]

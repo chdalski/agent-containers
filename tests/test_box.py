@@ -1,5 +1,6 @@
-"""Box names: "jump" belongs to the jump host, whose unit directory and
-hostkeys volume a box of that name would share."""
+"""Reading a box: names ("jump" belongs to the jump host, whose unit
+directory and hostkeys volume a box of that name would share), and that
+reading writes nothing."""
 
 from types import SimpleNamespace
 
@@ -23,3 +24,9 @@ def test_box_new_refuses_jump(tmp_path):
 
 def test_other_names_pass(make_box):
     assert Box(str(make_box("jumper"))).name == "jumper"
+
+
+def test_reading_a_box_writes_nothing(make_box):
+    box_dir = make_box()
+    Box(str(box_dir))
+    assert not (box_dir / "run").exists()

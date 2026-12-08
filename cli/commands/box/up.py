@@ -24,6 +24,7 @@ def up(args) -> None:
     quadlet.check_systemd()
     box = Box(args.box_dir)
     install_runsc()
+    box.run.mkdir(exist_ok=True)
     write_runtime_wrapper(box)
     write_authorized_keys(box.run / "authorized_keys")
     clone_workspace(box)
