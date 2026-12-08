@@ -1,5 +1,4 @@
-# claude-dev: Claude Code, fish with starship in terminals, mise for project tools,
-# gh and glab, and libraries for headless Electron apps (xvfb).
+# claude-dev: Claude Code, fish, mise, Rust, gh, glab, headless Electron (xvfb).
 #
 # The sandbox image of this box. It is yours: add what the project
 # needs. The platform (sshd, user box-user with uid 1000, entrypoint,

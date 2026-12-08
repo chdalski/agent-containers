@@ -365,7 +365,7 @@ def check_gateway(box: Box) -> None:
     problem = gateway_problem(box)
     if problem:
         raise Fail(problem)
-    ok(f"the sandbox's only way out is its gateway ({box.gateway.address})")
+    ok(f"the sandbox's only default route is its gateway ({box.gateway.address})")
 
 
 def check_keep_id(box: Box) -> None:

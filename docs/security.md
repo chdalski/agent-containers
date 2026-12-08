@@ -62,8 +62,7 @@ changes routes and firewall rules.
 `outbound` network. It has no route of its own (`no_default_route`) and
 one default route to the box's gateway, an Alpine container with
 nftables. The gateway forwards to the internet and masquerades. It drops
-traffic to private and reserved ranges (`10/8`, `172.16/12`, `192.168/16`,
-`100.64/10`, `169.254/16`, `127/8`, `0/8`, `224/3`), all IPv6, and all
+traffic to private and reserved ranges ([the list](reference.md#gatewaytoml)), all IPv6, and all
 traffic that does not come from the box's subnet. `gateway.toml` allows
 single addresses and ports ([reference](reference.md#gatewaytoml)). The
 network to the jump host (`ssh-access`) has no default route either.
@@ -100,7 +99,12 @@ egress proxy) join `egress`, and each secret mechanism gets its own
 sidecar: a hole in one gives away only its secrets.
 
 Passwords of test services (e.g. `POSTGRES_PASSWORD=test`) are in the
-unit and reachable by the sandbox; they guard throwaway data only.
+unit and known to the sandbox. More than the data is at stake: as
+Postgres superuser the sandbox can run programs in the sidecar (`COPY …
+FROM PROGRAM`), so it runs code in a crun container, outside gVisor. A
+sidecar on `services` only cannot reach the internet or the LAN, but its
+container boundary is the weaker one. Give sidecars no mounts of host
+files they do not need.
 
 ## SSH access
 
@@ -112,7 +116,9 @@ unit and reachable by the sandbox; they guard throwaway data only.
   tunnels; forwarding only to port 22 (`PermitOpen *:22`). `jump up`
   tests that a session is refused.
 - **Sandbox:** sshd with key login only, only for `box-user`, no root
-  login. The sandbox publishes no port; only the jump host reaches it.
+  login. The sandbox publishes no port. Its port 22 is reachable from
+  the jump host, from other sandboxes on `ssh-access` and from the box's
+  sidecars on `services`; a login needs an authorized key in each case.
 - **End to end:** the client logs in to the sandbox through the jump
   host; the jump host forwards encrypted data only.
 - **Host keys** stay on volumes, so a fingerprint changes only when you
@@ -164,8 +170,8 @@ token's permissions while the box runs, but cannot take the token away.
 
 - **Use within scope:** with `api = true`, GraphQL and the MCP servers
   name no repository in their path; there the token's own permissions
-  are the only limit. Give each token only what the box needs (e.g. a
-  fine-grained token for its repositories).
+  are the only limit. Give each token only what the box needs
+  ([which permissions](usage.md#git-through-the-egress-proxy)).
 - **One token per hoster and box;** all `repos` of a hoster share it.
 - **The CA key** lies unencrypted in `<box>/run/egress-proxy/ca/root.key`
   (mode 600), valid for 10 years; it is made again only when the names
@@ -203,6 +209,10 @@ Secret Service entries without a prompt while the database is unlocked
   reach them.
 - What root in the sandbox creates in the workspace belongs to a subuid,
   not to you.
+- Files the agent writes into the workspace can run code on the host when
+  a host tool reads them: `.envrc` (direnv), `mise.toml`, editor tasks
+  and settings, build scripts. Open the workspace on the host only with
+  tools that do not run project files, or check them first.
 
 ## Clients
 

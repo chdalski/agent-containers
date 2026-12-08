@@ -7,7 +7,7 @@ box; the upper ones belong to the box.
 |---|---|---|---|
 | Platform | `platform/` in this repository | this repository | Used directly, never copied; takes effect at the next `box up` |
 | Template | `templates/box/<name>/` | this repository | Copied once by `box new`; the copy belongs to the box |
-| The box's own files | the box directory | you | `Dockerfile`, `.env`, sidecars, `egress.toml`, `gateway.toml` |
+| The box's own files: `Dockerfile`, `.env`, sidecars, `egress.toml`, `gateway.toml` | the box directory | you | Read by every `box up` |
 | Home | the home volume | the coding agent, tools, you | Survives restarts and rebuilds of the image |
 
 ## In every box
@@ -22,7 +22,8 @@ From the platform, whatever the template:
 - **Gateway** as the sandbox's way to the internet: no LAN, no host, no
   IPv6 ([why](security.md#gateway)).
 - **Networks** `outbound` (sandbox, init, gateway), `egress` (gateway,
-  egress proxy) and `services` (sandbox and sidecars, no internet), and
+  egress proxy) and `services` (sandbox, egress proxy and sidecars, no
+  internet), and
   the shared `ssh-access` to the jump host.
 - **Volumes** for the home and for the SSH host key; the workspace as a
   directory of the box on the host.
@@ -70,7 +71,9 @@ are in [platform/README.md](../platform/README.md).
 - **Home setup script** `10-claude-code.sh`: installs Claude Code into
   the home (`~/.local/bin/claude`), where it updates itself.
 - Tools from mise and rustup live in the home volume, so they survive
-  rebuilds of the image.
+  rebuilds of the image. Ubuntu's `rustup` has no default toolchain:
+  give the project a `rust-toolchain.toml`, or run `rustup default
+  stable` once in the box.
 
 A template is a folder with the layout of a box: `sandbox/` with the
 `Dockerfile` (its first comment line is what `box templates` shows) and
@@ -129,8 +132,10 @@ start a container outside gVisor.
 - **No `[Install]` section:** the sandbox pulls its sidecars in, also at
   login.
 - **Data:** without a volume, the data is gone at every restart (Quadlet
-  removes the container). A named volume `agent-containers-<box>-<name>`
-  keeps it; `box remove` deletes volumes the sidecar names.
+  removes the container). A named volume keeps it, e.g. for Postgres
+  `Volume=agent-containers-${BOX_NAME}-postgres:/var/lib/postgresql/data`.
+  `box remove` deletes every named volume in the box's sidecar units, so
+  do not name a volume another box uses.
 - **Limits:** sidecars take CPU and memory limits from their unit (e.g.
   `PodmanArgs=--memory=1g`); the sandbox cannot have them yet
   ([findings](findings.md#resource-limits)).

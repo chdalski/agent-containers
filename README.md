@@ -37,7 +37,7 @@ In the clone of this repository:
 ```sh
 ln -s "$PWD/agent-containers" ~/.local/bin/   # agent-containers in your PATH
 agent-containers jump up        # first run asks: local only or network, port
-agent-containers box new ~/boxes/myproject   # asks: hostname, repository, Git identity; --template, see box templates
+agent-containers box new ~/boxes/myproject   # asks: hostname, repository, Git identity; --template NAME (list: box templates)
 $EDITOR ~/boxes/myproject/sandbox/Dockerfile   # add the project's tools
 agent-containers box up ~/boxes/myproject
 ```
@@ -51,7 +51,7 @@ Match originalhost devgw
   User jump
 
 Host myproject
-  HostName myproject          # SANDBOX_HOSTNAME
+  HostName myproject
   User box-user
   ProxyJump devgw
   ForwardAgent no

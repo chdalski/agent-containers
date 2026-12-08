@@ -32,6 +32,8 @@ agent-containers box up
 
 - What each template brings and how to write the Dockerfile:
   [boxes.md](boxes.md).
+- **Claude Code** (`claude-dev`): run `claude` in the box and log in once;
+  the login stays in the home volume.
 - `box up` takes some minutes the first time (images, gVisor). It ends
   with `OK:` lines; an `ERROR:` names the step that failed.
 - Change `.env`, `gitconfig`, `egress.toml`, `gateway.toml` or the
@@ -44,18 +46,20 @@ agent-containers box up
 
 ```
 Match originalhost devgw
-  HostName 127.0.0.1                 # or <host>.local for another host
+  HostName 127.0.0.1
   Port 2222
   User jump
 
 Host myproject
-  HostName myproject                 # SANDBOX_HOSTNAME of the box
+  HostName myproject
   User box-user
   ProxyJump devgw
   ForwardAgent no
 ```
 
-Then `ssh myproject`.
+`HostName` of the jump host is `127.0.0.1` on the same host, `<host>.local`
+for [another host](#several-hosts); `HostName` of the box is its
+`SANDBOX_HOSTNAME`. Then `ssh myproject`.
 
 - **ForwardAgent:** keep it `no` and let git go through the
   [egress proxy](#git-through-the-egress-proxy). With `yes`, git in the
@@ -121,6 +125,22 @@ When the Secret Service is locked at `box up` or at login, KeePassXC
 asks to unlock it and the proxy waits; when it is not running, the proxy
 retries every 30 seconds.
 
+### When git fails in the box
+
+- **A push hangs:** git waits at a "Username for https://…" prompt. The
+  proxy sent the request without a token, because the repository is not
+  in `repos`, and the hoster answered 401. Add it to `repos`, `box up`.
+- **403 from the hoster:** the token lacks a permission (e.g. Contents
+  write) or does not cover the repository. "denied by the egress proxy"
+  is the proxy's own 403: only `/mcp` passes on `api.githubcopilot.com`.
+- **An SSH remote fails:** `insteadOf` rewrites `git@<host>:owner/repo`,
+  not `ssh://git@<host>/…`. Use the first form or an HTTPS URL.
+- **Certificate errors with `podman exec`:** the CA's environment reaches
+  SSH sessions only (pam_env). Test over SSH.
+- **The proxy's log:** `journalctl --user -u
+  agent-containers-<box>-egress-proxy` shows every request and whether the
+  proxy started (a locked or absent Secret Service).
+
 ## Let a box reach something in the LAN
 
 The gateway drops private addresses. Name the exceptions in
@@ -138,7 +158,9 @@ agent-containers box autostart on [BOX_DIR]  # or off
 ```
 
 - Off by default. `on` makes systemd start the unit at login; nothing
-  restarts now. Clients need the jump host too: a box on autostart warns
+  restarts now. After the first `box up`, `box autostart` writes the units
+  again from the box's current files, without `box up`'s builds and
+  checks: run `box up` after changing them. Clients need the jump host too: a box on autostart warns
   if the jump host is not.
 - When you log out, systemd stops the units. A box that runs without a
   login needs `loginctl enable-linger` for your user (not tested).
@@ -195,8 +217,8 @@ Host <box>-<host>
 | What | How |
 |---|---|
 | agent-containers | `git pull` in the clone, then `jump up` and `box up` for each box: units and images change only then |
-| The base image and its packages | `podman pull docker.io/library/ubuntu:<version>`, then `box up`: the base and the box image build again on the new layers |
-| Packages of the box image only | `podman rmi localhost/agent-containers-<box>-sandbox`, then `box up` |
+| The base image and its packages | `podman pull docker.io/library/ubuntu:<version>`, then `box up`. A newer Ubuntu image makes the base build again, and with it the box image. Nothing runs `apt-get upgrade`: updates arrive with the Ubuntu images Docker Hub publishes. |
+| Packages of the box image only | `box down`, `podman rmi localhost/agent-containers-<box>-sandbox`, then `box up` |
 | Gateway, jump host | `podman pull docker.io/library/alpine:3`, then `box up` (gateway) and `jump up` |
 | Sidecar images | `podman pull <image>` (e.g. `docker.io/library/caddy:2-alpine`), then `box up` |
 | gVisor | `rm -r bin/runsc bin/gvisor-bin bin/containerd-shim-runsc-v1` in the clone, then `box up` downloads the latest |
@@ -220,16 +242,29 @@ Host <box>-<host>
   (`jump down`), `podman network rm agent-containers-ssh-access`, then
   `jump up` and `box up` each. Podman keeps an existing network as it was
   created.
-- **A box directory is gone but its units are left:** stop and delete the
-  units by hand:
+- **A box directory is gone but its units are left:** `box remove` needs
+  the directory, so clean up by hand. Stop each unit by its exact name: a
+  pattern such as `agent-containers-foo-*` also matches the box
+  `foo-bar`, and `systemctl stop` with one unknown name stops nothing.
 
   ```sh
-  systemctl --user stop 'agent-containers-<box>-*'
-  rm -r ~/.config/containers/systemd/agent-containers/<box>
+  box=<box>
+  units=~/.config/containers/systemd/agent-containers/$box
+  grep -h '^Volume=agent-containers-' "$units"/*.container   # note the volumes first
+  for f in "$units"/*; do
+    n=$(basename "$f")
+    case $n in
+      *.network) systemctl --user stop "${n%.network}-network.service" ;;
+      *.container) systemctl --user stop "${n%.container}.service" ;;
+    esac
+  done
+  rm -r "$units"
   systemctl --user daemon-reload
-  podman volume rm agent-containers-<box>-home agent-containers-<box>-hostkeys
-  podman rmi localhost/agent-containers-<box>-sandbox
-  podman secret rm agent-containers-<box>-github   # if it exists; also -gitlab
+  systemctl --user reset-failed
+  podman network rm agent-containers-$box-outbound agent-containers-$box-egress agent-containers-$box-services
+  podman volume rm agent-containers-$box-home agent-containers-$box-hostkeys   # plus sidecar volumes from the grep
+  podman rmi localhost/agent-containers-$box-sandbox
+  podman secret rm agent-containers-$box-github agent-containers-$box-gitlab   # those that exist
   ```
 
 ### Podman by hand

@@ -4,7 +4,7 @@ Optional; without the file every default applies. Today it holds build
 arguments:
 
   [build.base.ubuntu]          # every Ubuntu base on this host
-  APT_MIRROR = "http://ftp.fau.de/ubuntu"
+  APT_MIRROR = "http://mirror.example/ubuntu"
 
   [build.base."ubuntu-24.04"]  # one base tag; overrides the table above
 
@@ -13,7 +13,7 @@ arguments:
 and where this host's boxes live, for `box list`:
 
   [boxes]
-  dir = "~/dev/boxes"
+  dir = "~/boxes"
 
 The bases are shared by all boxes on a host, so their arguments belong to
 the host, never to a box. VERSION is not settable: the tag in a box's FROM

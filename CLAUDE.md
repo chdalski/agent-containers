@@ -60,6 +60,12 @@ after an update of gVisor or Podman. Most need a box that was started once;
 `quadlet.sh` writes throwaway `acq-*` units into
 `~/.config/containers/systemd/`.
 
+A new setting of a box: read it in `Box.__init__`
+(`cli/commands/box/_box.py`), hand it to the units as a `${…}` value in
+`Box.units()`, document it in `docs/reference.md` and
+`templates/box/common/.env.example`, and extend the `make_box` fixture in
+`tests/conftest.py` for its test.
+
 ## Layout
 
 - `agent-containers` — the command line; Python 3.11+, standard library

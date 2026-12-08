@@ -49,7 +49,7 @@ start, Podman reads it through the secret's driver from the Secret Service
 and hands it to the proxy, which adds it only to requests to the hosters.
 The dotted arrows are the sandbox's other way out: through the box's
 gateway to the internet, never to private ranges (LAN, host, other
-container networks) but what the box's `gateway.toml` allows.
+container networks) except what the box's `gateway.toml` allows.
 
 ## Containers and networks
 
@@ -179,9 +179,10 @@ With `AUTOSTART=yes`, without a command:
 3. The proxy needs its token. While the Secret Service is not running, its
    start fails and systemd retries every 30 seconds; while it is locked,
    the lookup opens the unlock dialog and the start waits.
-4. The sandbox starts after the proxy's start ends: at once when the
-   start failed (git over HTTPS then works from the proxy's next try),
-   after the unlock when the start waits.
+4. The sandbox starts once the proxy's start has ended, in either way:
+   - The start failed (no Secret Service): the sandbox starts at once.
+     Git over HTTPS works from the proxy's next try on.
+   - The start waits for the unlock: the sandbox starts after it.
 
 Nothing checks the box at login (runtime, keep-id, login); the logs are in
 the journal. The units and images are those of the last `box up`: a `git
@@ -206,6 +207,9 @@ does, before every start of the sandbox, as `box-user` under gVisor
   the others still run, the sandbox starts anyway, and `box up` warns.
 
 An existing box gets a new default or script with its next `box up`.
+The init container is only on `outbound`: setup scripts reach the
+internet through the gateway, but not the egress proxy (no token) or the
+sidecars.
 
 ## Workspace, home and volumes
 
@@ -276,7 +280,7 @@ With the egress proxy, use `ForwardAgent no` ([why](security.md#ssh-access)).
 |---|---|
 | `run/egress-proxy/ca/` | A CA valid only for the hosters' names (name constraints): `github.com` with its subdomains, `api.githubcopilot.com`, the GitLab host. 10 years; made again when the names change. Only the proxy mounts the key. |
 | `run/egress-proxy/Caddyfile` | `platform/sidecars/egress-proxy/Caddyfile` plus one part per hoster (`github.caddy`, `gitlab.caddy`) |
-| `run/egress-proxy/environment` | For the sandbox: `NODE_EXTRA_CA_CERTS`; with `api`, placeholder tokens `GH_TOKEN`, `GITLAB_TOKEN` (the CLIs need one to run; the proxy replaces it); `GITLAB_HOST` for a self-managed GitLab; `insteadOf` from `git@<host>:` to `https://<host>/` as `GIT_CONFIG_*` variables, so the box's `gitconfig` stays as it is |
+| `run/egress-proxy/environment` | For the sandbox: `NODE_EXTRA_CA_CERTS`; with `api`, placeholder tokens `GH_TOKEN`, `GITLAB_TOKEN` (the CLIs need one to run; the proxy replaces it), and `GITLAB_HOST` for a self-managed GitLab; `insteadOf` from `git@<host>:` to `https://<host>/` as `GIT_CONFIG_*` variables, so the box's `gitconfig` stays as it is |
 | Podman secrets `agent-containers-<box>-<hoster>` | Attributes of the Secret Service entry, read by `platform/host/secret-service-driver.sh`, which `box up` installs to `~/.local/share/agent-containers/`. A secret names its driver by path and needs it to be deleted again. |
 
 The sandbox mounts the CA's certificate into

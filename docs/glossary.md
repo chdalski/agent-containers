@@ -8,10 +8,10 @@ them as written here in code, docs and messages.
 | Term | Meaning | Where |
 |---|---|---|
 | **Box** | One project's environment: a sandbox, its init container, its sidecars and networks, defined by a box directory. Created with `box new`, started with `box up`. | `agent-containers box …` |
-| **Box directory** | The directory that defines a box, outside this repository: `.env`, `gitconfig`, optionally `egress.toml` and `gateway.toml`, `sandbox/`, `sidecars/`, `workspace/`, `run/`. Its name is the box name. | e.g. `~/dev/boxes/<box>/` |
+| **Box directory** | The directory that defines a box, outside this repository: `.env`, `gitconfig`, optionally `egress.toml` and `gateway.toml`, `sandbox/`, `sidecars/`, `workspace/`, `run/`. Its name is the box name. | e.g. `~/boxes/<box>/` |
 | **Sandbox** | The box's main container, under gVisor: sshd, Orca's server, coding agents, the clone. Where the agent works. | unit and container `agent-containers-<box>-sandbox`, template `platform/box/sandbox.container` |
 | **Sidecar** | A further container of a box for a test service, e.g. a database. Runs without gVisor (crun) and is reached by the sandbox only over the network. | `<box>/sidecars/<name>/<name>.container`, unit `agent-containers-<box>-<name>` |
-| **Gateway** | A sidecar from the platform in every box: the route of the sandbox and the init container to the internet (the egress proxy is the other way out). Forwards to the internet, drops private ranges (LAN, host, other container networks) but what the box's `gateway.toml` allows. | unit `agent-containers-<box>-gateway`, image `agent-containers-gateway`, `platform/gateway/` |
+| **Gateway** | A sidecar from the platform in every box: the route of the sandbox and the init container to the internet (the egress proxy is the other way out). Forwards to the internet, drops private ranges (LAN, host, other container networks) except what the box's `gateway.toml` allows. | unit `agent-containers-<box>-gateway`, image `agent-containers-gateway`, `platform/gateway/` |
 | **Egress proxy** | A sidecar from the platform that holds the box's GitHub and GitLab tokens and adds them on the way out, so the sandbox needs none. Turned on by the box's `egress.toml`. | unit `agent-containers-<box>-egress-proxy`, `platform/sidecars/egress-proxy/` |
 | **Init container** | A short-lived container that prepares the home before each start of the sandbox, then exits (a systemd oneshot). Same image and runtime as the sandbox, runs as the box user. | unit `agent-containers-<box>-init`, template `platform/box/init.container` |
 | **Box user** | The user everything in a sandbox runs as: `box-user`, uid 1000 on every base; the host user maps to it (keep-id). | `/home/box-user` |
@@ -50,7 +50,7 @@ them as written here in code, docs and messages.
 | **ssh-access** | Between the jump host and the sandboxes of all boxes; owned by the jump host. No default route. | `agent-containers-ssh-access` |
 | **egress** | A box's way out to the internet: its gateway and its egress proxy. | `agent-containers-<box>-egress` |
 | **outbound** | The sandbox's and the init container's network to the gateway: no route of its own, one default route to the gateway. | `agent-containers-<box>-outbound` |
-| **services** | Internal, no internet: the sandbox and the box's sidecars. | `agent-containers-<box>-services` |
+| **services** | Internal, no internet: the sandbox, the egress proxy and the box's sidecars. | `agent-containers-<box>-services` |
 
 ## Repository
 

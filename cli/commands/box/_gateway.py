@@ -1,4 +1,5 @@
-"""The box's gateway: the only way out of its sandbox and init container.
+"""The box's gateway: the route of its sandbox and init container to the
+internet.
 
 Every box gets one. The sandbox and the init container sit on the box's
 outbound network, whose one default route points to the gateway's fixed

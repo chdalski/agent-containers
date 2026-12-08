@@ -1,8 +1,9 @@
-# The gateway of a box: the only way out of its sandbox and init container,
+# The gateway of a box: the route of its sandbox and init container to the
+# internet,
 # which sit on the box's outbound network with their one default route to
 # this container. It forwards to the internet through the egress network
 # and drops everything to private ranges (LAN, host, other container
-# networks) but what the box's gateway.toml allows. agent-containers renders
+# networks) except what the box's gateway.toml allows. agent-containers renders
 # this file for every box and writes the rules into <box>/run/gateway/.
 
 [Unit]

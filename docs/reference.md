@@ -34,8 +34,8 @@ defaults to the current directory.
 | `box templates` | Lists the templates with the first comment line of their Dockerfile. |
 | `box up [BOX_DIR]` | Clones, builds, writes the units, restarts the box and checks it ([steps](architecture.md#box-up)). |
 | `box down [BOX_DIR]` | Stops the box, removes its units and networks. Volumes, workspace, Podman secrets and `run/` stay. |
-| `box remove [BOX_DIR] [--yes] [--hostkey]` | `down`, then deletes the home volume, the volumes its sidecars name, the image, `run/` and (while `egress.toml` exists) its Podman secrets. Asks first; `--yes` does not ask and keeps the host key and the directory. Asks about the host key (`--hostkey` deletes it) and then about the box directory (never deleted without a terminal). |
-| `box autostart on\|off [BOX_DIR]` | Starts the box at login, or not. Before the first `box up` it only writes `.env`. |
+| `box remove [BOX_DIR] [--yes] [--hostkey]` | `down`, then deletes the home volume, every named volume in the box's sidecar units, the image, `run/`, and its Podman secrets while `egress.toml` exists. It asks before it starts. It asks whether to delete the host key; `--hostkey` deletes it without asking. Last it asks whether to delete the box directory; without a terminal it never does. `--yes` asks nothing and keeps the host key and the directory. |
+| `box autostart on\|off [BOX_DIR]` | Starts the box at login, or not. Before the first `box up` it only writes `.env`; after it, it writes the units again from the current files. |
 | `box status [BOX_DIR]` | Reads the state of one box: units, health, init, image, autostart, next step. |
 | `box list` | One line per box: BOX, STATE, AUTOSTART, INIT, HOSTNAME, DIRECTORY, then the jump host. Lists boxes with units, and with `[boxes] dir` also the boxes there without units. |
 | `doctor [BOX_DIR] [--quick]` | Reads and checks host, jump host and boxes from the bottom up, with the next step per problem. `BOX_DIR`: only that box (without the network and leftover sections). `--quick`: no login tests. |
@@ -51,7 +51,9 @@ defaults to the current directory.
 ## Box directory
 
 The directory name is the box name: letters, digits, `.`, `_` and `-`,
-starting with a letter or digit; not `jump`.
+starting with a letter or digit; not `jump`. Without a terminal, `box new`
+uses the box name as `SANDBOX_HOSTNAME`, which allows only lowercase
+letters, digits and `-`.
 
 | Path | Written by | Content |
 |---|---|---|
@@ -85,7 +87,7 @@ unit files.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `SANDBOX_HOSTNAME` | box name | The sandbox's hostname and its name on `agent-containers-ssh-access`, the `HostName` in `ssh_config`. Lowercase letters, digits and `-`. Must be unique per host (not checked) and should be unique across hosts. `DEV_HOSTNAME` is read if it is missing. |
+| `SANDBOX_HOSTNAME` | required; `box new` writes the box name | The sandbox's hostname and its name on `agent-containers-ssh-access`, the `HostName` in `ssh_config`. Lowercase letters, digits and `-`. Must be unique per host (not checked) and should be unique across hosts. `DEV_HOSTNAME` is read if it is missing. |
 | `REPO_URL` | empty | The repository `box up` clones once into `workspace/<name>`; `<name>` is the last part of the URL without `.git`. Empty: no clone. |
 | `SIDECARS` | empty | Folder names in `sidecars/`, separated by spaces. Not `gateway`; not `egress-proxy` while `egress.toml` exists. |
 | `AUTOSTART` | `no` | `yes` or `no`. Set with `box autostart`. |

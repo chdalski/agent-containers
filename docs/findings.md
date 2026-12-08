@@ -3,6 +3,9 @@
 What we tested about the substrate: gVisor, rootless Podman, networking and
 SSH. Each entry says what was tried, what happened, and what the setup does
 because of it. The setup itself is described in [architecture.md](architecture.md).
+Entries about Compose, `security_opt` and Compose projects describe the
+setup before the boxes became Quadlet units; they stay as the reason for
+that change.
 
 Tested with Podman 6.2.0, crun 1.31, runsc release-20261123.1, Docker
 Compose 5.8 as Compose provider, OpenSSH 10.2 in the container, on Fedora 45
