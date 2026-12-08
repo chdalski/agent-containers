@@ -27,8 +27,8 @@ Sandboxed dev environments for coding agents, reachable over SSH.
 
 Linux with systemd and rootless Podman 5 or newer (Quadlet), OpenSSH with
 an ssh-agent, Python 3.11 or newer, and a few tools; the full list is in
-[docs/reference.md](docs/reference.md#host-requirements). gVisor is
-downloaded on first start.
+[docs/reference.md](docs/reference.md#host-requirements). `box up`
+installs the gVisor release this repository pins.
 
 ## Quick start
 

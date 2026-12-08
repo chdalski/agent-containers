@@ -7,7 +7,8 @@ Entries about Compose, `security_opt` and Compose projects describe the
 setup before the boxes became Quadlet units; they stay as the reason for
 that change.
 
-Tested with Podman 6.2.0, crun 1.31, runsc release-20261123.1, Docker
+Tested with Podman 6.2.0, crun 1.31, runsc release-20261123.1 (the release
+`platform/gvisor.toml` pins), Docker
 Compose 5.8 as Compose provider, OpenSSH 10.2 in the container, on Fedora 45
 (kernel 7.3, cgroup v2, SELinux enforcing), rootless.
 

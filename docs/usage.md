@@ -221,7 +221,7 @@ Host <box>-<host>
 | Packages of the box image only | `box down`, `podman rmi localhost/agent-containers-<box>-sandbox`, then `box up` |
 | Gateway, jump host | `podman pull docker.io/library/alpine:3`, then `box up` (gateway) and `jump up` |
 | Sidecar images | `podman pull <image>` (e.g. `docker.io/library/caddy:2-alpine`), then `box up` |
-| gVisor | `rm -r bin/runsc bin/gvisor-bin bin/containerd-shim-runsc-v1` in the clone, then `box up` downloads the latest |
+| gVisor | Comes with agent-containers: `platform/gvisor.toml` pins a tested release, and `box up` installs it when `bin/` holds another. Running sandboxes switch at their next start. |
 | Claude Code in `claude-dev` | Updates itself in the home |
 
 `box up` restarts the box; coding agents in it lose their session.

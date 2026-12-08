@@ -2,6 +2,7 @@
 
 from ... import autostart, quadlet
 from ...ssh import write_authorized_keys
+from . import _gvisor
 from ._box import (
     Box,
     build_images,
@@ -11,7 +12,6 @@ from ._box import (
     check_runtime,
     check_ssh_access,
     clone_workspace,
-    install_runsc,
     pull_sidecar_images,
     report_autostart,
     test_login,
@@ -23,7 +23,7 @@ from ._egress import check_forward_agent, remove_unused_secrets
 def up(args) -> None:
     quadlet.check_systemd()
     box = Box(args.box_dir)
-    install_runsc()
+    _gvisor.install()
     box.run.mkdir(exist_ok=True)
     write_runtime_wrapper(box)
     write_authorized_keys(box.run / "authorized_keys")

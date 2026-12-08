@@ -1,7 +1,6 @@
 """What several `box` subcommands share."""
 
 import json
-import platform
 import re
 import shlex
 import subprocess
@@ -25,16 +24,11 @@ from ...common import (
 )
 from ...ssh import client_options, local_endpoint
 from ..jump import _jump as jump_host
-from . import _egress, _gateway
+from . import _egress, _gateway, _gvisor
 
-BIN = REPO_DIR / "bin"
 PLATFORM = REPO_DIR / "platform" / "box"
 BASES = REPO_DIR / "platform" / "base"
 TEMPLATES = REPO_DIR / "templates" / "box"
-GVISOR_URL = (
-    "https://storage.googleapis.com/gvisor/releases/release/latest/"
-    + platform.machine()
-)
 # The hostname is also the name on the jump host's network and in ssh_config.
 HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?")
 # Where the sandbox mounts the workspace (platform/box/sandbox.container).
@@ -205,26 +199,14 @@ class Box:
         return units
 
 
-def install_runsc() -> None:
-    if (BIN / "runsc").exists():
-        return
-    BIN.mkdir(exist_ok=True)
-    info(f"Downloading gVisor into {BIN}")
-    for f in ("gvisor.tar.zstd", "gvisor.tar.zstd.sha512"):
-        run(["curl", "-fsSLO", f"{GVISOR_URL}/{f}"], cwd=BIN)
-    run(["sha512sum", "-c", "gvisor.tar.zstd.sha512"], cwd=BIN)
-    # runsc looks for gvisor-bin/ next to itself, so unpack both here.
-    run(["tar", "--zstd", "-xf", "gvisor.tar.zstd"], cwd=BIN)
-    for f in ("gvisor.tar.zstd", "gvisor.tar.zstd.sha512"):
-        (BIN / f).unlink()
-
-
 def write_runtime_wrapper(box: Box) -> None:
     # Rootless, runsc cannot create cgroups: without --ignore-cgroups the
     # start fails ("systemd error: Access denied"). Limits for the sandbox would
     # have to come from systemd outside gVisor; see docs/findings.md,
     # "Resource limits".
-    box.runtime.write_text(f'#!/bin/sh\nexec "{BIN}/runsc" --ignore-cgroups "$@"\n')
+    box.runtime.write_text(
+        f'#!/bin/sh\nexec "{_gvisor.BIN}/runsc" --ignore-cgroups "$@"\n'
+    )
     box.runtime.chmod(0o755)
 
 

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ... import config
 from ...common import Fail
-from ..box import _box
+from ..box import _gvisor
 from ._report import ERROR, NOTE, OK, WARN, Report, output
 
 TOOLS = ("podman", "git", "ssh", "ssh-add", "curl", "tar", "zstd", "ip")
@@ -47,13 +47,22 @@ def check_host(report: Report) -> None:
             f"no subuid/subgid range for {user}; rootless Podman cannot map users",
             f"sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 {user}",
         )
-    runsc = _box.BIN / "runsc"
-    if runsc.exists():
-        _, out = output([str(runsc), "--version"])
-        report.line(OK, f"gVisor: {out.splitlines()[0] if out else runsc}")
+    release, have = None, _gvisor.installed()
+    try:
+        release = _gvisor.pinned()[0]
+    except Fail as e:
+        report.line(ERROR, str(e))
+    if have is None:
+        report.line(
+            NOTE, f"gVisor not installed yet; box up installs it into {_gvisor.BIN}"
+        )
+    elif release is None or have == release:
+        report.line(OK, f"gVisor release {have}")
     else:
         report.line(
-            NOTE, f"gVisor not downloaded yet; box up fetches it into {_box.BIN}"
+            WARN,
+            f"gVisor release {have}; this repository pins {release}",
+            "box up installs it (running sandboxes keep theirs until restarted)",
         )
     try:
         config.load()

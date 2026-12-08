@@ -233,10 +233,13 @@ e.g. OSC 52 into the clipboard. Nothing in agent-containers limits this.
   without `--pull`. The Ubuntu
   base image, `alpine:3` (gateway, jump host) and cached package layers
   stay as they were first fetched. Sidecar images (`caddy:2-alpine`,
-  `postgres:17-alpine`) are pulled only when missing. gVisor is
-  downloaded once. How to update: [usage](usage.md#update).
-- **gVisor download:** the latest release, checked against a SHA-512 from
-  the same server. That catches a broken download, not a forged one.
+  `postgres:17-alpine`) are pulled only when missing. How to update: [usage](usage.md#update).
+- **gVisor:** a fixed release (`platform/gvisor.toml`), checked against
+  the SHA-512 in this repository, not against one from the download
+  server. A forged download fails. The sums are as trustworthy as the
+  moment they were taken from gVisor's server; there are no signatures
+  for these downloads. A new release is a commit after the experiments
+  ran.
 - **Install scripts:** `claude-dev` runs the install scripts of starship,
   mise and Claude Code (`curl … | sh`) without pinning a version.
 - **GitHub's SSH host keys** are fetched over TLS from GitHub's API at

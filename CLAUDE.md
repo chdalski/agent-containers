@@ -80,6 +80,9 @@ A new setting of a box: read it in `Box.__init__`
   units), `config.py` (the host configuration), `autostart.py`,
   `common.py`, `ssh.py`
 - `platform/` — used directly by every box, never copied:
+  - `gvisor.toml` — the gVisor release and its SHA-512 per architecture
+    (`cli/commands/box/_gvisor.py`); a new release comes with a run of the
+    experiments and the "Tested with" line in `docs/findings.md`
   - `base/` — `common/` files and one folder per base distribution (`ubuntu/`)
   - `box/` — unit templates of a box (sandbox, init container, networks)
   - `jump/` — jump host image and units (crun)

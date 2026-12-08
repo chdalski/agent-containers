@@ -136,7 +136,9 @@ CLI, never from the environment of the sandbox.
 
 Runs on the host as you, with your git and your ssh-agent:
 
-1. Downloads gVisor into `bin/` if missing and checks its checksum.
+1. Installs the gVisor release `platform/gvisor.toml` pins into `bin/`,
+   if `bin/` holds another or none, and checks the download against the
+   SHA-512 in that file.
 2. Writes `run/runsc-rootless` (runsc with `--ignore-cgroups`) and
    `run/authorized_keys` from `ssh-add -L`.
 3. Clones `REPO_URL` into `workspace/<name>` if the clone is missing, with

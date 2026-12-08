@@ -1,0 +1,14 @@
+# The gVisor (runsc) release every sandbox runs on, and the SHA-512 of its
+# archive per architecture (platform.machine()). box up installs exactly
+# this release into bin/ and checks the download against these sums, not
+# against sums from the download server.
+#
+# To change the release: take the sums from
+#   https://storage.googleapis.com/gvisor/releases/release/<release>/<arch>/gvisor.tar.zstd.sha512
+# run the experiments (experiments/), and update "Tested with" in
+# docs/findings.md in the same commit.
+release = "20261123.1"
+
+[sha512]
+x86_64 = "e8ed92b5a4287c33b03803cd936a68b094b3206e3f09e5d862d7aba7a9b1404b5511b8da59282d26171fe21e4ed63b5a266182ab03de088b923c467fb56eafdd"
+aarch64 = "2d3ebf8d9b819dd8155eca685e70ec60184770369cd49fd6c77913f74cc246f9e8b1168a1e699c5aea1b38e2cbf2e22c0ec22f1d490b1e6db3bca5c4838d30cc"

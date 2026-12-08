@@ -11,10 +11,11 @@ to use them is in [usage.md](usage.md); what they do inside is in
   subuid/subgid ranges for your user.
 - OpenSSH (`ssh`, `ssh-add`) with an ssh-agent that holds your key.
 - Python 3.11 or newer (standard library only), `git`, `curl`, `tar`,
-  `zstd`, `sha512sum`, `ip` (iproute2), `journalctl`.
+  `zstd`, `ip` (iproute2), `journalctl`.
 - For a box with `egress.toml`: `openssl` and `secret-tool` (libsecret),
   and a Secret Service such as KeePassXC or GNOME Keyring.
-- x86_64 or arm64: gVisor is downloaded for the host's architecture.
+- x86_64 or arm64 (aarch64): `platform/gvisor.toml` pins a gVisor release
+  for each.
 
 `doctor` checks `podman`, `git`, `ssh`, `ssh-add`, `curl`, `tar`, `zstd`
 and `ip`, Quadlet, the systemd user manager and the subuid/subgid ranges.
@@ -207,7 +208,7 @@ and boxes do not collide:
 | `~/.config/containers/systemd/agent-containers/<box>/`, `…/jump/` | The generated units. Do not edit them; edit their templates. |
 | `~/.config/agent-containers/config.toml` | Host configuration |
 | `~/.local/share/agent-containers/` | The Secret Service driver and the attribute files of the Podman secrets (no values) |
-| `bin/` in this repository | gVisor (`runsc`), gitignored |
+| `bin/` in this repository | gVisor (`runsc`), the release `platform/gvisor.toml` pins; gitignored |
 | `platform/jump/.env`, `platform/jump/run/` | Jump host settings, its `authorized_keys` and `known_hosts`; gitignored |
 | `<box>/run/` | See [Box directory](#box-directory) |
 | In the home volume: `~/.local/state/agent-containers/home-setup/` | Checksums of the home setup scripts that ran |
