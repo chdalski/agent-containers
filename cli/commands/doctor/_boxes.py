@@ -16,6 +16,17 @@ def check_box(report: Report, name: str, directory, published: str, quick: bool)
             f"{PROG} box up BOX_DIR, or {PROG} box remove BOX_DIR",
         )
         return None
+    if not directory.is_dir():
+        # Box() would ask for an .env and point to box new; the units,
+        # volumes and image are what is left, and box remove needs the
+        # directory, so name the clean-up by hand.
+        report.line(
+            ERROR,
+            f"{name}: units left, but the box directory {directory} is gone",
+            'stop and remove them by hand: docs/usage.md, "Check and repair", '
+            '"A box directory is gone but its units are left"',
+        )
+        return None
     try:
         box = _box.Box(str(directory))
     except Fail as e:

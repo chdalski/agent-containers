@@ -254,8 +254,8 @@ containers that still run a previous image. It takes some minutes per box.
   (`jump down`), `podman network rm agent-containers-ssh-access`, then
   `jump up` and `box up` each. Podman keeps an existing network as it was
   created.
-- **A box directory is gone but its units are left:** `box remove` needs
-  the directory, so clean up by hand. Stop each unit by its exact name: a
+- **A box directory is gone but its units are left** (`doctor` says so):
+  `box remove` needs the directory, so clean up by hand. Stop each unit by its exact name: a
   pattern such as `agent-containers-foo-*` also matches the box
   `foo-bar`, and `systemctl stop` with one unknown name stops nothing.
 
