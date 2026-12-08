@@ -10,20 +10,25 @@ Sandboxed dev environments for coding agents, reachable over SSH.
 - **One jump host per host:** the only SSH port. Clients such as
   [Orca](https://github.com/stablyai/orca) connect with `ProxyJump`, so many
   boxes share one port and one firewall rule.
+- **Gateway per box:** the sandbox reaches the internet, but not your LAN
+  or the host.
+- **Tokens outside the sandbox:** with an egress proxy, git, `gh` and
+  `glab` work in the box while GitHub and GitLab tokens stay in a sidecar.
 - **Workspace on the host:** the coding agent's clone lives in a host
   directory, mounted with `keep-id`. It is in your backup and safe from
   `podman volume prune`.
 - **Platform and boxes:** this repository holds the platform and box
   templates. A box is a directory outside it with its own sandbox image
   (`sandbox/Dockerfile`, `FROM agent-containers-base:ubuntu-26.04`),
-  settings, sidecars and workspace. The
-  platform is used, not copied, so `git pull` updates every box.
+  settings, sidecars and workspace. The platform is used, not copied: a
+  `git pull` reaches every box at its next `box up`.
 
 ## Requirements
 
-Linux with systemd and rootless Podman 5 or newer (cgroup v2, Quadlet),
-OpenSSH with an ssh-agent, Python 3.11 or newer, `git`, `curl`, `zstd`.
-gVisor is downloaded on first start.
+Linux with systemd and rootless Podman 5 or newer (Quadlet), OpenSSH with
+an ssh-agent, Python 3.11 or newer, and a few tools; the full list is in
+[docs/reference.md](docs/reference.md#host-requirements). gVisor is
+downloaded on first start.
 
 ## Quick start
 
@@ -49,24 +54,25 @@ Host myproject
   HostName myproject          # SANDBOX_HOSTNAME
   User box-user
   ProxyJump devgw
-  ForwardAgent yes
+  ForwardAgent no
 ```
 
 Then `ssh myproject`, or add `myproject` as an SSH target in your client.
-To use the boxes of one host from another machine, see "Several hosts" in
-[docs/README.md](docs/README.md#several-hosts).
+For git in the box without your key there, give the box an
+[egress proxy](docs/usage.md#git-through-the-egress-proxy).
 
 ## Documentation
 
-- [docs/README.md](docs/README.md): building blocks, usage (boxes, SSH,
-  Orca, several hosts), how it works, known limitations.
-- [docs/architecture.md](docs/architecture.md): how host, box, jump host,
-  egress proxy and Secret Service interact, with diagrams.
-- [docs/findings.md](docs/findings.md): what we tested about gVisor,
-  rootless Podman, networking and SSH, and what the setup does because of it.
-- [docs/glossary.md](docs/glossary.md): the terms this project defines (box,
-  sandbox, sidecar, init container, jump host, …).
-- [platform/README.md](platform/README.md): the contract of the base image.
+| Document | Answers |
+|---|---|
+| [docs/usage.md](docs/usage.md) | How do I set up a host, create a box, connect, use git, update, repair? |
+| [docs/boxes.md](docs/boxes.md) | What does every box get, what do the templates add, what is optional? |
+| [docs/architecture.md](docs/architecture.md) | How are the parts built and how do they work together? |
+| [docs/security.md](docs/security.md) | What is protected, against whom, and what stays open? |
+| [docs/reference.md](docs/reference.md) | Every command, file, setting and name |
+| [docs/findings.md](docs/findings.md) | What was tested about gVisor, Podman, networking and SSH, and what the setup does because of it |
+| [docs/glossary.md](docs/glossary.md) | The terms this project defines |
+| [CLAUDE.md](CLAUDE.md) | How to change this repository: layout, conventions, pitfalls |
 
 ## Development
 
