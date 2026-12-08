@@ -1,0 +1,13 @@
+# The way out of the sandbox and the init container: their one default
+# route points to the box's gateway (platform/gateway/), which keeps them out
+# of private ranges. Not Internal=: on an internal network Podman's DNS
+# answers no outside names. Instead no route of its own (no_default_route)
+# and a default route to the gateway's fixed address; dynamic addresses
+# come from the upper half, so the gateway's stays free. The subnet is
+# chosen by agent-containers, from 10.90.0.0/16, unused on this host.
+[Network]
+NetworkName=agent-containers-${BOX_NAME}-outbound
+Subnet=${OUTBOUND_SUBNET}
+IPRange=${OUTBOUND_RANGE}
+Options=no_default_route=true
+PodmanArgs=--route=0.0.0.0/0,${GATEWAY_IP}

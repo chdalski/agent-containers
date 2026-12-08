@@ -27,3 +27,13 @@ def make_box(tmp_path):
         return box
 
     return make
+
+
+@pytest.fixture(autouse=True)
+def no_podman_networks(monkeypatch):
+    """The gateway picks its subnet from the host's networks; the tests see
+    none, so they never ask Podman or read the host's routes."""
+    from cli.commands.box import _gateway
+
+    monkeypatch.setattr(_gateway, "existing_subnet", lambda name: None)
+    monkeypatch.setattr(_gateway, "used_subnets", list)

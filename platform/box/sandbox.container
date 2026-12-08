@@ -46,7 +46,9 @@ Volume=${BOX_DIR}/gitconfig:/etc/gitconfig:ro
 # With an egress.toml: the egress proxy's CA and settings, which the
 # entrypoint adds to the system's trust and to /etc/environment.
 ${EGRESS_SANDBOX}
-Network=${EGRESS_NETWORK}
+# Its way out: the gateway, the only default route (the gateway is one of
+# the sidecars above).
+Network=${OUTBOUND_NETWORK}
 Network=${SERVICES_NETWORK}
 # Owned by the jump host, which must run first (a plain network name, so
 # the box does not depend on the jump host's units). No published port:

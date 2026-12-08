@@ -1,0 +1,37 @@
+# The gateway's rules. agent-containers renders this file into
+# <box>/run/gateway/gateway.nft with the box's outbound subnet and the
+# exceptions from its gateway.toml.
+#
+# Forwarded from the sandbox (and the init container): the internet, and of
+# the private ranges only what gateway.toml allows. The private ranges hold
+# the LAN, the host (through bridge addresses and host.containers.internal)
+# and other container networks.
+flush ruleset
+
+define outbound = ${OUTBOUND_SUBNET}
+define private = { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 }
+
+table ip gateway {
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+    ct state established,related accept
+    ip saddr != $outbound drop
+    # gateway.toml: allow
+${ALLOW_RULES}
+    ip daddr $private counter drop
+    accept
+  }
+  chain postrouting {
+    type nat hook postrouting priority srcnat;
+    # Out through the egress network under the gateway's own address: the
+    # egress network's NAT covers only its own subnet.
+    ip saddr $outbound ip daddr != $outbound masquerade
+  }
+}
+
+# The box's networks have no IPv6; forward none.
+table ip6 gateway {
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+  }
+}

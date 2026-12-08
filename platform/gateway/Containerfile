@@ -1,0 +1,7 @@
+# The gateway of a box: the sandbox's only way out. Alpine and nftables,
+# nothing else; agent-containers builds it once per host as
+# localhost/agent-containers-gateway and every box's gateway unit runs it.
+FROM docker.io/library/alpine:3
+RUN apk add --no-cache nftables
+COPY --chmod=755 entrypoint.sh /usr/local/bin/agent-containers-gateway
+ENTRYPOINT ["/usr/local/bin/agent-containers-gateway"]

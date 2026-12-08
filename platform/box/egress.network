@@ -1,3 +1,4 @@
-# The box's way out: the sandbox and the init container only.
+# The box's way out to the internet: its gateway (for the sandbox and the
+# init container) and the egress proxy.
 [Network]
 NetworkName=agent-containers-${BOX_NAME}-egress

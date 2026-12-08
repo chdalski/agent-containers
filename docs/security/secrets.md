@@ -138,8 +138,8 @@ mechanism, not one for all and not one per hoster:
   complete only if the sandbox reached the outside through the proxies
   alone; that is not planned. An allowlist usable for work (GitHub,
   registries, the Claude API) is a way out of its own, and the code goes
-  to the model's provider anyway. Planned instead: a gateway that keeps
-  the sandbox out of the LAN (see [architecture.md](../architecture.md#gaps)).
+  to the model's provider anyway. Instead the box's gateway keeps the
+  sandbox out of the LAN (see [README.md](../README.md#gateway)).
 
 ## Where the secrets come from
 

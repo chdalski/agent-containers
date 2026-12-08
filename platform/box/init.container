@@ -7,6 +7,9 @@
 
 [Unit]
 Description=agent-containers ${BOX_NAME}: init container (prepares the home)
+# Its way out is the gateway.
+Wants=${GATEWAY_SERVICE}
+After=${GATEWAY_SERVICE}
 
 [Container]
 # The sandbox's image: it carries the home defaults and setup scripts.
@@ -21,8 +24,9 @@ UserNS=keep-id:uid=1000,gid=1000
 User=1000
 Environment=HOME=/home/box-user
 Volume=agent-containers-${BOX_NAME}-home:/home/box-user
-# Installers need the internet; the sidecars are not its business.
-Network=${EGRESS_NETWORK}
+# Installers need the internet, through the gateway like the sandbox; the
+# sidecars are not its business.
+Network=${OUTBOUND_NETWORK}
 Entrypoint=/usr/local/bin/agent-containers-home-init
 
 [Service]

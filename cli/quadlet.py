@@ -117,6 +117,16 @@ def restart(services: list) -> None:
 def stop(services: list) -> None:
     """Stops the services and forgets a failed state: systemd keeps listing
     a failed unit after its file is gone."""
+    # Only units systemd knows: one unknown unit fails the whole call and
+    # stops none of the others. The list comes from the box's current
+    # settings and may name a unit its last up did not write (e.g. after
+    # adding an egress.toml).
+    known = subprocess.run(
+        ["systemctl", "--user", "list-units", "--all", "--plain", "--no-legend",
+         "--full", *services],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False,
+    ).stdout.split()  # fmt: skip
+    services = [s for s in services if s in known]
     if not services:
         return
     for action in ("stop", "reset-failed"):

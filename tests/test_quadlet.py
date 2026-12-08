@@ -1,3 +1,5 @@
+import subprocess
+
 from cli import quadlet
 
 
@@ -21,3 +23,20 @@ def test_render_adds_install_only_with_autostart(tmp_path):
 def test_service_names():
     assert quadlet.service("a-sandbox.container") == "a-sandbox.service"
     assert quadlet.service("a-egress.network") == "a-egress-network.service"
+
+
+def test_stop_skips_units_systemd_does_not_know(monkeypatch):
+    """One unknown unit makes systemctl stop none of the others."""
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        out = (
+            "a.service loaded active running a.service\n" if "list-units" in cmd else ""
+        )
+        return subprocess.CompletedProcess(cmd, 0, stdout=out)
+
+    monkeypatch.setattr(quadlet.subprocess, "run", run)
+    quadlet.stop(["a.service", "new.service"])
+    assert ["systemctl", "--user", "stop", "a.service"] in calls
+    assert not any("new.service" in c and "stop" in c for c in calls)

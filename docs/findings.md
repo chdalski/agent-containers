@@ -265,11 +265,14 @@ the Compose setup did.
   `host.containers.internal` (169.254.1.2). Not reached: the host's
   loopback-only services (also not through `host.containers.internal`)
   and, oddly, the host's own LAN address. pasta makes the connections
-  from the host, so the LAN sees the host. → planned: a gateway per box
-  that blocks private ranges (TODO).
-- **Two ways out today:** the sandbox has a default route through
-  `egress` and another through the jump host's `ssh-access`; both reach
-  the internet and the LAN.
+  from the host, so the LAN sees the host. → a gateway per box that drops
+  private ranges (`platform/gateway/`).
+- **Two ways out:** the sandbox had a default route through `egress` and
+  another through the jump host's `ssh-access`; both reached the internet
+  and the LAN. → the sandbox is no longer on `egress`, and `ssh-access`
+  has `no_default_route`. Podman keeps an existing network as it was
+  created (Quadlet creates it with `--ignore`), so the option takes effect
+  only on a new one.
 - **A gateway keeps the sandbox out of the LAN**
   (`experiments/gateway.sh`): the sandbox on a network with
   `no_default_route=true` and `--route 0.0.0.0/0,<gateway>`; the gateway an
@@ -287,6 +290,12 @@ the Compose setup did.
     default route.
   - The gateway gets the default route to itself through the inner
     network too, and deletes it at its start.
+  - Built into the platform and measured in a real box: the sandbox's
+    only default route is its gateway; git and `gh` through the egress
+    proxy and HTTPS to the internet work; router (80, 53), the host through
+    a Docker bridge address and `host.containers.internal` are not reached.
+    An exception in `gateway.toml` (the router's port 80) opened that port
+    and no other. The init container prepares the home through the gateway.
 
 ## SSH
 

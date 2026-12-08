@@ -79,6 +79,9 @@ and `journalctl --user -u …` show the units. A throwaway box comes from
     for sidecars; `sidecars/egress-proxy/` — the egress proxy (GitHub,
     GitLab), rendered for a box with an `egress.toml`
     (`cli/commands/box/_egress.py`)
+  - `gateway/` — the gateway of every box (Alpine, nftables): the only way
+    out of sandbox and init container, no private ranges but what a box's
+    `gateway.toml` allows (`cli/commands/box/_gateway.py`)
   - `host/` — what runs on the host: the Podman secret driver for the
     Secret Service
 - `tests/` — tests of this code (pytest, `mise run test`)
@@ -132,6 +135,11 @@ and `journalctl --user -u …` show the units. A throwaway box comes from
 - gVisor needs `SecurityLabelDisable=true`; `podman cp` does not work into
   the sandbox; `podman update` on it fails after storing its change ("cgroup
   cannot be nil").
+- `systemctl stop a b c` stops nothing when one of the units is unknown;
+  `quadlet.stop` passes only units systemd knows (a box's list of units
+  can name one its last `up` did not write).
+- Podman keeps an existing network as it was created; a changed `.network`
+  template (e.g. `Options=`) takes effect only after `podman network rm`.
 - `podman inspect` shows `UsernsMode=private` even with `keep-id`; check the
   effect, not the field.
 - The host never runs git in `<box>/workspace/` after the first clone: the

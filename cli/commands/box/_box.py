@@ -25,7 +25,7 @@ from ...common import (
 )
 from ...ssh import client_options, local_endpoint
 from ..jump import _jump as jump_host
-from . import _egress
+from . import _egress, _gateway
 
 BIN = REPO_DIR / "bin"
 PLATFORM = REPO_DIR / "platform" / "box"
@@ -113,6 +113,7 @@ class Box:
         self.init_unit = f"{prefix}-init.container"
         self.egress_unit = f"{prefix}-egress.network"
         self.services_unit = f"{prefix}-services.network"
+        self.outbound_unit = f"{prefix}-outbound.network"
         settings = read_env_file(self.env_file)
         # DEV_HOSTNAME is the former name; boxes created before still use it.
         self.hostname = settings.get(
@@ -130,6 +131,18 @@ class Box:
             if not source.is_file():
                 raise Fail(f"no sidecars/{name}/{name}.container in {self.dir}", 2)
             self.sidecars[name] = (f"{prefix}-{name}.container", source)
+        # The gateway is a sidecar from the platform, in every box.
+        if _gateway.NAME in self.sidecars:
+            raise Fail(
+                f"{self.env_file}: SIDECARS names {_gateway.NAME}, which the "
+                "platform provides for every box; rename that sidecar",
+                2,
+            )
+        self.gateway = _gateway.Gateway.load(self.dir, self.name)
+        self.sidecars[_gateway.NAME] = (
+            f"{prefix}-{_gateway.NAME}.container",
+            _gateway.PLATFORM / f"{_gateway.NAME}.container",
+        )
         # The egress proxy is a sidecar from the platform, named by egress.toml.
         self.egress = _egress.Egress.load(self.dir, self.name)
         if self.egress:
@@ -163,15 +176,19 @@ class Box:
             "RUNTIME": str(self.runtime),
             "EGRESS_NETWORK": self.egress_unit,
             "SERVICES_NETWORK": self.services_unit,
+            "OUTBOUND_NETWORK": self.outbound_unit,
+            "GATEWAY_SERVICE": quadlet.service(self.sidecars[_gateway.NAME][0]),
             "SIDECAR_SERVICES": " ".join(self.sidecar_services()),
             "INIT_SERVICE": quadlet.service(self.init_unit),
             "EGRESS_SANDBOX": "",
+            **self.gateway.unit_values(),
         }
         if self.egress:
             values.update(self.egress.unit_values())
         units = {
             self.egress_unit: quadlet.render(PLATFORM / "egress.network", values),
             self.services_unit: quadlet.render(PLATFORM / "services.network", values),
+            self.outbound_unit: quadlet.render(PLATFORM / "outbound.network", values),
             self.sandbox_unit: quadlet.render(
                 PLATFORM / "sandbox.container", values, on
             ),
@@ -241,6 +258,7 @@ def build_images(box: Box) -> None:
         arguments["VERSION"] = version
         build_image(tag, BASES, BASES / distro / "Dockerfile", arguments)
     build_image(box.image, box.dir / "sandbox", build_args=config.sandbox_build_args())
+    build_image(_gateway.IMAGE, _gateway.PLATFORM)
 
 
 def pull_sidecar_images(box: Box) -> None:
@@ -303,6 +321,44 @@ def check_runtime(box: Box) -> None:
     if runtime != str(box.runtime):
         raise Fail(f"the sandbox runs on '{runtime}', not on gVisor ({box.runtime})")
     ok("sandbox runs on gVisor (runsc)")
+
+
+def default_routes(box: Box) -> list:
+    """The sandbox's default gateways, from /proc/net/route (hex, little
+    endian), as dotted addresses."""
+    table = subprocess.run(
+        ["podman", "exec", box.container, "cat", "/proc/net/route"],
+        env=host_env(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        text=True, check=False,
+    ).stdout  # fmt: skip
+    found = []
+    for line in table.splitlines()[1:]:
+        fields = line.split()
+        if len(fields) > 2 and fields[1] == "00000000":
+            found.append(".".join(str(b) for b in bytes.fromhex(fields[2])[::-1]))
+    return found
+
+
+def gateway_problem(box: Box) -> str:
+    """Why the sandbox's way out is not the gateway alone; empty if it is."""
+    routes = default_routes(box)
+    if routes == [box.gateway.address]:
+        return ""
+    if box.gateway.address not in routes:
+        return f"the sandbox's default routes {routes or 'none'} miss its gateway"
+    return (
+        f"the sandbox has default routes past its gateway ({', '.join(routes)}); "
+        "a network made before no_default_route? Recreate "
+        "agent-containers-ssh-access: box down for every box, jump down, "
+        "podman network rm agent-containers-ssh-access, jump up, box up"
+    )
+
+
+def check_gateway(box: Box) -> None:
+    problem = gateway_problem(box)
+    if problem:
+        raise Fail(problem)
+    ok(f"the sandbox's only way out is its gateway ({box.gateway.address})")
 
 
 def check_keep_id(box: Box) -> None:
@@ -389,13 +445,16 @@ def stop(box: Box) -> None:
         box.services()
         + [
             quadlet.service(u)
-            for u in (box.init_unit, box.egress_unit, box.services_unit)
+            for u in (
+                box.init_unit, box.egress_unit, box.services_unit, box.outbound_unit,
+            )
         ]
-    )
+    )  # fmt: skip
     quadlet.uninstall(box.unit_dir)
     for network in (
         f"agent-containers-{box.name}-egress",
         f"agent-containers-{box.name}-services",
+        _gateway.outbound_network(box.name),
     ):
         succeeds(["podman", "network", "rm", network], env=host_env())
 

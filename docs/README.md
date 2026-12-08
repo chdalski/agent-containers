@@ -53,9 +53,10 @@ works if the base's Dockerfile does on it.
 Host
 │  JUMP_BIND:JUMP_PORT ── rootlessport ──► jump (crun): key login for user jump, forwarding only
 │
-├── network agent-containers-ssh-access (owned by jump): jump and the sandboxes of all boxes
+├── network agent-containers-ssh-access (owned by jump, no default route): jump and the sandboxes of all boxes
 │     └── ssh -J jump@<host>:<port> box-user@<SANDBOX_HOSTNAME>
-├── network agent-containers-<box>-egress (bridge, internet): the box's sandbox and init container
+├── network agent-containers-<box>-outbound (default route to the gateway): the sandbox, the init container, the gateway
+├── network agent-containers-<box>-egress (bridge, internet): the gateway and the egress proxy
 └── network agent-containers-<box>-services (internal, no internet): the sandbox and the box's sidecars
 ```
 
@@ -64,6 +65,7 @@ Host
 | `jump` | crun | Only SSH port of the host. User `jump`, no shell (`ForceCommand /sbin/nologin`), forwarding only to port 22 (`PermitOpen *:22`). |
 | `sandbox` | runsc, gVisor's own netstack | sshd, Orca's server, coding agents, the clone. Named `SANDBOX_HOSTNAME` on `agent-containers-ssh-access`. |
 | `init` | runsc | Prepares the home before each start of the sandbox (see [Preparing the home](#preparing-the-home)), then exits. |
+| `gateway` | crun | The only way out of sandbox and init container: forwards to the internet, drops private ranges (see [Gateway](#gateway)). |
 | Sidecars | crun | Test services, only on `agent-containers-<box>-services`. |
 
 The sandbox publishes no port. The jump host reaches its sshd over
@@ -71,6 +73,39 @@ The sandbox publishes no port. The jump host reaches its sshd over
 client to the sandbox, so the jump host sees only encrypted traffic. The sandbox
 has no container API: a coding agent in it reaches sidecars only over the
 network and cannot start containers outside gVisor.
+
+### Gateway
+
+Every box has a gateway (`platform/gateway/`, an Alpine container with
+nftables). The sandbox and the init container sit on the box's `outbound`
+network, which has no route of its own (`no_default_route`) and one
+default route to the gateway's fixed address; `ssh-access` gives no default
+route either. The gateway forwards to the internet through the box's
+`egress` network and masquerades, and drops everything to private ranges:
+the LAN (e.g. the router's web interface), the host (through bridge
+addresses and `host.containers.internal`) and other container networks.
+Root in the sandbox cannot route around it: gVisor refuses a route change
+and raw sockets without `NET_ADMIN` and `NET_RAW`, which the sandbox does
+not have (`experiments/gateway.sh`, findings "Firewall").
+
+- **Exceptions:** a box that must reach something in the LAN names it in
+  `gateway.toml` next to its `.env`; `ADDRESS[/PREFIX][:PORT]`, a port holds
+  for TCP and UDP, private IPv4 ranges only:
+
+  ```toml
+  allow = ["192.168.178.10:443", "192.168.178.32/28"]
+  ```
+
+- `box up` renders the rules into `run/gateway/gateway.nft` and checks that
+  the sandbox's only default route is the gateway.
+- The outbound subnet is a `/24` from `10.90.0.0/16` that no Podman
+  network and no host route uses; a box keeps it while its network
+  exists. The gateway has `.2`.
+- DNS does not pass the gateway: the sandbox asks Podman's resolver on its
+  networks, which asks the host's.
+- Not an allowlist: the internet stays open. Code goes to the model's
+  provider anyway, and any list usable for work (GitHub, registries, the
+  Claude API) is a way out of its own.
 
 ## Usage
 
@@ -145,6 +180,7 @@ fails with "Missing end to balance this if statement").
 | `sandbox/` | The sandbox image, built with this folder as context: `Dockerfile` (`FROM localhost/agent-containers-base:ubuntu-26.04` plus tools) and optionally `home-defaults/` and `home-setup.d/` (see [Preparing the home](#preparing-the-home)) |
 | `.env` | `SANDBOX_HOSTNAME` (prompt name and network name for the jump host, unique per host; boxes created before use the former name `DEV_HOSTNAME`, which still works), `REPO_URL`, `SIDECARS`, `AUTOSTART` |
 | `gitconfig` | The coding agent's Git identity and settings; read-only as `/etc/gitconfig` |
+| `gateway.toml` | Optional: private addresses the sandbox may reach past its gateway (see [Gateway](#gateway)) |
 | `egress.toml` | Optional: GitHub and GitLab through the box's egress proxy, without a token in the sandbox (see [platform/sidecars/egress-proxy/README.md](../platform/sidecars/egress-proxy/README.md)) |
 | `sidecars/<name>/<name>.container` | Sidecars as Quadlet units, started when named in `SIDECARS` (see [platform/sidecars/README.md](../platform/sidecars/README.md)) |
 | `workspace/<name>/` | The coding agent's clone, `~/workspace/<name>` in the container |
@@ -152,8 +188,10 @@ fails with "Missing end to balance this if statement").
 
 The box name is the directory name. Everything of a box is named
 `agent-containers-<box>-…`: units and their services (`-sandbox`, `-init`,
-`-<sidecar>`, `-egress`, `-services`), the image (`-sandbox`), containers, volumes (`-home`,
-`-hostkeys`) and networks (`-egress`, `-services`). The jump host's are
+`-gateway`, `-<sidecar>`, `-egress`, `-services`, `-outbound`), the image
+(`-sandbox`), containers, volumes (`-home`, `-hostkeys`) and networks
+(`-egress`, `-services`, `-outbound`); the gateway's image is shared,
+`agent-containers-gateway`. The jump host's are
 `agent-containers-jump…` and the shared network `agent-containers-ssh-access`.
 
 ### Host configuration
@@ -299,8 +337,9 @@ Host <box>-<host>
    [Workspace](#workspace)).
 5. Builds the base its `FROM` line names (`platform/base/<distribution>/`
    with `VERSION`), then `agent-containers-<box>-sandbox` from the box's
-   Dockerfile, with `podman build`, and pulls missing sidecar images. Build
-   output shows only when a build fails.
+   Dockerfile and `agent-containers-gateway` from `platform/gateway/`, with
+   `podman build`, and pulls missing sidecar images. Build output shows
+   only when a build fails. Writes the gateway's rules into `run/gateway/`.
 6. Stops if `agent-containers-ssh-access` is missing (the jump host must run
    first).
 7. Writes the box's units (see [Units](#units)) and runs `systemctl --user
@@ -311,8 +350,9 @@ Host <box>-<host>
    healthy. The sandbox declares it too, so the restart returns once the
    sandbox takes logins (see the health checks under [Units](#units)).
 9. Reports whether the init container succeeded, checks that the sandbox
-   runs on runsc and that keep-id is in effect, then logs
-   in through the jump host the way a client does.
+   runs on runsc, that its only default route is the gateway and that
+   keep-id is in effect, then logs in through the jump host the way a
+   client does.
 
 `box down` stops the services, removes the units and the box's networks.
 Volumes and the workspace stay; `box up` brings the box back as it was.
@@ -372,9 +412,10 @@ not the units. Podman's generator turns each `X.container` into
 | Unit | From | Role |
 |---|---|---|
 | `agent-containers-<box>-sandbox.container` | `platform/box/sandbox.container` | the sandbox under gVisor (`--runtime`), keep-id, mounts, networks; `Wants=` and `After=` on the init container and the sidecars |
-| `agent-containers-<box>-init.container` | `platform/box/init.container` | the init container: a oneshot, the sandbox's image under gVisor, as `box-user`, with the home volume and egress |
+| `agent-containers-<box>-init.container` | `platform/box/init.container` | the init container: a oneshot, the sandbox's image under gVisor, as `box-user`, with the home volume, out through the gateway |
 | `agent-containers-<box>-<name>.container` | `<box>/sidecars/<name>/<name>.container` | a sidecar (crun) |
-| `agent-containers-<box>-egress.network`, `-services.network` | `platform/box/*.network` | the box's networks |
+| `agent-containers-<box>-gateway.container` | `platform/gateway/gateway.container` | the gateway (crun, `NET_ADMIN` in its own namespace, forwarding on), a sidecar of every box |
+| `agent-containers-<box>-egress.network`, `-services.network`, `-outbound.network` | `platform/box/*.network` | the box's networks |
 | `agent-containers-jump.container`, `agent-containers-jump-ssh-access.network` | `platform/jump/` | the jump host and the shared network |
 
 - `Wants=`, not `Requires=`: restarting a sidecar leaves the sandbox and the
@@ -511,11 +552,14 @@ volume and wins over it.
   their unit (e.g. `MemoryMax=` in `[Service]`, or `PodmanArgs=--memory`).
 - All sandboxes share `agent-containers-ssh-access` and can reach each
   other's port 22.
-- The sandbox reaches the LAN (the router's web interface, the host's
-  services on all interfaces) and has two default routes, through
-  `egress` and through `ssh-access`. A gateway per box that blocks private
-  ranges is tested (`experiments/gateway.sh`, findings "Firewall"), not
-  built yet.
+- The internet is open to the sandbox (see [Gateway](#gateway) for why),
+  DNS included; only private ranges are closed.
+- `ssh-access` without a default route takes effect only for a network
+  created with it: Podman keeps an existing one as it is. On a host set up
+  before, remove it once with all boxes and the jump host down (`box down`
+  each, `jump down`, `podman network rm agent-containers-ssh-access`), then
+  `jump up` and `box up`. `box up` and `doctor` report a sandbox with a
+  default route past its gateway.
 - Orca's worktrees are in the home volume and not safe from
   `podman volume prune` whenever the box is not running.
 

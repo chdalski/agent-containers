@@ -5,6 +5,7 @@ from ...ssh import write_authorized_keys
 from ._box import (
     Box,
     build_images,
+    check_gateway,
     check_init,
     check_keep_id,
     check_runtime,
@@ -26,6 +27,7 @@ def up(args) -> None:
     write_runtime_wrapper(box)
     write_authorized_keys(box.run / "authorized_keys")
     clone_workspace(box)
+    box.gateway.prepare()
     if box.egress:
         box.egress.prepare()
         check_forward_agent(box.hostname)
@@ -38,6 +40,7 @@ def up(args) -> None:
     remove_unused_secrets(box.name, box.egress)
     check_init(box)
     check_runtime(box)
+    check_gateway(box)
     check_keep_id(box)
     test_login(box)
     report_autostart(box, on)

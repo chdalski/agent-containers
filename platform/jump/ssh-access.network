@@ -1,3 +1,8 @@
-# The network between the jump host and the sandboxes of all boxes.
+# The network between the jump host and the sandboxes of all boxes. No
+# default route: a sandbox on it must leave only through its gateway, and
+# the jump host needs no way out. Podman keeps an existing network as it
+# is; one created before this line must be removed (all boxes and the jump
+# host down) to take it.
 [Network]
 NetworkName=agent-containers-ssh-access
+Options=no_default_route=true

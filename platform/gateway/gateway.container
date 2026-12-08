@@ -1,0 +1,39 @@
+# The gateway of a box: the only way out of its sandbox and init container,
+# which sit on the box's outbound network with their one default route to
+# this container. It forwards to the internet through the egress network
+# and drops everything to private ranges (LAN, host, other container
+# networks) but what the box's gateway.toml allows. agent-containers renders
+# this file for every box and writes the rules into <box>/run/gateway/.
+
+[Unit]
+Description=agent-containers ${BOX_NAME}: gateway (the sandbox's way out)
+
+[Container]
+Image=localhost/agent-containers-gateway
+Pull=never
+ContainerName=agent-containers-${BOX_NAME}-gateway
+# The fixed address the outbound network's route points to; first, so its
+# interface is eth0.
+Network=${OUTBOUND_NETWORK}:ip=${GATEWAY_IP}
+Network=${EGRESS_NETWORK}
+# nftables and the route in its own network namespace only (rootless).
+AddCapability=NET_ADMIN
+Sysctl=net.ipv4.ip_forward=1
+Environment=GATEWAY_IP=${GATEWAY_IP}
+Volume=${BOX_DIR}/run/gateway/gateway.nft:/etc/agent-containers/gateway.nft:ro,z
+# Health: the rules are loaded. Unhealthy three times in a row: kill, and
+# Restart= starts it again; Notify=healthy: started once the rules are in.
+HealthCmd=nft list table ip gateway
+HealthInterval=30s
+HealthStartupCmd=nft list table ip gateway
+HealthStartupInterval=2s
+HealthStartupTimeout=5s
+HealthStartupSuccess=1
+HealthTimeout=5s
+HealthRetries=3
+HealthStartPeriod=30s
+HealthOnFailure=kill
+Notify=healthy
+
+[Service]
+Restart=on-failure

@@ -41,6 +41,9 @@ def check_box(report: Report, name: str, directory, published: str, quick: bool)
         problems.append("not on gVisor")
     if _box.workspace_owner(box) != "1000":
         problems.append("keep-id not in effect")
+    gateway = _box.gateway_problem(box)
+    if gateway:
+        problems.append(gateway)
     if problems:
         report.line(
             ERROR,

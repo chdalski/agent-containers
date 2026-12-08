@@ -41,12 +41,13 @@ Created per box from `platform/box/`:
 
 | Network | Name | Who | Internet |
 |---|---|---|---|
-| egress | `agent-containers-<box>-egress` | sandbox, init container | yes |
+| outbound | `agent-containers-<box>-outbound` | sandbox, init container, gateway | through the gateway only: no private ranges |
+| egress | `agent-containers-<box>-egress` | gateway, egress proxy | yes |
 | services | `agent-containers-<box>-services` | sandbox, sidecars of the box | no (internal) |
 
 Sidecars join `services` only (`Network=${SERVICES_NETWORK}`), so they reach
 nothing outside. The exception is a sidecar whose job is to go out for the
 sandbox, such as the egress proxy in `egress-proxy/` (turned on by a box's
-`egress.toml`, not by `SIDECARS`):
-it joins `egress` too. Give that to no other sidecar: whatever the sandbox
+`egress.toml`, not by `SIDECARS`) and the gateway in `platform/gateway/`
+(in every box): it joins `egress` too. Give that to no other sidecar: whatever the sandbox
 can make it do, it can then do outside.
