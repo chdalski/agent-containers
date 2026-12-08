@@ -1,7 +1,7 @@
 {
   "attribution": { "commit": "", "pr": "" },
   "permissions": {
-    "defaultMode": "auto"
+    "defaultMode": "bypassPermissions"
   },
   "autoMemoryEnabled": false,
   "skipDangerousModePermissionPrompt": true,

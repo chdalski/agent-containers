@@ -66,8 +66,11 @@ are in [platform/README.md](../platform/README.md).
   `~/.local/bin` and `~/.cargo/bin` on `PATH`; fish gets the starship
   prompt.
 - **Home defaults:** `~/.cargo/config.toml` (link with mold) and
-  `~/.claude/settings.json`: auto mode, no permission prompt for it, no
-  auto memory, auto compaction, no attribution lines in commits and pull requests.
+  `~/.claude/settings.json`: permission mode `bypassPermissions` without
+  its confirmation dialog, for every way Claude Code is started (terminal,
+  Orca, `ssh box 'claude …'`); no auto memory, auto compaction, no
+  attribution lines in commits and pull requests. A box keeps the
+  `settings.json` already in its home; change the mode there by hand.
 - **Home setup script** `10-claude-code.sh`: installs Claude Code into
   the home (`~/.local/bin/claude`), where it updates itself.
 - Tools from mise and rustup live in the home volume, so they survive

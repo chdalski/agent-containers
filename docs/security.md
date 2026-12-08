@@ -258,10 +258,17 @@ e.g. OSC 52 into the clipboard. Nothing in agent-containers limits this.
 
 ## The coding agent's own settings
 
-`claude-dev` starts Claude Code in auto mode without its permission
-prompt. The sandbox is the boundary, not the agent's prompts: what the
-agent may do in the sandbox is limited by the mechanisms above, not by
-asking you.
+`claude-dev` starts Claude Code in `bypassPermissions` mode: tool calls
+run without asking and without auto mode's classifier. The sandbox is the
+boundary, not the agent's prompts: what the agent may do in the sandbox
+is limited by the mechanisms above, not by asking you.
+
+**Leaves open:** auto mode's classifier would be one more check against
+instructions planted in what the agent reads. Without it, nothing in the
+box stops such an instruction from uploading the workspace or, with
+`api = true`, using the token within its scope (e.g. closing issues,
+pushing branches). Keep tokens narrow; for a box where that matters, set
+`"defaultMode": "auto"` in its `~/.claude/settings.json`.
 
 To look up details: [reference.md](reference.md); the tests behind these
 statements: [findings.md](findings.md).
