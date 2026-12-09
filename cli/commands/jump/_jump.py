@@ -63,7 +63,8 @@ AUTOSTART=no
     info(f"Wrote {ENV_FILE}.")
     if bind == "0.0.0.0":
         info(
-            f"Open port {port}/tcp only in the firewall zone of your trusted networks, e.g.:"
+            f"For the LAN (mDNS), open port {port}/tcp only in the firewall zone of your"
+            " trusted networks (NetBird needs nothing here), e.g.:"
         )
         info(
             f"  sudo firewall-cmd --zone=<trusted zone> --add-port={port}/tcp --permanent"

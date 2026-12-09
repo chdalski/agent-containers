@@ -48,7 +48,8 @@ defaults to the current directory.
   `doctor` marks lines with ✓ (works), ✗ (broken), ! (warning) and ·
   (note).
 - **Read-only:** `box status`, `box list` and `doctor` change nothing.
-  `doctor` never asks for root, so it does not check the firewall.
+  `doctor` never asks for root, so it does not check the firewall's open
+  ports (it reads only the zone of NetBird's interface).
 
 ## Box directory
 
