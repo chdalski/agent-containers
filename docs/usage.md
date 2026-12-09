@@ -58,8 +58,8 @@ Host myproject
 ```
 
 `HostName` of the jump host is `127.0.0.1` on the same host, `<host>.local`
-for [another host](#several-hosts); `HostName` of the box is its
-`SANDBOX_HOSTNAME`. Then `ssh myproject`.
+or its NetBird name for [another host](#several-hosts); `HostName` of the
+box is its `SANDBOX_HOSTNAME`. Then `ssh myproject`.
 
 - **ForwardAgent:** keep it `no` and let git go through the
   [egress proxy](#git-through-the-egress-proxy). With `yes`, git in the
@@ -176,7 +176,21 @@ On a host whose boxes other machines use:
 
 1. Answer "the network" at the first `jump up` (`JUMP_BIND=0.0.0.0` in
    `platform/jump/.env`).
-2. Open `JUMP_PORT` only in the firewall zone of trusted networks, never
+2. Make the host reachable by name. Two ways are tested
+   ([findings](findings.md#remote-access)):
+   - **mDNS, in the same LAN.** The workstation finds the host as
+     `<host>.local`. It fails where the network blocks multicast or the
+     two machines are in different subnets (seen in a company Wi-Fi).
+   - **NetBird, from any network.** An overlay network: both machines
+     join it and reach each other by name, directly or through NetBird's
+     relays. Only the overlay's own addresses go through it; other
+     traffic, a company VPN included, stays as it was.
+
+   `doctor` checks both when the jump host listens on the network.
+
+### mDNS
+
+1. Open `JUMP_PORT` only in the firewall zone of trusted networks, never
    in the default zone. rootless Podman forwards the port in user space,
    so firewalld's zones apply. With firewalld:
 
@@ -185,10 +199,8 @@ On a host whose boxes other machines use:
    sudo firewall-cmd --reload
    ```
 
-3. Make the host findable by name, e.g. with mDNS (`<host>.local`: Avahi
-   and `nss-mdns`, the `mdns` service open in the trusted zone) and a
-   unique hostname per host. `doctor` checks this when the jump host
-   listens on the network.
+2. Avahi and `nss-mdns` on both machines, the `mdns` service open in the
+   trusted zone, and a unique hostname per host.
 
 On the workstation:
 
@@ -204,6 +216,46 @@ Host <box>-<host>
   ProxyJump devgw-<host>
   ForwardAgent no
 ```
+
+### NetBird
+
+Tested with NetBird's cloud service and its default settings; a
+self-hosted NetBird server works the same way, but a machine has to join
+it again and gets a new name and address.
+
+1. Install the NetBird client on both machines and log in (`netbird up`).
+2. In NetBird's dashboard:
+   - put both machines into one group (e.g. `agent-containers`);
+   - **Access Control → Policies:** add a policy from that group to that
+     group, protocol TCP, port `JUMP_PORT` (2222), and turn off the
+     `Default` policy, which allows everything between all machines;
+   - **Peers → the host → Login expiration:** off. Otherwise the host
+     drops out of the network once its login expires (after 24 hours in
+     the tested account) until someone logs in on it again.
+3. Nothing to open in firewalld: NetBird puts its interface `wt0` into
+   the `trusted` zone and filters it itself, by its policies
+   ([security](security.md#ssh-access)).
+
+On the workstation, with the host's name from `netbird status`
+(`FQDN:`):
+
+```
+Match originalhost devgw-<host>
+  HostName <host>.netbird.cloud
+  AddressFamily inet
+  Port 2222
+  User jump
+  HostKeyAlias devgw-<host>
+```
+
+- `AddressFamily inet`: the name resolves to an IPv6 address as well, on
+  which the jump host does not listen.
+- `HostKeyAlias` stores the jump host's key under the alias, not under
+  `HostName`, so switching between `.local` and the NetBird name keeps
+  it. The first connect asks for it once.
+- The box's `Host` block stays as for mDNS.
+
+### Both
 
 - Keep `SANDBOX_HOSTNAME` unique across hosts: OpenSSH stores host keys
   under the name it connects to, and two boxes with one name would clash

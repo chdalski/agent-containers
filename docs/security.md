@@ -137,6 +137,14 @@ files they do not need.
   brute-force penalty; with key-only login that costs little.
 - **A port open to the network:** with `JUMP_BIND=0.0.0.0` the firewall
   zone decides who reaches it ([usage](usage.md#several-hosts)).
+- **Over NetBird** only NetBird's policies filter: it puts its interface
+  `wt0` into firewalld's `trusted` zone, where every port of the host is
+  open, and enforces its policies itself on each machine
+  ([findings](findings.md#remote-access)). A policy changed in the
+  dashboard, or a taken-over NetBird account, opens the host's other
+  services (its sshd, ports Podman publishes) to the overlay. Protect the
+  account with a second factor. A sandbox reaches no machine on the
+  overlay: its gateway drops `100.64.0.0/10`.
 - **Forwarding in the sandbox:** its sshd allows agent and TCP forwarding,
   so `ForwardAgent yes` and port forwards work if the client asks for
   them.

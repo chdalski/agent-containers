@@ -339,6 +339,41 @@ the Compose setup did.
   the distribution's way to trust a CA (it also runs the hooks in
   `/etc/ca-certificates/update.d/`, e.g. for Java).
 
+## Remote access
+
+A workstation reaching the jump host of another host.
+
+- **mDNS:** `<host>.local` resolved and connected at home. In a company
+  Wi-Fi the name did not resolve; mDNS needs multicast in one network
+  segment, which that network does not pass. → a second way, an overlay.
+- **NetBird 0.85** (cloud service, kernel WireGuard), both laptops in one
+  group, one policy from the group to itself for TCP 2222, the `Default`
+  policy off:
+  - From the company Wi-Fi to the host at home: connected directly (P2P,
+    not relayed); `ssh` to a box through the jump host works.
+  - Port 22 of the host (its sshd) is refused over the overlay, 2222
+    gets through: the policy filters.
+  - Split tunnel: `wt0` carries only the account's overlay networks (here
+    `100.84.0.0/16` and a `/64` from `fd98::/16`), and its resolver
+    answers only `netbird.cloud` and the reverse zones (`Default Route:
+    no` in `resolvectl`); the default route and other names stay as they
+    were.
+  - NetBird puts `wt0` into firewalld's `trusted` zone (it removes it
+    again when it stops) and filters with its own nftables table, which
+    drops what no policy allows. `netbird up --disable-firewall` turns
+    both off, and with it every policy on that machine (NetBird's docs,
+    "Disable Firewall Configuration").
+  - Names: `<peer>.netbird.cloud`, answered by NetBird's resolver on the
+    machine; they resolve to the IPv4 and an IPv6 overlay address. The
+    jump host is published on IPv4 only. → `AddressFamily inet`.
+  - A changed `HostName` (`.local` to the NetBird name) failed the host
+    key check: OpenSSH stores the key under `[name]:port`. →
+    `HostKeyAlias` with the alias.
+  - A peer added by logging in expires after 24 hours (`netbird status`:
+    `Session expires`) unless login expiration is off for it.
+  - A peer stays idle until traffic comes (lazy connection); the first
+    `ssh` connects it.
+
 ## Orca
 
 - Orca reads `~/.ssh/config` at every connect (`ssh -G <alias>`) and takes
