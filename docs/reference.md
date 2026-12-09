@@ -37,7 +37,7 @@ defaults to the current directory.
 | `box up [BOX_DIR]` | Clones, builds, writes the units, restarts the box and checks it ([steps](architecture.md#box-up)). |
 | `box down [BOX_DIR]` | Stops the box, removes its units and networks. Volumes, workspace, Podman secrets and `run/` stay. |
 | `box remove [BOX_DIR] [--yes] [--hostkey]` | `down`, then deletes the home volume, every named volume in the box's sidecar units, the image, `run/`, and its Podman secrets while `egress.toml` exists. It asks before it starts. It asks whether to delete the host key; `--hostkey` deletes it without asking. Last it asks whether to delete the box directory; without a terminal it never does. `--yes` asks nothing and keeps the host key and the directory. |
-| `box autostart on\|off [BOX_DIR]` | Starts the box at login, or not. Before the first `box up` it only writes `.env`; after it, it writes the units again from the current files. |
+| `box autostart on\|off [BOX_DIR]` | Starts the box at login, or not. Before the first `box up` it only writes `box.toml`; after it, it writes the units again from the current files. |
 | `box status [BOX_DIR]` | Reads the state of one box: units, health, init, image, autostart, next step. Suggests `update` once the image is 7 days old. |
 | `box list` | One line per box: BOX, STATE, AUTOSTART, INIT, HOSTNAME, DIRECTORY, then the jump host. Lists boxes with units, and with `[boxes] dir` also the boxes there without units. |
 | `doctor [BOX_DIR] [--quick]` | Reads and checks host, jump host and boxes from the bottom up, with the next step per problem. `BOX_DIR`: only that box (without the network and leftover sections). `--quick`: no login tests. Warns when a box's image is 7 days old. |
@@ -53,25 +53,23 @@ defaults to the current directory.
 
 ## Box directory
 
-The directory name is the box name: letters, digits, `.`, `_` and `-`,
-starting with a letter or digit; not `jump`. Without a terminal, `box new`
-uses the box name as `SANDBOX_HOSTNAME`, which allows only lowercase
-letters, digits and `-`. The units carry the directory's full path as
+The box name is `name` in [`box.toml`](#boxtoml); the directory is only
+where the box lives. The units carry the directory's full path as
 written, so it may not hold whitespace, control characters or `%` `$` `:`
 `'` `"` `\`; `box new`, `box up` and `box autostart` refuse such a path.
 
 | Path | Written by | Content |
 |---|---|---|
-| `.env` | you (`box new`) | [Settings](#env) |
+| `box.toml` | you (`box new`) | [Settings](#boxtoml) |
 | `gitconfig` | you (`box new`) | The coding agent's Git identity; read-only as `/etc/gitconfig` |
 | `sandbox/Dockerfile` | you (template) | The sandbox image: `FROM localhost/agent-containers-base:<distribution>-<version>` plus the project's tools. Built with `sandbox/` as context. |
 | `sandbox/home-defaults/` | you (template), optional | Files copied into the home when missing ([how](architecture.md#preparing-the-home)) |
 | `sandbox/home-setup.d/` | you (template), optional | Scripts run in the home when new or changed |
-| `sidecars/<name>/<name>.container` | you (template), optional | A [sidecar](boxes.md#sidecars), started when `SIDECARS` names it |
+| `sidecars/<name>/<name>.container` | you (template), optional | A [sidecar](boxes.md#sidecars), started when `sidecars` names it |
 | `gateway.toml` | you, optional | [LAN exceptions](#gatewaytoml) |
 | `egress.toml` | you, optional | [The egress proxy](#egresstoml) |
-| `defaults.env` | template only | Values `box new` puts into `.env`; not read after that |
-| `workspace/<name>/` | `box up`, then the coding agent | The clone of `REPO_URL` |
+| `defaults.toml` | template only | Values `box new` puts into `box.toml`; not read after that |
+| `workspace/<name>/` | `box up`, then the coding agent | The clone of `repo` |
 | `run/` | `box up` | Generated; see below |
 
 | `run/` file | Content |
@@ -83,19 +81,31 @@ written, so it may not hold whitespace, control characters or `%` `$` `:`
 | `egress-proxy/ca/` | With `egress.toml`: the proxy's CA (`root.crt`, `root.key`, `names`) |
 | `egress-proxy/Caddyfile`, `egress-proxy/environment` | With `egress.toml`: the proxy's config, the sandbox's environment |
 
-### `.env`
+### `box.toml`
 
-`KEY=value` lines. Values are taken as written: no quotes are removed, and
-`#` starts a comment only at the start of a line. Other keys are ignored.
-Changes take effect at the next `box up`. No secrets: values end up in
-unit files.
+```toml
+name = "myproject"
+hostname = "myproject"
+repo = "git@github.com:owner/repo.git"
+sidecars = ["postgres"]
+autostart = false
+```
+
+Other keys and values of another type are errors. Changes take effect at
+the next `box up`. No secrets: values end up in unit files.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `SANDBOX_HOSTNAME` | required; `box new` writes the box name | The sandbox's hostname and its name on `agent-containers-ssh-access`, the `HostName` in `ssh_config`. Lowercase letters, digits and `-`. Must be unique per host: `box new`, `box up` and `box autostart` refuse a name the units of another box use (a box after `down` has none). It should also be unique across hosts. `DEV_HOSTNAME` is read if it is missing. |
-| `REPO_URL` | empty | The repository `box up` clones once into `workspace/<name>`; `<name>` is the last part of the URL without `.git`. Empty: no clone. |
-| `SIDECARS` | empty | Folder names in `sidecars/`, separated by spaces. Not `gateway`; not `egress-proxy` while `egress.toml` exists. |
-| `AUTOSTART` | `no` | `yes` or `no`. Set with `box autostart`. |
+| `name` | the directory's name; `box new` writes it | The box name, part of the names of its units, containers, networks, volumes, image and Podman secrets, and the default of `tokens` in `egress.toml`. Letters, digits, `.`, `_` and `-`, starting with a letter or digit; not `jump`. Unique per host: `box new`, `box up` and `box autostart` refuse a name whose units belong to a box in another directory that still exists and still has that name (a box after `down` has no units, so it is not seen). A moved box takes its units over. A changed name is a new box: the units and volumes of the old name stay behind. |
+| `hostname` | required; `box new` writes the box name | The sandbox's hostname and its name on `agent-containers-ssh-access`, the `HostName` in `ssh_config`. Lowercase letters, digits and inner `-`. Unique per host: `box new`, `box up` and `box autostart` refuse a hostname the units of another box use. It should also be unique across hosts. |
+| `repo` | empty | The repository `box up` clones once into `workspace/<name>`; `<name>` is the last part of the URL without `.git`. Empty: no clone. |
+| `sidecars` | `[]` | Folder names in `sidecars/`. Not `gateway`; not `egress-proxy` while `egress.toml` exists. |
+| `autostart` | `false` | Set with `box autostart`. |
+
+A box created before `box.toml` has an `.env` instead (`SANDBOX_HOSTNAME`,
+`REPO_URL`, `SIDECARS`, `AUTOSTART`; the box name is the directory's
+name). Every command reads it; `box up` and `box autostart` replace it
+with a `box.toml` of the same settings.
 
 ### `gateway.toml`
 
@@ -133,10 +143,10 @@ api = true
 | `api` | `true` or `false`. `true`: every API request gets the token (GitHub's REST, GraphQL and MCP server; GitLab's `/api/v4/` and `/api/graphql`). `false`: the sandbox's own token headers are removed. |
 | `host` | GitLab only; a DNS name with at least one dot. |
 
-### `defaults.env`
+### `defaults.toml`
 
-In a template only. `box new` puts each key into the new box's `.env`,
-also keys `.env.example` does not have.
+In a template only: some keys of `box.toml`, which `box new` puts into the
+new box's `box.toml`.
 
 ## Host configuration
 

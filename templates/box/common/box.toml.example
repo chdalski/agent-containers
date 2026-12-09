@@ -1,0 +1,34 @@
+# Settings of this box, written by `agent-containers box new` from
+# templates/box/common/box.toml.example and the template; edit as needed.
+# agent-containers reads it to write the box's units. Nothing here reaches
+# SSH sessions in the sandbox. No secrets: the values end up in unit files.
+#
+# Changes take effect on the next `agent-containers box up`.
+
+# The box name: part of the names of its units, containers, networks,
+# volumes and image. Unique per host; the directory's name is only where
+# the box lives. A changed name is a new box with a fresh home: the units
+# and volumes of the old name stay behind. Letters, digits, '.', '_', '-'.
+name = "sandbox"
+
+# Hostname of the sandbox, shown in the prompt (box-user@<hostname>), and
+# its name on the network agent-containers-ssh-access, where the jump host
+# reaches it. Unique per host: ProxyJump targets it as HostName. Lowercase
+# letters, digits and inner hyphens.
+hostname = "sandbox"
+
+# Repository the box works on. agent-containers clones it once into
+# workspace/<name> of the box (with the host's ssh-agent), before the
+# container starts; mounted as ~/workspace/<name>. Never touched again by the
+# host: the coding agent owns the clone from then on. <name> is the last
+# part of the URL without .git. Empty: none.
+repo = ""
+
+# Sidecars: names of folders in sidecars/ of the box; each holds
+# <name>.container (e.g. sidecars = ["postgres"]).
+sidecars = []
+
+# Start this box at login (systemd). Set with
+# `agent-containers box autostart on|off`. SSH clients also need the jump
+# host on autostart.
+autostart = false

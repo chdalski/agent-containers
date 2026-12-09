@@ -24,7 +24,7 @@ Tasks, step by step. Every command and setting is in
 
 ```sh
 agent-containers box templates                                   # minimal, postgres, claude-dev
-agent-containers box new ~/boxes/myproject --template claude-dev # asks: hostname, repository, Git identity
+agent-containers box new ~/boxes/myproject --template claude-dev # asks: name, hostname, repository, Git identity
 cd ~/boxes/myproject
 $EDITOR sandbox/Dockerfile                                       # the project's system packages
 agent-containers box up
@@ -36,7 +36,7 @@ agent-containers box up
   the login stays in the home volume.
 - `box up` takes some minutes the first time (images, gVisor). It ends
   with `OK:` lines; an `ERROR:` names the step that failed.
-- Change `.env`, `gitconfig`, `egress.toml`, `gateway.toml` or the
+- Change `box.toml`, `gitconfig`, `egress.toml`, `gateway.toml` or the
   Dockerfile at any time; they take effect at the next `box up`, which
   restarts the box. Coding agents in it lose their session.
 
@@ -59,7 +59,7 @@ Host myproject
 
 `HostName` of the jump host is `127.0.0.1` on the same host, `<host>.local`
 or its NetBird name for [another host](#several-hosts); `HostName` of the
-box is its `SANDBOX_HOSTNAME`. Then `ssh myproject`.
+box is its `hostname` from `box.toml`. Then `ssh myproject`.
 
 - **ForwardAgent:** keep it `no` and let git go through the
   [egress proxy](#git-through-the-egress-proxy). With `yes`, git in the
@@ -257,7 +257,7 @@ Match originalhost devgw-<host>
 
 ### Both
 
-- Keep `SANDBOX_HOSTNAME` unique across hosts: OpenSSH stores host keys
+- Keep `hostname` unique across hosts: OpenSSH stores host keys
   under the name it connects to, and two boxes with one name would clash
   ("host key changed").
 - `jump up` and `box up` authorize the keys in the ssh-agent of the host

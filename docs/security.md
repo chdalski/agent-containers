@@ -206,7 +206,7 @@ Secret Service entries without a prompt while the database is unlocked
 
 ## Workspace and box directory
 
-- `box up` clones `REPO_URL` once, on the host, with your SSH key. After
+- `box up` clones `repo` once, on the host, with your SSH key. After
   that the host never runs git in `<box>/workspace/`: the coding agent can
   write `.git/config` (e.g. `core.fsmonitor`) and hooks there, which git
   on the host would run as you. If you must, use

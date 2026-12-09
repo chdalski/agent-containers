@@ -1,6 +1,7 @@
-"""AUTOSTART in the .env of a box or of the jump host.
+"""AUTOSTART in the jump host's .env (a box keeps autostart in its
+box.toml, cli/commands/box/_settings.py).
 
-With AUTOSTART=yes the unit of the jump host, or the sandbox unit of a box,
+With autostart on, the unit of the jump host, or the sandbox unit of a box,
 gets an [Install] section (WantedBy=default.target): systemd starts it when
 the user logs in, and with it what it wants (a box's sidecars and
 networks). When the user logs out, systemd stops it again.

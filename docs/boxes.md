@@ -7,7 +7,7 @@ box; the upper ones belong to the box.
 |---|---|---|---|
 | Platform | `platform/` in this repository | this repository | Used directly, never copied; takes effect at the next `box up` |
 | Template | `templates/box/<name>/` | this repository | Copied once by `box new`; the copy belongs to the box |
-| The box's own files: `Dockerfile`, `.env`, sidecars, `egress.toml`, `gateway.toml` | the box directory | you | Read by every `box up` |
+| The box's own files: `Dockerfile`, `box.toml`, sidecars, `egress.toml`, `gateway.toml` | the box directory | you | Read by every `box up` |
 | Home | the home volume | the coding agent, tools, you | Survives restarts and rebuilds of the image |
 
 ## In every box
@@ -48,7 +48,7 @@ are in [platform/README.md](../platform/README.md).
 | Template | Adds to the base |
 |---|---|
 | `minimal` | `less`, `nano`, `vim`, `ripgrep`, `fd-find`, `make`; a commented example for a Rust toolchain |
-| `postgres` | `minimal`, plus a Postgres 17 sidecar (`SIDECARS=postgres`, alias `postgres`, password `test`, no volume: the data is gone after a restart) |
+| `postgres` | `minimal`, plus a Postgres 17 sidecar (`sidecars = ["postgres"]`, alias `postgres`, password `test`, no volume: the data is gone after a restart) |
 | `claude-dev` | See below |
 
 `claude-dev`, for coding agents that build and test:
@@ -81,7 +81,7 @@ are in [platform/README.md](../platform/README.md).
 A template is a folder with the layout of a box: `sandbox/` with the
 `Dockerfile` (its first comment line is what `box templates` shows) and
 optionally `home-defaults/` and `home-setup.d/`; optionally `sidecars/`
-and `defaults.env`.
+and `defaults.toml`.
 
 ## The box's Dockerfile
 
@@ -107,7 +107,7 @@ and `defaults.env`.
 
 | Part | Turned on by | Gives | Details |
 |---|---|---|---|
-| Sidecars | `sidecars/<name>/` and `SIDECARS` in `.env` | Test services next to the sandbox | [below](#sidecars) |
+| Sidecars | `sidecars/<name>/` and `sidecars` in `box.toml` | Test services next to the sandbox | [below](#sidecars) |
 | Egress proxy | `egress.toml` | git, `gh`, `glab` and the hosters' MCP servers with a token the sandbox never sees | [usage](usage.md#git-through-the-egress-proxy), [security](security.md#egress-proxy) |
 | LAN exceptions | `gateway.toml` | Named private addresses and ports past the gateway | [reference](reference.md#gatewaytoml) |
 | Home defaults, setup scripts | `sandbox/home-defaults/`, `sandbox/home-setup.d/` | Files and installers for the home | [architecture](architecture.md#preparing-the-home) |
@@ -123,7 +123,7 @@ start a container outside gVisor.
 - **Files:** `<box>/sidecars/<name>/<name>.container`, a Quadlet unit
   (`podman-systemd.unit(5)`), plus files it needs (seeds, config).
   `templates/box/postgres/sidecars/postgres/` shows the pattern.
-- **Start:** name it in `SIDECARS`. agent-containers pulls each `Image=`
+- **Start:** name it in `sidecars` in `box.toml`. agent-containers pulls each `Image=`
   that is missing and fills in the [placeholders](reference.md#sidecar-units).
 - **Network:** `Network=${SERVICES_NETWORK}` only, and a `NetworkAlias=`
   for the name the sandbox uses. Never `${EGRESS_NETWORK}` for a test

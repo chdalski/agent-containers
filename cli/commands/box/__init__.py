@@ -20,14 +20,15 @@ this repository:
   sandbox/     the sandbox image: Dockerfile (FROM agent-containers-base:
                <distro>-<version> + project tools), home-defaults/,
                home-setup.d/
-  .env         SANDBOX_HOSTNAME, REPO_URL, SIDECARS, AUTOSTART
-               (see templates/box/common/.env.example)
+  box.toml     name, hostname, repo, sidecars, autostart
+               (see templates/box/common/box.toml.example)
   gitconfig    the coding agent's Git identity, mounted as /etc/gitconfig
-  sidecars/    one folder per sidecar with <name>.container, chosen by SIDECARS
+  sidecars/    one folder per sidecar with <name>.container, chosen by sidecars
   workspace/   the coding agent's clone (created here)
   run/         generated files (created here)
-Its directory name is the box name. Units, containers, images, volumes and
-networks are named agent-containers-<box>-..., so boxes do not collide.
+The box name is name in box.toml (default: the directory's name), unique
+per host. Units, containers, images, volumes and networks are named
+agent-containers-<box>-..., so boxes do not collide.
 
 Each box is a set of Quadlet units in
 ~/.config/containers/systemd/agent-containers/<box>/, rendered from

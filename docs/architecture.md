@@ -16,7 +16,7 @@ Host
 │  JUMP_BIND:JUMP_PORT ── rootlessport ──► jump (crun): key login for user jump, forwarding only
 │
 ├── network agent-containers-ssh-access (owned by jump, no default route): jump and the sandboxes of all boxes
-│     └── ssh -J jump@<host>:<port> box-user@<SANDBOX_HOSTNAME>
+│     └── ssh -J jump@<host>:<port> box-user@<hostname>
 ├── network agent-containers-<box>-outbound (default route to the gateway): sandbox, init container, gateway
 ├── network agent-containers-<box>-egress (bridge, internet): gateway, egress proxy
 └── network agent-containers-<box>-services (internal, no internet): sandbox, egress proxy, sidecars
@@ -25,7 +25,7 @@ Host
 | Container | Runtime | Role |
 |---|---|---|
 | `jump` | crun | The host's only SSH port. User `jump`, no shell, forwarding only to port 22. One per host. |
-| `sandbox` | runsc (gVisor's own network stack) | sshd, Orca's server, coding agents, the clone. Named `SANDBOX_HOSTNAME` on `ssh-access`. |
+| `sandbox` | runsc (gVisor's own network stack) | sshd, Orca's server, coding agents, the clone. Named `hostname` (`box.toml`) on `ssh-access`. |
 | `init` | runsc | Prepares the home before each start of the sandbox, then exits. |
 | `gateway` | crun | The sandbox's and the init container's route to the internet; drops private ranges. |
 | `egress-proxy` | crun | With `egress.toml`: adds the tokens on the way to the hosters. |
@@ -51,7 +51,7 @@ Each box is a directory of Quadlet units in
 | `agent-containers-<box>-init.container` | `platform/box/init.container` | The init container: a oneshot with the sandbox's image, as `box-user`, with the home volume |
 | `agent-containers-<box>-gateway.container` | `platform/gateway/gateway.container` | The gateway: `NET_ADMIN` in its own namespace, forwarding on |
 | `agent-containers-<box>-egress-proxy.container` | `platform/sidecars/egress-proxy/egress-proxy.container` | The egress proxy, with `egress.toml` only |
-| `agent-containers-<box>-<name>.container` | `<box>/sidecars/<name>/<name>.container` | A sidecar named in `SIDECARS` |
+| `agent-containers-<box>-<name>.container` | `<box>/sidecars/<name>/<name>.container` | A sidecar named in `sidecars` |
 | `agent-containers-<box>-outbound.network`, `-egress.network`, `-services.network` | `platform/box/*.network` | The box's networks |
 | `agent-containers-jump.container`, `agent-containers-jump-ssh-access.network` | `platform/jump/` | The jump host and the shared network |
 
@@ -99,7 +99,7 @@ Runs on the host as you, with your git and your ssh-agent:
    SHA-512 in that file.
 2. Writes `run/runsc-rootless` (runsc with `--ignore-cgroups`) and
    `run/authorized_keys` from `ssh-add -L`.
-3. Clones `REPO_URL` into `workspace/<name>` if the clone is missing, with
+3. Clones `repo` into `workspace/<name>` if the clone is missing, with
    your SSH key. The host never runs git there again.
 4. Chooses the outbound subnet (once per network) and writes the
    gateway's rules from `gateway.toml` into `run/gateway/gateway.nft`.
@@ -130,7 +130,7 @@ brings the box back as it was.
 
 ## Login on the host (autostart)
 
-With `AUTOSTART=yes`, without a command:
+With `autostart = true`, without a command:
 
 1. systemd starts the sandbox unit; `Wants=` pulls in the gateway, init,
    the proxy and the networks.
@@ -282,7 +282,7 @@ with the host).
 
 ## A client connects
 
-1. The client runs `ssh -J jump@<host>:2222 box-user@<SANDBOX_HOSTNAME>`.
+1. The client runs `ssh -J jump@<host>:2222 box-user@<hostname>`.
 2. The jump host accepts keys only, has no shell and forwards only to
    port 22; it sees only encrypted data.
 3. The sandbox's sshd checks `run/authorized_keys` and shows the host key

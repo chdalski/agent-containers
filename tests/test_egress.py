@@ -183,7 +183,7 @@ def test_a_hand_made_egress_sidecar_collides(make_box):
     box = make_box(egress=GITHUB, sidecars="egress-proxy")
     (box / "sidecars" / "egress-proxy").mkdir(parents=True)
     (box / "sidecars" / "egress-proxy" / "egress-proxy.container").write_text("")
-    with pytest.raises(Fail, match="SIDECARS names egress-proxy"):
+    with pytest.raises(Fail, match="sidecars names egress-proxy"):
         Box(str(box))
 
 

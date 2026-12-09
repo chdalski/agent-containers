@@ -5,7 +5,7 @@ Every box gets one. The sandbox and the init container sit on the box's
 outbound network, whose one default route points to the gateway's fixed
 address; the gateway forwards to the internet and drops everything to
 private ranges (LAN, host, other container networks). A box may allow some
-private addresses in a gateway.toml next to its .env:
+private addresses in a gateway.toml next to its box.toml:
 
   allow = ["192.168.178.10:443", "192.168.178.0/24"]
 

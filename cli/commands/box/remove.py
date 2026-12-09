@@ -57,7 +57,7 @@ def remove(args) -> None:
     # The directory holds the coding agent's clone, which may have work that
     # was never pushed; the host does not run git there to find out.
     if interactive() and confirm(
-        f"Also delete {box.dir} (.env, gitconfig, sandbox/, sidecars/, "
+        f"Also delete {box.dir} (box.toml, gitconfig, sandbox/, sidecars/, "
         "workspace/ with the coding agent's clone)?"
     ):
         try:

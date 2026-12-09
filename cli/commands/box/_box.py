@@ -17,14 +17,13 @@ from ...common import (
     host_env,
     info,
     ok,
-    read_env_file,
     run,
     succeeds,
     warn,
 )
 from ...ssh import client_options, local_endpoint
 from ..jump import _jump as jump_host
-from . import _egress, _gateway, _gvisor
+from . import _egress, _gateway, _gvisor, _settings
 
 PLATFORM = REPO_DIR / "platform" / "box"
 BASES = REPO_DIR / "platform" / "base"
@@ -93,8 +92,8 @@ def check_hostname(name: str, hostname: str) -> None:
         unit = sandbox_unit_file(unit_dir.name)
         if unit.is_file() and hostname in HOSTNAME_LINE.findall(unit.read_text()):
             raise Fail(
-                f"SANDBOX_HOSTNAME={hostname} is used by the box {unit_dir.name} "
-                "already; choose another in .env (the name must be unique per host)",
+                f"hostname {hostname} is used by the box {unit_dir.name} already; "
+                f"choose another in {_settings.FILE} (it must be unique per host)",
                 2,
             )
 
@@ -111,6 +110,32 @@ def check_name(name: str) -> None:
         raise Fail(f"box name '{name}': letters, digits, '.', '_' and '-' only", 2)
     if name == jump_host.UNIT_DIR.name:
         raise Fail(f"box name '{name}' is the jump host's; choose another", 2)
+
+
+def check_name_free(name: str, directory: Path) -> None:
+    """Refuses a box name the units of a box in another directory use: both
+    would share units, containers, image, secrets and the home volume. A
+    former directory that is gone, or that names its box differently now,
+    means the box moved or was renamed: its units are this box's to
+    replace."""
+    unit = sandbox_unit_file(name)
+    match = WORKSPACE_VOLUME.search(unit.read_text()) if unit.is_file() else None
+    if match is None or Path(match.group(1)) == directory:
+        return
+    other = Path(match.group(1))
+    if not _settings.exists(other):
+        return
+    try:
+        claimed = _settings.read(other)["name"]
+    except Fail:
+        claimed = name  # unreadable: count it as the other box's
+    if claimed == name:
+        raise Fail(
+            f"box name '{name}' is used by the box in {other} already; choose "
+            f"another as name in {directory}/{_settings.FILE} (it must be unique "
+            "per host)",
+            2,
+        )
 
 
 class Box:
@@ -139,16 +164,23 @@ class Box:
                 "COPY home-defaults/ /etc/agent-containers/home-defaults/",
                 2,
             )
-        for f in (".env", "gitconfig", "sandbox/Dockerfile"):
+        if not _settings.exists(self.dir):
+            raise Fail(
+                f"{self.dir} has no {_settings.FILE}; create boxes with: "
+                f"{PROG} box new BOX_DIR",
+                2,
+            )
+        for f in ("gitconfig", "sandbox/Dockerfile"):
             if not (self.dir / f).is_file():
                 raise Fail(
                     f"{self.dir} has no {f}; create boxes with: {PROG} box new BOX_DIR",
                     2,
                 )
-        self.name = self.dir.name
+        settings = _settings.read(self.dir)
+        self.settings_file = _settings.file(self.dir)
+        self.name = settings["name"]
         check_name(self.name)
         self.run = self.dir / "run"
-        self.env_file = self.dir / ".env"
         self.runtime = self.run / "runsc-rootless"
         prefix = f"{quadlet.PREFIX}{self.name}"
         self.image = f"localhost/{prefix}-sandbox"
@@ -159,19 +191,18 @@ class Box:
         self.egress_unit = f"{prefix}-egress.network"
         self.services_unit = f"{prefix}-services.network"
         self.outbound_unit = f"{prefix}-outbound.network"
-        settings = read_env_file(self.env_file)
-        # DEV_HOSTNAME is the former name; boxes created before still use it.
-        self.hostname = settings.get(
-            "SANDBOX_HOSTNAME", settings.get("DEV_HOSTNAME", "")
-        )
+        self.hostname = settings["hostname"]
         if not HOSTNAME.fullmatch(self.hostname):
             raise Fail(
-                f"{self.env_file}: SANDBOX_HOSTNAME='{self.hostname}' is not valid", 2
+                f"{self.settings_file}: hostname '{self.hostname}': lowercase "
+                "letters, digits and inner hyphens only",
+                2,
             )
-        self.repo_url = settings.get("REPO_URL", "")
+        self.repo_url = settings["repo"]
+        self.autostart = settings["autostart"]
         # Sidecar name -> (its unit file name, its source file in the box).
         self.sidecars = {}
-        for name in settings.get("SIDECARS", "").split():
+        for name in settings["sidecars"]:
             source = self.dir / "sidecars" / name / f"{name}.container"
             if not source.is_file():
                 raise Fail(f"no sidecars/{name}/{name}.container in {self.dir}", 2)
@@ -179,7 +210,7 @@ class Box:
         # The gateway is a sidecar from the platform, in every box.
         if _gateway.NAME in self.sidecars:
             raise Fail(
-                f"{self.env_file}: SIDECARS names {_gateway.NAME}, which the "
+                f"{self.settings_file}: sidecars names {_gateway.NAME}, which the "
                 "platform provides for every box; rename that sidecar",
                 2,
             )
@@ -193,8 +224,8 @@ class Box:
         if self.egress:
             if _egress.NAME in self.sidecars:
                 raise Fail(
-                    f"{self.env_file}: SIDECARS names {_egress.NAME}, which "
-                    f"{_egress.FILE} now provides; remove it from SIDECARS and "
+                    f"{self.settings_file}: sidecars names {_egress.NAME}, which "
+                    f"{_egress.FILE} now provides; remove it from sidecars and "
                     f"delete {self.dir}/sidecars/{_egress.NAME}/",
                     2,
                 )
@@ -202,6 +233,13 @@ class Box:
                 f"{prefix}-{_egress.NAME}.container",
                 _egress.PLATFORM / f"{_egress.NAME}.container",
             )
+
+    def migrate(self) -> None:
+        """A former box's .env becomes its box.toml; only commands that
+        write call this."""
+        if _settings.migrate(self.dir):
+            self.settings_file = self.dir / _settings.FILE
+            info(f"Replaced {self.dir}/{_settings.LEGACY} with {self.settings_file}.")
 
     def sidecar_services(self) -> list:
         return [quadlet.service(unit) for unit, _ in self.sidecars.values()]
@@ -255,7 +293,7 @@ def write_runtime_wrapper(box: Box) -> None:
 
 
 def clone_workspace(box: Box) -> None:
-    """Clones REPO_URL once into workspace/<name>, with the host's
+    """Clones repo (box.toml) once into workspace/<name>, with the host's
     ssh-agent, before the coding agent ever had access. Never runs git
     there again: from then on the clone is the coding agent's, and the host
     executes nothing from it."""
@@ -640,8 +678,9 @@ def init_result(name: str) -> tuple:
 
 def discover() -> dict:
     """Box name -> box directory (or None if unknown): every box with units
-    on this host, plus every directory with an .env under [boxes] dir of the
-    host configuration (boxes after down or before their first up)."""
+    on this host, plus every directory with a box.toml under [boxes] dir of the
+    host configuration (boxes after down or before their first up), under
+    the name its settings give."""
     found = {}
     if quadlet.ROOT.is_dir():
         for unit_dir in sorted(quadlet.ROOT.iterdir()):
@@ -655,8 +694,12 @@ def discover() -> dict:
     boxes = config.boxes_dir()
     if boxes is not None and boxes.is_dir():
         for directory in sorted(boxes.iterdir()):
-            if (directory / ".env").is_file():
-                found.setdefault(directory.name, directory)
+            if directory.is_dir() and _settings.exists(directory):
+                try:
+                    name = _settings.read(directory)["name"]
+                except Fail:
+                    name = directory.name
+                found.setdefault(name, directory)
     return found
 
 

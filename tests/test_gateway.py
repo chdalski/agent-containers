@@ -123,5 +123,5 @@ def test_a_sidecar_named_gateway_collides(make_box):
     box = make_box(sidecars="gateway")
     (box / "sidecars" / "gateway").mkdir(parents=True)
     (box / "sidecars" / "gateway" / "gateway.container").write_text("")
-    with pytest.raises(Fail, match="SIDECARS names gateway"):
+    with pytest.raises(Fail, match="sidecars names gateway"):
         Box(str(box))

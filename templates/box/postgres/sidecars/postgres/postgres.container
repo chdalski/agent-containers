@@ -1,5 +1,6 @@
 # Example sidecar: a Postgres for tests, reachable from the sandbox as
-# postgres:5432. Runs because the template sets SIDECARS=postgres in .env.
+# postgres:5432. Runs because the template sets sidecars = ["postgres"] in
+# box.toml.
 #
 # A Quadlet unit (see podman-systemd.unit(5)). agent-containers installs it
 # as agent-containers-<box>-postgres.service and fills in ${BOX_NAME},

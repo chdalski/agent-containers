@@ -61,10 +61,11 @@ after an update of gVisor or Podman. Most need a box that was started once;
 `quadlet.sh` writes throwaway `acq-*` units into
 `~/.config/containers/systemd/`.
 
-A new setting of a box: read it in `Box.__init__`
+A new setting of a box: add it to `KEYS` and the defaults in
+`cli/commands/box/_settings.py`, read it in `Box.__init__`
 (`cli/commands/box/_box.py`), hand it to the units as a `${…}` value in
 `Box.units()`, document it in `docs/reference.md` and
-`templates/box/common/.env.example`, and extend the `make_box` fixture in
+`templates/box/common/box.toml.example`, and extend the `make_box` fixture in
 `tests/conftest.py` for its test.
 
 ## Layout
@@ -123,9 +124,10 @@ message. Chat replies may use the user's language.
   Personal values go into gitignored files with a tracked `.example`.
 - Comments explain why, especially for workarounds; each workaround names
   its cause (for example the Podman issue number).
-- Keep the CLI small: settings belong in `.env` or unit templates, not in
-  code. Real work stays with Podman, systemd and ssh; the CLI renders the
-  units, orders the steps and checks the results.
+- Keep the CLI small: settings belong in `box.toml` (a box), `.env` (the
+  jump host) or unit templates, not in code. Real work stays with Podman,
+  systemd and ssh; the CLI renders the units, orders the steps and checks
+  the results.
 - Every unit, container, image, volume and network is named
   `agent-containers-…`, so nothing hides a system unit or collides.
 - Nothing box-specific in the platform: box values reach the unit

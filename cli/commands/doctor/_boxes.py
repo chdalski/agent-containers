@@ -17,7 +17,7 @@ def check_box(report: Report, name: str, directory, published: str, quick: bool)
         )
         return None
     if not directory.is_dir():
-        # Box() would ask for an .env and point to box new; the units,
+        # Box() would ask for a box.toml and point to box new; the units,
         # volumes and image are what is left, and box remove needs the
         # directory, so name the clean-up by hand.
         report.line(

@@ -1,7 +1,7 @@
 """The box's egress proxy: GitHub and GitLab without a key or token in the
 sandbox.
 
-A box turns it on with an egress.toml next to its .env, one table per
+A box turns it on with an egress.toml next to its box.toml, one table per
 hoster:
 
   tokens = "myproject"            # optional: the name the tokens are

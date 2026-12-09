@@ -1,6 +1,6 @@
 """agent-containers box up."""
 
-from ... import autostart, quadlet
+from ... import quadlet
 from ...ssh import write_authorized_keys
 from . import _gvisor
 from ._box import (
@@ -11,6 +11,7 @@ from ._box import (
     check_hostname,
     check_init,
     check_keep_id,
+    check_name_free,
     check_runtime,
     check_ssh_access,
     clone_workspace,
@@ -26,7 +27,9 @@ def up(args) -> None:
     quadlet.check_systemd()
     box = Box(args.box_dir)
     check_dir(box.dir)
+    check_name_free(box.name, box.dir)
     check_hostname(box.name, box.hostname)
+    box.migrate()
     _gvisor.install()
     box.run.mkdir(exist_ok=True)
     write_runtime_wrapper(box)
@@ -39,7 +42,7 @@ def up(args) -> None:
     build_images(box)
     pull_sidecar_images(box)
     check_ssh_access()
-    on = autostart.enabled_in(box.env_file)
+    on = box.autostart
     quadlet.install(box.unit_dir, box.units(on))
     quadlet.restart(box.services())
     remove_unused_secrets(box.name, box.egress)

@@ -12,12 +12,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 @pytest.fixture
 def make_box(tmp_path):
-    """make_box(name, egress=None, sidecars="") -> the box directory."""
+    """make_box(name, egress=None, sidecars="", directory=None) -> the box
+    directory (tmp_path/<directory or name>)."""
 
-    def make(name="demo", egress=None, sidecars=""):
-        box = tmp_path / name
+    def make(name="demo", egress=None, sidecars="", directory=None):
+        box = tmp_path / (directory or name)
         (box / "sandbox").mkdir(parents=True)
-        (box / ".env").write_text(f"SANDBOX_HOSTNAME={name}\nSIDECARS={sidecars}\n")
+        listed = ", ".join(f'"{s}"' for s in sidecars.split())
+        (box / "box.toml").write_text(
+            f'name = "{name}"\nhostname = "{name}"\nsidecars = [{listed}]\n'
+        )
         (box / "gitconfig").write_text("")
         (box / "sandbox" / "Dockerfile").write_text(
             "FROM localhost/agent-containers-base:ubuntu-26.04\n"

@@ -9,7 +9,7 @@ together: [concepts.md](concepts.md).
 | Term | Meaning | Where |
 |---|---|---|
 | **Box** | One project's environment: a sandbox, its init container, its sidecars and networks, defined by a box directory. Created with `box new`, started with `box up`. | `agent-containers box …` |
-| **Box directory** | The directory that defines a box, outside this repository: `.env`, `gitconfig`, optionally `egress.toml` and `gateway.toml`, `sandbox/`, `sidecars/`, `workspace/`, `run/`. Its name is the box name. | e.g. `~/boxes/<box>/` |
+| **Box directory** | The directory that defines a box, outside this repository: `box.toml`, `gitconfig`, optionally `egress.toml` and `gateway.toml`, `sandbox/`, `sidecars/`, `workspace/`, `run/`. Only where the box lives: the box name is `name` in `box.toml`. | e.g. `~/boxes/<box>/` |
 | **Sandbox** | The box's main container, under gVisor: sshd, Orca's server, coding agents, the clone. Where the agent works. | unit and container `agent-containers-<box>-sandbox`, template `platform/box/sandbox.container` |
 | **Sidecar** | A further container of a box for a test service, e.g. a database. Runs without gVisor (crun) and is reached by the sandbox only over the network. | `<box>/sidecars/<name>/<name>.container`, unit `agent-containers-<box>-<name>` |
 | **Gateway** | A sidecar from the platform in every box: the route of the sandbox and the init container to the internet (the egress proxy is the other way out). Forwards to the internet, drops private ranges (LAN, host, other container networks) except what the box's `gateway.toml` allows. | unit `agent-containers-<box>-gateway`, image `agent-containers-gateway`, `platform/gateway/` |
@@ -21,8 +21,8 @@ together: [concepts.md](concepts.md).
 | **Home setup scripts** | Scripts the init container runs as the box user when they are new or changed for a home, e.g. an installer. | `/etc/agent-containers/home-setup.d/` in the image, `sandbox/home-setup.d/` in a template or box |
 | **Workspace** | The coding agent's clone, on the host in the box directory and bind-mounted into the sandbox. The host clones it once and never runs git there again. | `<box>/workspace/<name>`, `~/workspace/<name>` |
 | **Host key** | The sandbox's SSH host key, its identity for SSH clients. Kept by `box remove` unless asked to delete it. | volume `agent-containers-<box>-hostkeys` |
-| **Sandbox hostname** | The sandbox's name on the jump host's network and in `ssh_config` (`HostName`); unique per host. | `SANDBOX_HOSTNAME` in `.env` (boxes created before: `DEV_HOSTNAME`) |
-| **Autostart** | Whether systemd starts a box or the jump host at login. | `AUTOSTART` in `.env`, `box/jump autostart on\|off` |
+| **Sandbox hostname** | The sandbox's name on the jump host's network and in `ssh_config` (`HostName`); unique per host. | `hostname` in `box.toml` |
+| **Autostart** | Whether systemd starts a box or the jump host at login. | `autostart` in `box.toml`, `AUTOSTART` in the jump host's `.env`; `box/jump autostart on\|off` |
 
 ## Images
 

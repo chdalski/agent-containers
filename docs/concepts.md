@@ -99,7 +99,7 @@ not in the workspace, the home or the image is gone after a restart.
 | **Platform** | Everything in this repository a box uses directly: the command line, the base image, the units of sandbox, gateway, proxy and jump host | this repository; a `git pull` reaches every box at its next `box up` |
 | **Base** | The image every sandbox starts `FROM`: sshd, `box-user`, the entrypoint | the platform |
 | **Template** | The start of a new box (`minimal`, `postgres`, `claude-dev`), copied once by `box new` | after copying: the box |
-| **Box directory** | The box's `Dockerfile` (base plus the project's tools), `.env` settings, sidecars, optional `egress.toml` and `gateway.toml`, the workspace | you |
+| **Box directory** | The box's `Dockerfile` (base plus the project's tools), `box.toml` settings, sidecars, optional `egress.toml` and `gateway.toml`, the workspace | you |
 
 ## A day with a box
 

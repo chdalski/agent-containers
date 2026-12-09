@@ -1,0 +1,3 @@
+# Values this template sets in the box's box.toml (on top of
+# templates/box/common/box.toml.example).
+sidecars = ["postgres"]
