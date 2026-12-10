@@ -122,7 +122,8 @@ files they do not need.
 - **End to end:** the client logs in to the sandbox through the jump
   host; the jump host forwards encrypted data only.
 - **Host keys** stay on volumes, so a fingerprint changes only when you
-  delete the volume.
+  delete the volume. The sandbox's machine id stays on the same volume, so
+  it too changes only then, not with an image build.
 
 **Leaves open:**
 

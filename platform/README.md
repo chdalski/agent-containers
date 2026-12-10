@@ -12,8 +12,8 @@ agent-containers and the jump host rely on these, on every base. A box's
 Dockerfile may add anything, but must not undo them:
 
 - sshd on port 22, login by key only, only for the user `box-user` (uid 1000)
-- the entrypoint (`common/sshd/entrypoint.sh`): creates the host key on its
-  volume, trusts the egress proxy's CA (`update-ca-certificates`), adds
+- the entrypoint (`common/sshd/entrypoint.sh`): creates the host key and
+  the machine id on their volume and writes the id to `/etc/machine-id`, trusts the egress proxy's CA (`update-ca-certificates`), adds
   `/etc/agent-containers/environment.d/*` to `/etc/environment`, starts
   sshd; keep `ENTRYPOINT`
 - `ssh-agent-relink`, `/etc/ssh/sshrc`, `/etc/profile.d/ssh-agent-sock.sh` and

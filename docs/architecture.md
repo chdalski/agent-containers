@@ -187,7 +187,7 @@ effect instead.
 | Volume | Content |
 |---|---|
 | `agent-containers-<box>-home` | `/home/box-user`: Orca's server and worktrees, dotfiles, logins, tools from mise and rustup |
-| `agent-containers-<box>-hostkeys` | sshd's host key, created by the entrypoint once |
+| `agent-containers-<box>-hostkeys` | sshd's host key and the sandbox's machine id (written to `/etc/machine-id` at every start, so it outlives image builds), created by the entrypoint once |
 
 Volumes survive `down` and every restart; `box remove` deletes the home
 and asks about the host key.

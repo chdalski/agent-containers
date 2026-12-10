@@ -387,6 +387,16 @@ A workstation reaching the jump host of another host.
 - A changed server identity (a new home) blocks the target with "Orca server
   version is incompatible" (internal reason `server-replaced`); `orca
   environment forget` and a reconnect repair it.
+- Orca's server names its state after `/etc/machine-id`
+  (`~/.orca-remote/hosts/<key>/`, `~/.orca-<key>`): a home that sees a
+  machine id other than the one in `~/.orca-remote/orcad-machine.json` counts
+  as shared by several machines, and each id gets its own server with its
+  own E2EE key. The Ubuntu image's `/etc/machine-id` changed with every
+  build (a package writes it), so a rebuilt sandbox image gave a new server
+  in the same home, and the desktop refused it with
+  `orcad_identity_mismatch` ("Remote Orca runtime returned an unexpected
+  E2EE handshake frame"), although the host key had not changed. The
+  entrypoint therefore keeps the machine id on the `hostkeys` volume.
 - Orca creates worktrees under `workspaceDir` (default `~/orca/workspaces`),
   not next to the main repository.
 
