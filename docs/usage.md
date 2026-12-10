@@ -163,7 +163,12 @@ agent-containers box autostart on [BOX_DIR]  # or off
   checks: run `box up` after changing them. Clients need the jump host too: a box on autostart warns
   if the jump host is not.
 - When you log out, systemd stops the units. A box that runs without a
-  login needs `loginctl enable-linger` for your user (not tested).
+  login needs `loginctl enable-linger` for your user (not tested), and
+  then git through the egress proxy fails until you log in: without a
+  login there is no Secret Service, so the proxy gets no token. To keep
+  boxes usable from elsewhere, stay logged in and lock the screen (if
+  the Secret Service locks with the screen, as KeePassXC can, the proxy
+  keeps running; only its next start waits for an unlock).
 - KeePassXC need not start at login: the egress proxy waits for it and
   the sandbox starts then.
 
