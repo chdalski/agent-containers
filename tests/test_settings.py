@@ -99,7 +99,7 @@ def test_box_new_writes_box_toml_with_the_template_defaults(tmp_path):
     new.new(SimpleNamespace(box_dir=str(box_dir), template="postgres"))
     settings = _settings.read(box_dir)
     assert settings["name"] == "pg"
-    assert settings["hostname"] == "pg"
+    assert settings["hostname"] == "pg-testhost"
     assert settings["sidecars"] == ["postgres"]
     assert not (box_dir / ".env").exists()
     assert not (box_dir / "box.toml.example").exists()
@@ -157,3 +157,34 @@ def test_discover_lists_boxes_under_their_name(make_box, units, monkeypatch, tmp
     make_box("foo", directory="boxes/a")
     monkeypatch.setattr(config, "boxes_dir", lambda: tmp_path / "boxes")
     assert discover() == {"foo": tmp_path / "boxes" / "a"}
+
+
+def test_the_proposed_hostname_is_box_and_host(tmp_path):
+    from cli.commands.box._box import default_hostname
+
+    assert default_hostname("My_Box.2") == "my-box-2-testhost"
+    config.PATH.write_text('[host]\nname = "tux"\n')
+    assert default_hostname("rlsp") == "rlsp-tux"
+
+
+@pytest.mark.parametrize("value", ['"Tux"', '"a_b"', "1", '"-a"'])
+def test_an_invalid_host_name_is_refused(value):
+    config.PATH.write_text(f"[host]\nname = {value}\n")
+    with pytest.raises(Fail, match=r"\[host\] name"):
+        config.host_name()
+
+
+def test_a_hostname_longer_than_63_characters_is_refused(make_box):
+    box_dir = make_box()
+    (box_dir / "box.toml").write_text(f'hostname = "{"a" * 64}"\n')
+    with pytest.raises(Fail, match="64 characters, at most 63"):
+        Box(str(box_dir))
+    (box_dir / "box.toml").write_text(f'hostname = "{"a" * 63}"\n')
+    Box(str(box_dir))
+
+
+def test_box_new_refuses_a_proposed_hostname_that_is_too_long(tmp_path):
+    config.PATH.write_text(f'[host]\nname = "{"h" * 60}"\n')
+    with pytest.raises(Fail, match="at most 63"):
+        new.new(SimpleNamespace(box_dir=str(tmp_path / "longbox"), template="minimal"))
+    assert not (tmp_path / "longbox").exists()

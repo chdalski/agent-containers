@@ -97,7 +97,7 @@ the next `box up`. No secrets: values end up in unit files.
 | Key | Default | Meaning |
 |---|---|---|
 | `name` | the directory's name; `box new` writes it | The box name, part of the names of its units, containers, networks, volumes, image and Podman secrets, and the default of `tokens` in `egress.toml`. Letters, digits, `.`, `_` and `-`, starting with a letter or digit; not `jump`. Unique per host: `box new`, `box up` and `box autostart` refuse a name whose units belong to a box in another directory that still exists and still has that name (a box after `down` has no units, so it is not seen). A moved box takes its units over. A changed name is a new box: the units and volumes of the old name stay behind. |
-| `hostname` | required; `box new` writes the box name | The sandbox's hostname and its name on `agent-containers-ssh-access`, the `HostName` in `ssh_config`. Lowercase letters, digits and inner `-`. Unique per host: `box new`, `box up` and `box autostart` refuse a hostname the units of another box use. It should also be unique across hosts. |
+| `hostname` | required; `box new` proposes `<box>-<host>` (the box name in hostname characters, and the [host's name](#host-configuration)) | The sandbox's hostname and its name on `agent-containers-ssh-access`, the `HostName` in `ssh_config`. Lowercase letters, digits and inner `-`, at most 63 characters (one DNS label). Unique per host: `box new`, `box up` and `box autostart` refuse a hostname the units of another box use. It should also be unique across hosts. |
 | `repo` | empty | The repository `box up` clones once into `workspace/<name>`; `<name>` is the last part of the URL without `.git`. Empty: no clone. |
 | `sidecars` | `[]` | Folder names in `sidecars/`. Not `gateway`; not `egress-proxy` while `egress.toml` exists. |
 | `autostart` | `false` | Set with `box autostart`. |
@@ -163,7 +163,15 @@ APT_MIRROR = "http://mirror.example/ubuntu"
 
 [boxes]
 dir = "~/boxes"                  # box list and doctor also find boxes here
+
+[host]
+name = "tuxedo"                  # default: the machine's short hostname
 ```
+
+- `[host] name`: the second part of the hostname `box new` proposes
+  (`<box>-<host>`). Lowercase letters, digits and inner `-`. Without it,
+  the machine's hostname up to the first dot, other characters turned
+  into `-`.
 
 - Values are strings or numbers; booleans are errors, nested tables are
   skipped. `VERSION` is an error: the box's `FROM` tag sets it.

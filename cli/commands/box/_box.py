@@ -30,6 +30,8 @@ BASES = REPO_DIR / "platform" / "base"
 TEMPLATES = REPO_DIR / "templates" / "box"
 # The hostname is also the name on the jump host's network and in ssh_config.
 HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?")
+# A hostname is one DNS label: at most 63 characters (RFC 1035).
+HOSTNAME_MAX = 63
 # Where the sandbox mounts the workspace (platform/box/sandbox.container).
 WORKSPACE = f"/home/{BOX_USER}/workspace"
 IMAGE_LINE = re.compile(r"^Image=(\S+)", re.MULTILINE)
@@ -96,6 +98,30 @@ def check_hostname(name: str, hostname: str) -> None:
                 f"choose another in {_settings.FILE} (it must be unique per host)",
                 2,
             )
+
+
+def check_hostname_form(hostname: str, where: str) -> None:
+    """Refuses a hostname that is no single DNS label."""
+    if not HOSTNAME.fullmatch(hostname):
+        raise Fail(
+            f"{where}hostname '{hostname}': lowercase letters, digits and inner "
+            "hyphens only",
+            2,
+        )
+    if len(hostname) > HOSTNAME_MAX:
+        raise Fail(
+            f"{where}hostname '{hostname}' has {len(hostname)} characters, at most "
+            f"{HOSTNAME_MAX} are allowed; choose a shorter one, or a short name for "
+            f"this host as [host] name in {config.PATH}",
+            2,
+        )
+
+
+def default_hostname(name: str) -> str:
+    """<box>-<host>: unique across hosts, as OpenSSH's known_hosts wants;
+    the box name in the characters a hostname allows."""
+    box = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return f"{box}-{config.host_name()}"
 
 
 def _read(path: Path) -> str:
@@ -192,12 +218,7 @@ class Box:
         self.services_unit = f"{prefix}-services.network"
         self.outbound_unit = f"{prefix}-outbound.network"
         self.hostname = settings["hostname"]
-        if not HOSTNAME.fullmatch(self.hostname):
-            raise Fail(
-                f"{self.settings_file}: hostname '{self.hostname}': lowercase "
-                "letters, digits and inner hyphens only",
-                2,
-            )
+        check_hostname_form(self.hostname, f"{self.settings_file}: ")
         self.repo_url = settings["repo"]
         self.autostart = settings["autostart"]
         # Sidecar name -> (its unit file name, its source file in the box).

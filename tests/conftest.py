@@ -41,3 +41,12 @@ def no_podman_networks(monkeypatch):
 
     monkeypatch.setattr(_gateway, "existing_subnet", lambda name: None)
     monkeypatch.setattr(_gateway, "used_subnets", list)
+
+
+@pytest.fixture(autouse=True)
+def host_identity(monkeypatch, tmp_path):
+    """No user's config.toml, and the machine is called testhost."""
+    from cli import config
+
+    monkeypatch.setattr(config, "PATH", tmp_path / "no-config.toml")
+    monkeypatch.setattr(config.socket, "gethostname", lambda: "TestHost.example.org")

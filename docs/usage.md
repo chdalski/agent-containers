@@ -259,7 +259,9 @@ Match originalhost devgw-<host>
 
 - Keep `hostname` unique across hosts: OpenSSH stores host keys
   under the name it connects to, and two boxes with one name would clash
-  ("host key changed").
+  ("host key changed"). `box new` proposes `<box>-<host>`; set a short
+  name per host as `[host] name` in
+  [`config.toml`](reference.md#host-configuration).
 - `jump up` and `box up` authorize the keys in the ssh-agent of the host
   they run on. Add the workstation's key there, or put it into the host's
   agent another way.

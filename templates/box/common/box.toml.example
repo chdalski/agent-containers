@@ -14,7 +14,8 @@ name = "sandbox"
 # Hostname of the sandbox, shown in the prompt (box-user@<hostname>), and
 # its name on the network agent-containers-ssh-access, where the jump host
 # reaches it. Unique per host: ProxyJump targets it as HostName. Lowercase
-# letters, digits and inner hyphens.
+# letters, digits and inner hyphens, at most 63 characters. `box new`
+# proposes <box>-<host>, so it is unique across hosts too.
 hostname = "sandbox"
 
 # Repository the box works on. agent-containers clones it once into

@@ -10,10 +10,16 @@ arguments:
 
   [build.sandbox]              # every sandbox image on this host
 
-and where this host's boxes live, for `box list`:
+where this host's boxes live, for `box list`:
 
   [boxes]
   dir = "~/boxes"
+
+and the host's short name, the second part of the hostname `box new`
+proposes (<box>-<host>):
+
+  [host]
+  name = "tuxedo"              # default: the machine's short hostname
 
 The bases are shared by all boxes on a host, so their arguments belong to
 the host, never to a box. VERSION is not settable: the tag in a box's FROM
@@ -22,6 +28,8 @@ it with ARG.
 """
 
 import os
+import re
+import socket
 import tomllib
 from pathlib import Path
 
@@ -85,3 +93,21 @@ def boxes_dir() -> Path | None:
     if not isinstance(value, str):
         raise Fail(f"{PATH}: [boxes] dir: use a string", 2)
     return Path(value).expanduser()
+
+
+def host_name() -> str:
+    """[host] name, or the machine's hostname without its domain, in the
+    characters a hostname allows (lowercase letters, digits, hyphens)."""
+    value = load().get("host", {}).get("name")
+    if value is not None:
+        if not isinstance(value, str) or not re.fullmatch(
+            r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", value
+        ):
+            raise Fail(
+                f"{PATH}: [host] name: lowercase letters, digits and inner hyphens",
+                2,
+            )
+        return value
+    return re.sub(r"[^a-z0-9]+", "-", socket.gethostname().split(".")[0].lower()).strip(
+        "-"
+    )

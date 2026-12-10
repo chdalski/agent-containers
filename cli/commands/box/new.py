@@ -13,12 +13,13 @@ from ...common import (
 )
 from . import _settings
 from ._box import (
-    HOSTNAME,
     TEMPLATES,
     check_dir,
     check_hostname,
+    check_hostname_form,
     check_name,
     check_name_free,
+    default_hostname,
     templates,
 )
 
@@ -47,11 +48,11 @@ def new(args) -> None:
         settings["name"] = ask(f"Box name, unique per host [{box.name}]", box.name)
     check_name(settings["name"])
     check_name_free(settings["name"], box.absolute())
-    settings["hostname"] = settings["name"]
+    settings["hostname"] = default_hostname(settings["name"])
     if interactive():
         settings["hostname"] = ask(
-            f"Hostname of the sandbox, unique per host [{settings['name']}]",
-            settings["name"],
+            f"Hostname of the sandbox, unique per host [{settings['hostname']}]",
+            settings["hostname"],
         )
         settings["repo"] = ask(
             "Repository to clone, e.g. git@github.com:me/project.git (empty: none)"
@@ -59,10 +60,7 @@ def new(args) -> None:
         gname = ask(f"Git name of the coding agent [{gname}]", gname)
         gmail = ask(f"Git email of the coding agent [{gmail}]", gmail)
     host = settings["hostname"]
-    if not HOSTNAME.fullmatch(host):
-        raise Fail(
-            f"hostname '{host}': lowercase letters, digits and inner hyphens only", 2
-        )
+    check_hostname_form(host, "")
     check_hostname(settings["name"], host)
 
     box.parent.mkdir(parents=True, exist_ok=True)
