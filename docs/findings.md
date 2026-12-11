@@ -596,3 +596,34 @@ socket goes into gVisor. Two SSH git servers trust the same key.
   process of the host user can read and delete entries this way; the
   sandbox has no access to the host's D-Bus.
 
+
+### SSH to a name the egress proxy holds
+
+In a box, `github.com` is an alias of the egress proxy on the services
+network, so an SSH remote to it lands at the proxy, which does not listen on
+port 22. Can SSH and HTTPS to the same host work side by side? Tested with
+`experiments/ssh-proxycommand.sh`: a stand-in for the proxy holds the
+names; the sidecar runs tinyproxy as a CONNECT proxy (port 22 only, to named
+hosts) next to the ssh-agent with a key bound to those hosts; the sandbox
+(gVisor) sends every SSH connection through it with `ProxyCommand socat -
+PROXY:<sidecar>:%h:%p,proxyport=8888`, GitHub's host keys from its API and
+`StrictHostKeyChecking yes`.
+
+| Sidecar on | github.com for the sidecar | ssh github.com | push to a local server whose name is also an alias | host not allowed |
+|---|---|---|---|---|
+| the network with the aliases | the proxy | fails | fails | fails |
+| a network of its own with the sandbox | GitHub | `Permission denied (publickey)` | works | `CONNECT git-other:22: Filtered` |
+
+- **Its own network:** the sandbox on the aliases' network and the
+  sidecar's; the sidecar on that one and on a network with DNS to the
+  internet. "Permission denied (publickey)" with a throwaway key means the
+  real GitHub answered and its host key checked out.
+- **On the aliases' network** the sidecar resolves the names to the proxy as
+  well: `ssh-keyscan` found no host key and the sidecar stopped.
+- **DNS:** on Podman's default network alone the sidecar resolved no
+  internet names (it has no DNS); it needs a network with DNS, like the
+  proxy's egress network.
+- **Without `ProxyCommand`:** "connect to host github.com port 22:
+  Connection refused" (the proxy).
+- Not tested: a login with a real deploy key (`PC_SECRET`, `PC_REPO`), the
+  sidecar as a unit, the init container through it.
