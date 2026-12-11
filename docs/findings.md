@@ -538,6 +538,32 @@ with TLS under GitHub's own names.
   `org.freedesktop.secrets`, so nothing else answered while KeePassXC was
   not running.
 
+### Cloning like the init container
+
+Can a container like the init container (the sandbox image, gVisor,
+keep-id, uid 1000) clone a box's repository through the egress proxy,
+instead of `box up` on the host? Tested with `experiments/init-clone.sh`
+on running boxes, with a public and with a private GitHub repository in
+`repos` (a fine-grained token with Contents and Metadata read; Podman
+6.2.1).
+
+| Case | Result |
+|---|---|
+| `outbound` network only, as the init container today | public: clones directly from GitHub, the proxy sees nothing; private: "could not read Username" (no token) |
+| `outbound` + `services`, without the proxy's CA | refused: "certificate signer not trusted" (the hoster's name resolves to the proxy) |
+| `outbound` + `services`, CA by `GIT_SSL_CAINFO`, https URL | public and private: clone through the proxy (its log: `info/refs`, `git-upload-pack`, 200) |
+| the same with the `git@` URL and the proxy's `GIT_CONFIG_*` variables (`--env-file run/egress-proxy/environment`) | public and private: clone through the proxy; `.git/config` keeps `git@github.com:…` |
+| as before, into a home volume instead of a bind mount | public and private: clone through the proxy |
+
+- The clone belongs to uid 1000 inside, and on the host to the host user
+  in a bind mount (keep-id), as files the sandbox writes.
+- `update-ca-certificates` needs root; the init container runs as uid
+  1000, so the CA goes in by `GIT_SSL_CAINFO`, not into the system store.
+- The proxy's rule holds for a clone: a private repository not in
+  `repos` got `401` from GitHub through the proxy, the same one in
+  `repos` cloned (200).
+- Not tested: a clone while the proxy waits for the Secret Service.
+
 ## Git over SSH through an agent in a sidecar
 
 For hosters that take git only over SSH, and for deploy keys: can the
