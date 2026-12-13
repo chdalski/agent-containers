@@ -866,12 +866,26 @@ host next to them.
 | the proxy restarted | same host key (volume); the sandbox's known_hosts still holds |
 | `box up` again, without a terminal | nothing asked: the host keys come from `ssh_known_hosts` |
 | a new host (gitlab.com) without a terminal | `box up` stops before anything runs: "not confirmed yet" |
+| KeePassXC not running, the proxy restarted | its start fails ("secret-tool: The name is not activatable"), systemd retries every 30 s; the running sandbox stays, git over SSH there fails with "Could not resolve hostname ssh-proxy" |
+| the same, the sandbox restarted, nothing missing | init-workspace ends at once, the sandbox runs after 5 s |
+| the same, an SSH repository missing | init-workspace waits ("waiting for the SSH proxy"), the sandbox's start with it; KeePassXC started and unlocked: the proxy's next try succeeded, init-workspace cloned, the sandbox ran within 10 s of it |
 
 - **The port names the host:** one sshd port per git host; `git-route`
   reads it from `SSH_CONNECTION`.
 - **ssh always tries the `none` method first:** even with
   `PreferredAuthentications publickey` the sandbox logged in; the network
   is the only boundary of the login, as intended.
-- Not tested: KeePassXC locked or not running when the proxy starts
-  (the unit retries like the egress proxy's); a second git host.
+- **Two lines per message in the journal:** with Podman's journald log
+  driver, conmon writes the container's output to the journal next to the
+  unit's stdout; `box up` reads only the stdout lines.
+- **Stopping the sandbox** sometimes ends with exit code 125, "netavark:
+  Netlink error: No such process" while removing the container's network;
+  the container is gone and the next start works. It occurred before the
+  SSH proxy too.
+- **KeePassXC locked** when the proxy starts: the unlock dialog opens and
+  the start waits until the unlock, as for the egress proxy: the same
+  secret driver serves both
+  ([egress proxy](#secrets-through-an-egress-proxy)), and the unit has
+  `TimeoutStartSec=infinity` too.
+- Not tested: a second git host.
 

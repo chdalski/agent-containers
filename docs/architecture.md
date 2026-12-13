@@ -143,19 +143,21 @@ brings the box back as it was.
 With `autostart = true`, without a command:
 
 1. systemd starts the sandbox unit; `Wants=` pulls in the gateway, the
-   init containers, the proxy and the networks.
+   init containers, the proxies and the networks.
 2. init-home copies missing home defaults and runs new or changed setup
    scripts, under gVisor.
-3. The proxy needs its token. While the Secret Service is not running, its
-   start fails and systemd retries every 30 seconds; while it is locked,
-   the lookup opens the unlock dialog and the start waits.
-4. init-workspace starts once the proxy's start has ended, and the
+3. The egress proxy needs its tokens, the SSH proxy its keys. While the
+   Secret Service is not running, a proxy's start fails and systemd
+   retries every 30 seconds; while it is locked, the lookup opens the
+   unlock dialog and the start waits.
+4. init-workspace starts once the proxies' starts have ended, and the
    sandbox after it:
    - Nothing missing: init-workspace ends at once.
-   - A repository through the proxy is missing and the proxy is not
+   - A repository through a proxy is missing and that proxy is not
      reachable (no Secret Service): init-workspace waits until a later
-     try of the proxy succeeds, clones, and the sandbox starts after it.
-   - The proxy's start waits for the unlock: everything after it waits
+     try of the proxy succeeds, clones, and the sandbox starts after it
+     ([tested](findings.md#the-ssh-proxy-as-a-boxs-sidecar)).
+   - A proxy's start waits for the unlock: everything after it waits
      too.
 
 Nothing checks the box at login (runtime, keep-id, login); the logs are in

@@ -146,8 +146,8 @@ https://api.githubcopilot.com/mcp/`. GitLab's
 group.
 
 When the Secret Service is locked at `box up` or at login, KeePassXC
-asks to unlock it and the proxy waits; when it is not running, the proxy
-retries every 30 seconds.
+asks to unlock it and the proxies wait; when it is not running, they
+retry every 30 seconds.
 
 ### When git fails in the box
 
@@ -210,8 +210,11 @@ the keys and picks one per repository
    confirm. They stay in `<box>/ssh_known_hosts`.
 
 A repository that is not in `repos.toml` gets "is not in the box's
-repos.toml" from the proxy; add it and `box up`. The proxy's log:
-`journalctl --user -u agent-containers-<box>-ssh-proxy`.
+repos.toml" from the proxy; add it and `box up`. "Could not resolve
+hostname ssh-proxy" means the proxy is not running, mostly because it
+started while the Secret Service was not: it tries again every 30
+seconds. The proxy's log: `journalctl --user -u
+agent-containers-<box>-ssh-proxy`.
 
 ## Let a box reach something in the LAN
 
@@ -241,8 +244,9 @@ agent-containers box autostart on [BOX_DIR]  # or off
   boxes usable from elsewhere, stay logged in and lock the screen (if
   the Secret Service locks with the screen, as KeePassXC can, the proxy
   keeps running; only its next start waits for an unlock).
-- KeePassXC need not start at login: the egress proxy waits for it and
-  the sandbox starts then.
+- KeePassXC need not start at login: the proxies wait for it, and the
+  sandbox starts then if a repository still has to be cloned, else at
+  once.
 
 ## Several hosts
 
