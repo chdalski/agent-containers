@@ -314,16 +314,9 @@ class Box:
     def repos_list(self) -> str:
         """run/repos for init-workspace: <name> <way> <url> per line. The
         names and URLs hold no blanks (_repos checks them)."""
-        lines = []
-        for r in self.repos.repos:
-            if r.scheme == "ssh":
-                way = "ssh"
-            elif self.repos.hosts[r.host].type:
-                way = "proxy"
-            else:
-                way = "direct"
-            lines.append(f"{r.name} {way} {r.url}\n")
-        return "".join(lines)
+        return "".join(
+            f"{r.name} {self.repos.way(r)} {r.url}\n" for r in self.repos.repos
+        )
 
     def units(self, on: bool) -> dict:
         values = {

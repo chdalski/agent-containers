@@ -94,6 +94,26 @@ file manager, use the alias from `~/.ssh/config`: `scp`, `sftp` and SFTP
 clients work as they are (`scp myproject:notes.md .`). Links in the box
 resolve in the box ([security](security.md#ssh-access)).
 
+## Add or remove a repository
+
+```sh
+agent-containers box repo add git@github.com:owner/tool.git ~/boxes/myproject
+agent-containers box repo add https://github.com/some-org/lib.git --secret some-org
+agent-containers box up ~/boxes/myproject     # clones what is missing
+agent-containers box repo list ~/boxes/myproject
+```
+
+`box repo add` writes the entry into `repos.toml` (you can also edit it
+by hand) and names the token or key it needs; the URL's scheme picks the
+way: SSH through the [SSH proxy](#git-over-ssh), https through the
+[egress proxy](#git-through-the-egress-proxy) on GitHub and GitLab, any
+other https directly. `box up` clones it into `/workspace/repos/<name>`.
+
+To remove one, delete its entry from `repos.toml`. Nothing deletes the
+clone: `box repo list` shows it as "not in repos.toml" until you, or the
+agent, remove it in the box once it is pushed. Without the entry the
+proxies no longer let it through.
+
 ## Git through the egress proxy
 
 The box gets git, `gh`, `glab` and the hosters' MCP servers without a
@@ -121,7 +141,8 @@ token in the sandbox ([how](architecture.md#egress-proxy)).
    the same entry, e.g. from a KeePassXC database both hosts open. Each
    host needs it in its own Secret Service.
 3. **List the repositories in `<box>/repos.toml`**
-   ([keys](reference.md#repostoml)), with https URLs:
+   ([keys](reference.md#repostoml)), with https URLs, by hand or with
+   `box repo add`:
 
    ```toml
    [[repos]]
@@ -192,8 +213,9 @@ the keys and picks one per repository
 2. **Register the public key** at the host as the repository's deploy
    key: on GitHub under Settings → Deploy keys, on GitLab under Settings →
    Repository → Deploy keys; allow write access for pushes.
-3. **List the repositories in `<box>/repos.toml`** with SSH URLs; a
-   repository without `secret` uses the host's default key:
+3. **List the repositories in `<box>/repos.toml`** with SSH URLs, by
+   hand or with `box repo add`; a repository without `secret` uses the
+   host's default key:
 
    ```toml
    [[repos]]

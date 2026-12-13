@@ -18,6 +18,11 @@ with rootless Podman and systemd (Quadlet).
   box file put LOCAL PATH_IN_BOX [BOX_DIR]
                        copy files or folders from or to a running box (scp
                        through the jump host; PATH_IN_BOX relative to the home)
+  box repo add URL [BOX_DIR] [--name NAME] [--secret SECRET]
+                       add a repository to repos.toml (box up clones it)
+  box repo list [BOX_DIR]
+                       the repositories of repos.toml and of the repos
+                       volume: cloned, not cloned yet, not in repos.toml
   box list             the boxes of this host, one line each
 
 BOX_DIR defaults to the current directory. A box is a directory outside
@@ -43,7 +48,7 @@ sidecars. The sandbox and the init containers get gVisor through
 --runtime; the sidecars run with the normal runtime (crun).
 """
 
-from . import autostart, down, file, new, remove, status, templates, up
+from . import autostart, down, file, new, remove, repo, status, templates, up
 from . import list as list_
 
 
@@ -117,3 +122,24 @@ def register(commands) -> None:
     d.add_argument("path", metavar="PATH_IN_BOX", help="relative to the home")
     d.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
     d.set_defaults(func=file.put)
+    p = actions.add_parser("repo", help="add or list the box's repositories")
+    verbs = p.add_subparsers(dest="verb", required=True, metavar="add|list")
+    v = verbs.add_parser("add", help="add a repository to repos.toml")
+    v.add_argument(
+        "url", metavar="URL", help="https://host/path, git@host:path or ssh://…"
+    )
+    v.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
+    v.add_argument(
+        "--name",
+        default="",
+        help="its directory in /workspace/repos (default: from the URL)",
+    )
+    v.add_argument(
+        "--secret",
+        default="",
+        help="its own token or key instead of the host's default",
+    )
+    v.set_defaults(func=repo.add)
+    v = verbs.add_parser("list", help="the repositories and their state (read-only)")
+    v.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
+    v.set_defaults(func=repo.list_repos)

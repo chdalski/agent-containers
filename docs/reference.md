@@ -40,6 +40,8 @@ defaults to the current directory.
 | `box remove [BOX_DIR] [--yes] [--hostkey] [--repos]` | `down`, then deletes the home volume, every named volume in the box's sidecar units, the image, `run/`, and its Podman secrets. It asks before it starts. It asks whether to delete the host key and the repos volume (default: keep); `--hostkey` and `--repos` delete them without asking. A new box of the same name takes kept ones over. Last it asks whether to delete the box directory; without a terminal it never does. `--yes` asks nothing and keeps the host key, the repositories and the directory. |
 | `box autostart on\|off [BOX_DIR]` | Starts the box at login, or not. Before the first `box up` it only writes `box.toml`; after it, it writes the units again from the current files. |
 | `box file get PATH_IN_BOX LOCAL [BOX_DIR]`, `box file put LOCAL PATH_IN_BOX [BOX_DIR]` | Copies a file or folder from or to a running box with `scp -r`, through the local jump host. `PATH_IN_BOX` is relative to the home unless it starts with `/`. Takes only the host keys `box up` stored in `run/known_hosts`. |
+| `box repo add URL [BOX_DIR] [--name NAME] [--secret SECRET]` | Adds a `[[repos]]` entry to `repos.toml`, before its `[hosts.…]` tables, and names the way and the Secret Service entry it needs. Checks the whole file first: a duplicate URL or directory, or an invalid value, changes nothing. Clones nothing; the next `box up` does. |
+| `box repo list [BOX_DIR]` | One line per repository of `repos.toml`: directory, state (cloned, not cloned yet), way (`ssh`, `proxy`, `direct`), URL, secret; then the directories in the repos volume that are no longer in `repos.toml`. Reads the volume's names with `podman unshare`, also while the box is down. |
 | `box status [BOX_DIR]` | Reads the state of one box: units, health, init containers, image, autostart, next step. Suggests `update` once the image is 7 days old. |
 | `box list` | One line per box: BOX, STATE, AUTOSTART, INIT, HOSTNAME, DIRECTORY, then the jump host. Lists boxes with units, and with `[boxes] dir` also the boxes there without units. |
 | `doctor [BOX_DIR] [--quick]` | Reads and checks host, jump host and boxes from the bottom up, with the next step per problem. `BOX_DIR`: only that box (without the network and leftover sections). `--quick`: no login tests. Warns when a box's image is 7 days old. |
@@ -49,7 +51,8 @@ defaults to the current directory.
 - **Output:** `OK:` lines on stdout; `WARNING:` and `ERROR:` on stderr.
   `doctor` marks lines with ✓ (works), ✗ (broken), ! (warning) and ·
   (note).
-- **Read-only:** `box status`, `box list` and `doctor` change nothing.
+- **Read-only:** `box status`, `box list`, `box repo list` and `doctor`
+  change nothing.
   `doctor` never asks for root, so it does not check the firewall's open
   ports (it reads only the zone of NetBird's interface).
 

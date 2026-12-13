@@ -138,7 +138,8 @@ message. Chat replies may use the user's language.
 - What the CLI relies on belongs in `platform/base/`; tools a project
   may change belong in the box's `sandbox/Dockerfile` (templates:
   `templates/box/`).
-- Commands that only read (`box status`, `box list`, `doctor`) write
+- Commands that only read (`box status`, `box list`, `box repo list`,
+  `doctor`) write
   nothing, not even `run/`.
 
 ## Gotchas

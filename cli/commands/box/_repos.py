@@ -200,6 +200,13 @@ class Repos:
     def https(self) -> list:
         return [r for r in self.repos if r.scheme == "https"]
 
+    def way(self, repo: Repo) -> str:
+        """ssh (the SSH proxy), proxy (the egress proxy, with a token) or
+        direct (no token: through the gateway)."""
+        if repo.scheme == "ssh":
+            return "ssh"
+        return "proxy" if self.hosts[repo.host].type else "direct"
+
 
 def _read(path: Path) -> dict:
     try:
@@ -264,6 +271,31 @@ def render(settings: dict) -> str:
         lines += [f"{k} = {_settings.toml_value(v)}" for k, v in table.items()]
         lines.append("")
     return "\n".join(lines)
+
+
+def add(box_dir: Path, box_name: str, entry: dict) -> Repo:
+    """Adds a [[repos]] entry to repos.toml, before its first [hosts.…]
+    table, and keeps the rest as written. Checks the whole file first, so
+    a duplicate or an invalid entry changes nothing."""
+    path = box_dir / FILE
+    text = path.read_text() if path.is_file() else render({})
+    block = "[[repos]]\n" + "".join(
+        f"{k} = {_settings.toml_value(v)}\n" for k, v in entry.items()
+    )
+    lines = text.splitlines(keepends=True)
+    at = next(
+        (i for i, line in enumerate(lines) if line.startswith("[hosts.")), len(lines)
+    )
+    before = "".join(lines[:at]).rstrip("\n")
+    after = "".join(lines[at:])
+    new = before + "\n\n" + block + ("\n" + after if after else "")
+    try:
+        settings = tomllib.loads(new)
+    except tomllib.TOMLDecodeError as e:
+        raise Fail(f"{path}: {e}", 2) from None
+    repos = Repos.parse(settings, box_name, str(path))
+    path.write_text(new)
+    return next(r for r in repos.repos if r.url == entry["url"])
 
 
 def write(box_dir: Path, urls: list) -> None:

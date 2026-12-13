@@ -1,6 +1,8 @@
 # Repositories of this box, written by `agent-containers box new` (or by
-# box up, from a former box); edit as needed. Changes take effect on the
-# next `agent-containers box up`.
+# box up, from a former box); edit as needed, or add entries with
+# `agent-containers box repo add URL`. Changes take effect on the next
+# `agent-containers box up`; `agent-containers box repo list` shows what is
+# cloned.
 #
 # Each [[repos]] entry is cloned in the box into /workspace/repos/<name>
 # (the box's repos volume) before the sandbox starts, if that directory is
