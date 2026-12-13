@@ -1,7 +1,6 @@
 """What several `box` subcommands share."""
 
 import json
-import os
 import re
 import subprocess
 import time
@@ -214,6 +213,7 @@ class Box:
         self.unit_dir = quadlet.ROOT / self.name
         self.sandbox_unit = f"{prefix}-sandbox.container"
         self.init_home_unit = f"{prefix}-init-home.container"
+        self.init_workspace_unit = f"{prefix}-init-workspace.container"
         self.egress_unit = f"{prefix}-egress.network"
         self.services_unit = f"{prefix}-services.network"
         self.outbound_unit = f"{prefix}-outbound.network"
@@ -280,6 +280,28 @@ class Box:
         init must not make the start fail."""
         return [*self.sidecar_services(), quadlet.service(self.sandbox_unit)]
 
+    def inits(self) -> list:
+        """(label, unit) of the box's init containers: init-home always,
+        init-workspace when repos.toml lists a repository."""
+        inits = [("init-home", self.init_home_unit)]
+        if self.repos.repos:
+            inits.append(("init-workspace", self.init_workspace_unit))
+        return inits
+
+    def repos_list(self) -> str:
+        """run/repos for init-workspace: <name> <way> <url> per line. The
+        names and URLs hold no blanks (_repos checks them)."""
+        lines = []
+        for r in self.repos.repos:
+            if r.scheme == "ssh":
+                way = "ssh"
+            elif self.repos.hosts[r.host].type:
+                way = "proxy"
+            else:
+                way = "direct"
+            lines.append(f"{r.name} {way} {r.url}\n")
+        return "".join(lines)
+
     def units(self, on: bool) -> dict:
         values = {
             "BOX_NAME": self.name,
@@ -292,7 +314,14 @@ class Box:
             "GATEWAY_SERVICE": quadlet.service(self.sidecars[_gateway.NAME][0]),
             "SIDECAR_SERVICES": " ".join(self.sidecar_services()),
             "INIT_HOME_SERVICE": quadlet.service(self.init_home_unit),
+            "INIT_WORKSPACE_SERVICE": quadlet.service(self.init_workspace_unit)
+            if self.repos.repos
+            else "",
+            "EGRESS_SERVICE": quadlet.service(self.sidecars[_egress.NAME][0])
+            if self.egress
+            else "",
             "EGRESS_SANDBOX": "",
+            "EGRESS_INIT": "",
             **self.gateway.unit_values(),
         }
         if self.egress:
@@ -308,6 +337,10 @@ class Box:
                 PLATFORM / "init-home.container", values
             ),
         }
+        if self.repos.repos:
+            units[self.init_workspace_unit] = quadlet.render(
+                PLATFORM / "init-workspace.container", values
+            )
         for unit, source in self.sidecars.values():
             units[unit] = quadlet.render(source, values)
         return units
@@ -324,30 +357,12 @@ def write_runtime_wrapper(box: Box) -> None:
     box.runtime.chmod(0o755)
 
 
-def clone_workspace(box: Box) -> None:
-    """Clones each repository of repos.toml that is missing into
-    workspace/<name>, with the host's git and ssh-agent, before the coding
-    agent ever had access. Never runs git in a clone again: from then on it
-    is the coding agent's, and the host executes nothing from it. A private
-    https repository needs the host's own credentials, which git does not
-    ask for here; one that fails is left to clone in the box, through the
-    egress proxy, and the box starts anyway."""
+def prepare_workspace(box: Box) -> None:
+    """The workspace directory and run/repos, the list init-workspace
+    clones from in the box. The host never runs git there: the coding agent
+    can write .git/config and hooks."""
     (box.dir / "workspace").mkdir(exist_ok=True)
-    for repo in box.repos.repos:
-        target = box.dir / "workspace" / repo.name
-        if target.exists():
-            continue
-        info(f"Cloning {repo.url} into workspace/{repo.name}")
-        result = subprocess.run(
-            ["git", "clone", "--quiet", repo.url, str(target)],
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
-            check=False,
-        )
-        if result.returncode != 0:
-            warn(
-                f"could not clone {repo.url} on the host; clone it in the box: "
-                f"git clone {repo.url} ~/workspace/{repo.name}"
-            )
+    (box.run / "repos").write_text(box.repos_list())
 
 
 def bases(box: Box) -> list:
@@ -436,17 +451,19 @@ def check_ssh_access() -> None:
 
 
 def check_init(box: Box) -> None:
-    """init-home prepares the home; the sandbox starts even when it fails,
-    so say so here."""
-    service = quadlet.service(box.init_home_unit)
-    result = quadlet.result_of(service)
-    if result == "success":
-        ok("home prepared (init-home)")
-    else:
-        warn(
-            f"init-home did not succeed ({result}); the sandbox runs anyway. "
-            f"Details: journalctl --user -u {service}"
-        )
+    """init-home prepares the home, init-workspace clones the repositories;
+    the sandbox starts even when one fails, so say so here."""
+    done = {"init-home": "home prepared", "init-workspace": "repositories cloned"}
+    for label, unit in box.inits():
+        service = quadlet.service(unit)
+        result = quadlet.result_of(service)
+        if result == "success":
+            ok(f"{done[label]} ({label})")
+        else:
+            warn(
+                f"{label} did not succeed ({result}); the sandbox runs anyway. "
+                f"Details: journalctl --user -u {service}"
+            )
 
 
 def sandbox_runtime(box: Box) -> str:
@@ -594,7 +611,7 @@ def stop(box: Box) -> None:
         + [
             quadlet.service(u)
             for u in (
-                box.init_home_unit, box.egress_unit, box.services_unit, box.outbound_unit,
+                box.init_home_unit, box.init_workspace_unit, box.egress_unit, box.services_unit, box.outbound_unit,
             )
         ]
     )  # fmt: skip
@@ -680,8 +697,8 @@ def sandbox_state(name: str) -> str:
     }.get(shown.get("ActiveState", ""), "stopped")
 
 
-def init_result(name: str) -> tuple:
-    """(result, when) of the init container's last run: success or failed,
+def init_result(name: str, init: str = "init-home") -> tuple:
+    """(result, when) of an init container's last run: success or failed,
     and the local time; ("-", "") if it never ran. Read from the journal:
     systemd forgets the result once it unloads the inactive unit."""
     output = subprocess.run(
@@ -689,7 +706,7 @@ def init_result(name: str) -> tuple:
             "journalctl",
             "--user",
             "-u",
-            f"{quadlet.PREFIX}{name}-init-home.service",
+            f"{quadlet.PREFIX}{name}-{init}.service",
             "-o",
             "json",
             "--output-fields=JOB_TYPE,JOB_RESULT",
@@ -710,6 +727,21 @@ def init_result(name: str) -> tuple:
     result = "success" if last["JOB_RESULT"] == "done" else "failed"
     seconds = int(last.get("__REALTIME_TIMESTAMP", "0")) // 1_000_000
     return (result, time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime(seconds)))
+
+
+def init_summary(name: str) -> str:
+    """One word for all init containers of a box with units: failed if one
+    failed, - if one never ran, else success."""
+    inits = ["init-home"]
+    if (
+        quadlet.ROOT / name / f"{quadlet.PREFIX}{name}-init-workspace.container"
+    ).is_file():
+        inits.append("init-workspace")
+    results = [init_result(name, init)[0] for init in inits]
+    for word in ("failed", "-"):
+        if word in results:
+            return word
+    return "success"
 
 
 def discover() -> dict:

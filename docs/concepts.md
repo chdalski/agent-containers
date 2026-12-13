@@ -77,12 +77,13 @@ consists of several containers:
   them to the box's requests to the hosters. The sandbox never sees them.
 - **Sidecars** (optional): test services such as a database, next to the
   sandbox on an internal network.
-- **Init container** (`init-home`): runs before each start of the sandbox
-  and prepares its home, then exits.
+- **Init containers:** run before each start of the sandbox, then exit.
+  `init-home` prepares its home; `init-workspace` clones the missing
+  repositories of `repos.toml`.
 
 Two places hold the box's data:
 
-- **Workspace:** the project's clone, a folder in the box directory on the
+- **Workspace:** the project's clones, a folder in the box directory on the
   host, mounted into the sandbox. It is yours: in your backup, readable on
   the host.
 - **Home:** `/home/box-user`, a Podman volume: the agent's logins,

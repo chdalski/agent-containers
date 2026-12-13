@@ -1,6 +1,6 @@
 #!/bin/sh
 # Prepares the home of box-user: runs in the box's init container
-# (platform/box/init.container) before every start of the sandbox, as
+# init-home (platform/box/init-home.container) before every start of the sandbox, as
 # box-user, under gVisor, with the home volume mounted.
 #
 # The home is a volume, and Podman copies the image's home into it only when

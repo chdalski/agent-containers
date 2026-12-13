@@ -1,6 +1,7 @@
 # The init container init-home of a box: prepares the home before every
-# start of the sandbox (see platform/base/common/home-init). agent-containers renders this file
-# into the box's unit directory; systemd runs it as
+# start of the sandbox (see platform/base/common/home-init).
+# agent-containers renders this file into the box's unit directory; systemd
+# runs it as
 # agent-containers-<box>-init-home.service, a oneshot: it exits when done, and
 # the sandbox's Wants= starts it again at the next start of the sandbox.
 

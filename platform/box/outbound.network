@@ -1,4 +1,4 @@
-# The way out of the sandbox and the init container: their one default
+# The way out of the sandbox and the init containers: their one default
 # route points to the box's gateway (platform/gateway/), which keeps them out
 # of private ranges. Not Internal=: on an internal network Podman's DNS
 # answers no outside names. Instead no route of its own (no_default_route)

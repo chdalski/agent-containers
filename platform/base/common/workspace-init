@@ -1,0 +1,76 @@
+#!/bin/bash
+# Clones the box's repositories that are missing: runs in the box's init
+# container init-workspace (platform/box/init-workspace.container) before
+# every start of the sandbox, as box-user, under gVisor, with the workspace
+# mounted. box up writes the list, one repository per line:
+#
+#   <name> <way> <url>    way: proxy (https through the egress proxy, which
+#                         adds the token), direct (https without a token),
+#                         ssh (not cloned here yet)
+#
+# A directory that exists is never touched: the coding agent owns it. A
+# clone goes into a hidden directory first and gets its name only when it
+# is complete. While a repository through the proxy is missing and the
+# proxy is not reachable (KeePassXC not running), it waits; any other
+# failure is reported, the next repository still runs, and the unit ends as
+# failed, but the sandbox starts anyway.
+set -u
+
+LIST=/etc/agent-containers/repos
+WORKSPACE="$HOME/workspace"
+PROXY=egress-proxy
+failed=0
+
+proxy_up() {
+  (exec 3<>"/dev/tcp/$PROXY/443") 2>/dev/null
+}
+
+wait_for_proxy() {
+  local waited=0
+  until proxy_up; do
+    if [ $((waited % 60)) -eq 0 ]; then
+      echo "workspace-init: waiting for the egress proxy (is the Secret Service unlocked?)"
+    fi
+    sleep 5
+    waited=$((waited + 5))
+  done
+}
+
+clone() { # name url
+  local tmp="$WORKSPACE/.agent-containers-clone-$1"
+  rm -rf "$tmp"
+  if git clone --quiet "$2" "$tmp" && mv "$tmp" "$WORKSPACE/$1"; then
+    echo "workspace-init: cloned $2 into ~/workspace/$1"
+    return 0
+  fi
+  rm -rf "$tmp"
+  return 1
+}
+
+[ -f "$LIST" ] || exit 0
+while read -r name way url; do
+  [ -n "$name" ] || continue
+  [ -e "$WORKSPACE/$name" ] && continue
+  case "$way" in
+    proxy)
+      until wait_for_proxy; clone "$name" "$url"; do
+        if proxy_up; then
+          echo "workspace-init: could not clone $url" >&2
+          failed=1
+          break
+        fi
+      done
+      ;;
+    direct)
+      if ! clone "$name" "$url"; then
+        echo "workspace-init: could not clone $url (no token for its host)" >&2
+        failed=1
+      fi
+      ;;
+    ssh)
+      echo "workspace-init: not cloned: $url is an SSH URL; clone it in the box, or use its https URL" >&2
+      failed=1
+      ;;
+  esac
+done <"$LIST"
+exit "$failed"

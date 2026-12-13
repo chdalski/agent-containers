@@ -14,7 +14,7 @@ from ._box import (
     check_name_free,
     check_runtime,
     check_ssh_access,
-    clone_workspace,
+    prepare_workspace,
     pull_sidecar_images,
     report_autostart,
     test_login,
@@ -34,7 +34,7 @@ def up(args) -> None:
     box.run.mkdir(exist_ok=True)
     write_runtime_wrapper(box)
     write_authorized_keys(box.run / "authorized_keys")
-    clone_workspace(box)
+    prepare_workspace(box)
     box.gateway.prepare()
     if box.egress:
         box.egress.prepare()

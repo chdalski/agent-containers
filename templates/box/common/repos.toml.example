@@ -2,14 +2,14 @@
 # box up, from a former box); edit as needed. Changes take effect on the
 # next `agent-containers box up`.
 #
-# Each [[repos]] entry is cloned once into workspace/<name> of the box
-# (mounted as ~/workspace/<name>) if that directory is missing; the coding
-# agent owns the clone from then on, and nothing here changes or deletes
-# it. The URL's scheme picks the way:
+# Each [[repos]] entry is cloned in the box into workspace/<name> (mounted
+# as ~/workspace/<name>) before the sandbox starts, if that directory is
+# missing; the coding agent owns the clone from then on, and nothing here
+# changes or deletes it. The URL's scheme picks the way:
 #   https://host/owner/repo.git  through the egress proxy, which adds the
 #                                token on GitHub and GitLab; the token
 #                                never enters the sandbox
-#   git@host:owner/repo.git      SSH, cloned with your ssh-agent
+#   git@host:owner/repo.git      SSH: not cloned yet; clone it in the box
 #
 # [[repos]]
 # url = "https://github.com/owner/repo.git"

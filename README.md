@@ -48,8 +48,8 @@ What exactly is protected and what stays open is in
   or the host.
 - **Tokens outside the sandbox:** with an egress proxy, git, `gh` and
   `glab` work in the box while GitHub and GitLab tokens stay in a sidecar.
-- **Workspace on the host:** the coding agent's clone lives in a host
-  directory, mounted with `keep-id`. It is in your backup and safe from
+- **Workspace on the host:** the repositories of `repos.toml`, cloned in
+  the box, live in a host directory, mounted with `keep-id`. It is in your backup and safe from
   `podman volume prune`.
 - **Platform and boxes:** this repository holds the platform and box
   templates. A box is a directory outside it with its own sandbox image

@@ -32,7 +32,7 @@ what an open internet does not need: the LAN and the host.
 
 ## Sandbox
 
-**Mechanism:** the sandbox and the init container run under gVisor
+**Mechanism:** the sandbox and the init containers run under gVisor
 (`runsc`), a kernel in user space: system calls of the sandbox reach
 gVisor, not the host kernel. Rootless Podman runs them as your user with
 user namespaces; `keep-id` maps `box-user` to you, and root in the
@@ -58,7 +58,7 @@ changes routes and firewall rules.
 
 ## Gateway
 
-**Mechanism:** the sandbox and the init container sit on the box's
+**Mechanism:** the sandbox and the init containers sit on the box's
 `outbound` network. It has no route of its own (`no_default_route`) and
 one default route to the box's gateway, an Alpine container with
 nftables. The gateway forwards to the internet and masquerades. It drops
@@ -221,8 +221,8 @@ Secret Service entries without a prompt while the database is unlocked
 
 ## Workspace and box directory
 
-- `box up` clones each repository of `repos.toml` once, on the host,
-  with your git and SSH key. After
+- The host never clones: init-workspace clones in the box, under gVisor.
+  Afterwards too
   that the host never runs git in `<box>/workspace/`: the coding agent can
   write `.git/config` (e.g. `core.fsmonitor`) and hooks there, which git
   on the host would run as you. If you must, use

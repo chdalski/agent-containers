@@ -8,18 +8,18 @@ together: [concepts.md](concepts.md).
 
 | Term | Meaning | Where |
 |---|---|---|
-| **Box** | One project's environment: a sandbox, its init container, its sidecars and networks, defined by a box directory. Created with `box new`, started with `box up`. | `agent-containers box …` |
+| **Box** | One project's environment: a sandbox, its init containers, its sidecars and networks, defined by a box directory. Created with `box new`, started with `box up`. | `agent-containers box …` |
 | **Box directory** | The directory that defines a box, outside this repository: `box.toml`, `repos.toml`, `gitconfig`, optionally `gateway.toml`, `sandbox/`, `sidecars/`, `workspace/`, `run/`. Only where the box lives: the box name is `name` in `box.toml`. | e.g. `~/boxes/<box>/` |
 | **Sandbox** | The box's main container, under gVisor: sshd, Orca's server, coding agents, the clone. Where the agent works. | unit and container `agent-containers-<box>-sandbox`, template `platform/box/sandbox.container` |
 | **Sidecar** | A further container of a box for a test service, e.g. a database. Runs without gVisor (crun) and is reached by the sandbox only over the network. | `<box>/sidecars/<name>/<name>.container`, unit `agent-containers-<box>-<name>` |
-| **Gateway** | A sidecar from the platform in every box: the route of the sandbox and the init container to the internet (the egress proxy is the other way out). Forwards to the internet, drops private ranges (LAN, host, other container networks) except what the box's `gateway.toml` allows. | unit `agent-containers-<box>-gateway`, image `agent-containers-gateway`, `platform/gateway/` |
+| **Gateway** | A sidecar from the platform in every box: the route of the sandbox and the init containers to the internet (the egress proxy is the other way out). Forwards to the internet, drops private ranges (LAN, host, other container networks) except what the box's `gateway.toml` allows. | unit `agent-containers-<box>-gateway`, image `agent-containers-gateway`, `platform/gateway/` |
 | **Egress proxy** | A sidecar from the platform that holds the box's GitHub and GitLab tokens and adds them on the way out, so the sandbox needs none. Runs when the box's `repos.toml` needs a token. | unit `agent-containers-<box>-egress-proxy`, `platform/sidecars/egress-proxy/` |
-| **Init container** | A short-lived container that prepares the home before each start of the sandbox, then exits (a systemd oneshot). Same image and runtime as the sandbox, runs as the box user. | `init-home`: unit `agent-containers-<box>-init-home`, template `platform/box/init-home.container` |
+| **Init container** | A short-lived container that runs before each start of the sandbox, then exits (a systemd oneshot). Same image and runtime as the sandbox, runs as the box user. `init-home` prepares the home; `init-workspace` clones the missing repositories of `repos.toml`. | units `agent-containers-<box>-init-home`, `-init-workspace`; templates `platform/box/init-home.container`, `init-workspace.container` |
 | **Box user** | The user everything in a sandbox runs as: `box-user`, uid 1000 on every base; the host user maps to it (keep-id). | `/home/box-user` |
 | **Home** | The box user's home, a volume. Survives restarts and rebuilds; holds Orca's server, dotfiles, logins, tools from mise and rustup; the workspace is mounted inside it. | volume `agent-containers-<box>-home`, `/home/box-user` |
-| **Home defaults** | Files copied into the home by the init container when missing there. | `/etc/agent-containers/home-defaults/` in the image, `sandbox/home-defaults/` in a template or box |
-| **Home setup scripts** | Scripts the init container runs as the box user when they are new or changed for a home, e.g. an installer. | `/etc/agent-containers/home-setup.d/` in the image, `sandbox/home-setup.d/` in a template or box |
-| **Workspace** | The coding agent's clone, on the host in the box directory and bind-mounted into the sandbox. The host clones it once and never runs git there again. | `<box>/workspace/<name>`, `~/workspace/<name>` |
+| **Home defaults** | Files copied into the home by init-home when missing there. | `/etc/agent-containers/home-defaults/` in the image, `sandbox/home-defaults/` in a template or box |
+| **Home setup scripts** | Scripts init-home runs as the box user when they are new or changed for a home, e.g. an installer. | `/etc/agent-containers/home-setup.d/` in the image, `sandbox/home-setup.d/` in a template or box |
+| **Workspace** | The clones of the box's repositories, on the host in the box directory and bind-mounted into the sandbox. init-workspace clones them in the box; the host never runs git there. | `<box>/workspace/<name>`, `~/workspace/<name>` |
 | **Host key** | The sandbox's SSH host key, its identity for SSH clients. Kept by `box remove` unless asked to delete it. | volume `agent-containers-<box>-hostkeys` |
 | **Sandbox hostname** | The sandbox's name on the jump host's network and in `ssh_config` (`HostName`); unique per host. | `hostname` in `box.toml` |
 | **Autostart** | Whether systemd starts a box or the jump host at login. | `autostart` in `box.toml`, `AUTOSTART` in the jump host's `.env`; `box/jump autostart on\|off` |
@@ -42,7 +42,7 @@ together: [concepts.md](concepts.md).
 | **Units** | The Quadlet files (`.container`, `.network`) that systemd runs as services; generated by agent-containers from templates, never edited by hand. | `~/.config/containers/systemd/agent-containers/<box>/` and `…/jump/` |
 | **Prefix** | `agent-containers-`, on every unit, service, container, image, volume and network, so none hides a system unit or collides. | |
 | **Host configuration** | Settings of one host, optional: build arguments for the bases (`[build.base.<distribution>]`, `[build.base."<tag>"]`) and for every sandbox image (`[build.sandbox]`), and where boxes live (`[boxes] dir`). | `~/.config/agent-containers/config.toml` |
-| **Runtime wrapper** | `runsc` with `--ignore-cgroups`, named by path as the runtime of the sandbox and the init container. | `<box>/run/runsc-rootless` |
+| **Runtime wrapper** | `runsc` with `--ignore-cgroups`, named by path as the runtime of the sandbox and the init containers. | `<box>/run/runsc-rootless` |
 
 ## Networks
 
@@ -50,7 +50,7 @@ together: [concepts.md](concepts.md).
 |---|---|---|
 | **ssh-access** | Between the jump host and the sandboxes of all boxes; owned by the jump host. No default route. | `agent-containers-ssh-access` |
 | **egress** | A box's way out to the internet: its gateway and its egress proxy. | `agent-containers-<box>-egress` |
-| **outbound** | The sandbox's and the init container's network to the gateway: no route of its own, one default route to the gateway. | `agent-containers-<box>-outbound` |
+| **outbound** | The sandbox's and the init containers' network to the gateway: no route of its own, one default route to the gateway. | `agent-containers-<box>-outbound` |
 | **services** | Internal, no internet: the sandbox, the egress proxy and the box's sidecars. | `agent-containers-<box>-services` |
 
 ## Repository

@@ -1,0 +1,45 @@
+# The init container init-workspace of a box: clones the repositories of
+# its repos.toml that are missing into the workspace, in the box (see
+# platform/base/common/workspace-init), before every start of the sandbox.
+# agent-containers renders this file into the box's unit directory when
+# repos.toml lists a repository; systemd runs it as
+# agent-containers-<box>-init-workspace.service, a oneshot: it exits when
+# done, and the sandbox's Wants= starts it again at the next start.
+
+[Unit]
+Description=agent-containers ${BOX_NAME}: init-workspace (clones the repositories)
+# Its ways out: the gateway, and the egress proxy for tokens.
+Wants=${GATEWAY_SERVICE} ${EGRESS_SERVICE}
+After=${GATEWAY_SERVICE} ${EGRESS_SERVICE}
+
+[Container]
+# The sandbox's image: git, the CA bundle, the script.
+Image=localhost/agent-containers-${BOX_NAME}-sandbox
+Pull=never
+ContainerName=agent-containers-${BOX_NAME}-init-workspace
+# Under gVisor like the sandbox: it runs git on what the network sends.
+GlobalArgs=--runtime=${RUNTIME}
+SecurityLabelDisable=true
+# box-user, so the clones belong to box-user inside and to the host user in
+# the bind-mounted workspace.
+UserNS=keep-id:uid=1000,gid=1000
+User=1000
+Environment=HOME=/home/box-user GIT_TERMINAL_PROMPT=0
+# The workspace only; the home stays the sandbox's and init-home's.
+Volume=${BOX_DIR}/workspace:/home/box-user/workspace
+# What to clone: <name> <way> <url> per line, written by box up.
+Volume=${BOX_DIR}/run/repos:/etc/agent-containers/repos:ro
+# With the egress proxy: its CA for git only (GIT_SSL_CAINFO); nothing
+# else here trusts it.
+${EGRESS_INIT}
+# Like the sandbox: outbound to the gateway, services for the proxy, whose
+# aliases make the hosters' names resolve to it.
+Network=${OUTBOUND_NETWORK}
+Network=${SERVICES_NETWORK}
+Entrypoint=/usr/local/bin/agent-containers-workspace-init
+
+[Service]
+Type=oneshot
+# It waits for the egress proxy while a repository is missing and the proxy
+# is not there (KeePassXC not running yet); the sandbox waits with it.
+TimeoutStartSec=infinity

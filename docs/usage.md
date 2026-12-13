@@ -325,8 +325,8 @@ containers that still run a previous image. It takes some minutes per box.
 - `agent-containers doctor` checks host, jump host and boxes, and names
   the next step for each problem; start with the first ✗.
 - `agent-containers box status` shows one box; `box list` all of them.
-- Logs: `journalctl --user -u agent-containers-<box>-sandbox` (or `-init-home`,
-  `-gateway`, `-egress-proxy`).
+- Logs: `journalctl --user -u agent-containers-<box>-sandbox` (or
+  `-init-home`, `-init-workspace`, `-gateway`, `-egress-proxy`).
 - **Logins hang:** once a login hangs for more than 5 minutes, the health
   check fails, and after three failed checks (about 90 seconds) systemd
   restarts the sandbox. `podman healthcheck run agent-containers-<box>-sandbox` checks

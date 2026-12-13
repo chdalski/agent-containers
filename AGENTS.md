@@ -86,7 +86,7 @@ A new setting of a box: add it to `KEYS` and the defaults in
     (`cli/commands/box/_gvisor.py`); a new release comes with a run of the
     experiments and the "Tested with" line in `docs/findings.md`
   - `base/` — `common/` files and one folder per base distribution (`ubuntu/`)
-  - `box/` — unit templates of a box (sandbox, init container, networks)
+  - `box/` — unit templates of a box (sandbox, init containers, networks)
   - `jump/` — jump host image and units (crun)
   - `gateway/` — the gateway of every box (Alpine, nftables;
     `cli/commands/box/_gateway.py`)
@@ -149,11 +149,11 @@ message. Chat replies may use the user's language.
 - `--runtime` works per container only through the plain podman CLI, which
   Quadlet uses (`GlobalArgs=--runtime=…`); the Docker-compatible API ignores
   `runtime:` and `HostConfig.Runtime`.
-- The sandbox wants its sidecars and init container with `Wants=`, not
+- The sandbox wants its sidecars and init containers with `Wants=`, not
   `Requires=`: `Requires=` restarts the sandbox, and the coding agents in
   it, whenever a sidecar restarts, and a failed init would block it.
 - What an image puts under `/home/box-user` reaches a home volume only when
-  it is new. Home files and setup come through the init container
+  it is new. Home files and setup come through init-home
   (`home-defaults/`, `home-setup.d/` in `sandbox/`), never directly.
 - gVisor needs `SecurityLabelDisable=true`; `podman cp` does not work into
   the sandbox; `podman update` on it fails after storing its change ("cgroup
@@ -170,8 +170,8 @@ message. Chat replies may use the user's language.
   effect, not the field.
 - An unknown `${…}` in a unit template stays as written; a misspelt
   placeholder passes silently into the unit.
-- The host never runs git in `<box>/workspace/` after the first clone: the
-  coding agent can write `.git/config` and hooks there.
+- The host never runs git in `<box>/workspace/`; init-workspace clones in
+  the box. The coding agent can write `.git/config` and hooks there.
 - Never `podman volume prune`, not even to clean up after a test: a box that
   is not running has no container, so prune deletes its home and host key.
   Remove volumes by name.

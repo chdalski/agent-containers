@@ -25,7 +25,6 @@ def _image_built(image: str) -> str:
 def box_status(args) -> None:
     box = Box(args.box_dir)
     sandbox = quadlet.service(box.sandbox_unit)
-    init = quadlet.service(box.init_home_unit)
     state = sandbox_state(box.name)
     hints = []
 
@@ -54,14 +53,16 @@ def box_status(args) -> None:
         if state == "failed":
             hints.append(f"why: journalctl --user -u {sandbox} -n 50")
 
-    result, when = init_result(box.name)
-    if result == "-":
-        info("  init-home  has not run yet")
-    else:
-        verdict = "succeeded" if result == "success" else "failed"
-        info(f"  init-home  {verdict}, last run {when}")
-        if result != "success":
-            hints.append(f"init-home log: journalctl --user -u {init} -n 50")
+    for label, unit in box.inits():
+        result, when = init_result(box.name, label)
+        if result == "-":
+            info(f"  {label:<10} has not run yet")
+        else:
+            verdict = "succeeded" if result == "success" else "failed"
+            info(f"  {label:<10} {verdict}, last run {when}")
+            if result != "success":
+                service = quadlet.service(unit)
+                hints.append(f"{label} log: journalctl --user -u {service} -n 50")
 
     for name, (unit, _) in box.sidecars.items():
         service = quadlet.service(unit)

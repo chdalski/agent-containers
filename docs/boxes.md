@@ -17,11 +17,13 @@ From the platform, whatever the template:
 - **Sandbox** under gVisor, with sshd on port 22: key login only, only
   for `box-user` (uid 1000), no root login, no password. Its keys are
   those in your ssh-agent at the last `box up`.
-- **Init container** that prepares the home before each start
-  ([how](architecture.md#preparing-the-home)).
+- **Init containers** before each start: init-home prepares the home
+  ([how](architecture.md#preparing-the-home)), init-workspace clones the
+  missing repositories of `repos.toml`
+  ([how](architecture.md#cloning-the-repositories)).
 - **Gateway** as the sandbox's way to the internet: no LAN, no host, no
   IPv6 ([why](security.md#gateway)).
-- **Networks** `outbound` (sandbox, init, gateway), `egress` (gateway,
+- **Networks** `outbound` (sandbox, init containers, gateway), `egress` (gateway,
   egress proxy) and `services` (sandbox, egress proxy and sidecars, no
   internet), and
   the shared `ssh-access` to the jump host.

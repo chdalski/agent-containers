@@ -4,7 +4,7 @@ from ... import quadlet
 from ...common import Fail, info
 from ..jump import _jump as jump_host
 from . import _settings
-from ._box import discover, init_result, sandbox_state, sandbox_unit_file, short_path
+from ._box import discover, init_summary, sandbox_state, sandbox_unit_file, short_path
 
 
 def list_boxes(_args) -> None:
@@ -35,7 +35,7 @@ def list_boxes(_args) -> None:
                 name,
                 sandbox_state(name),
                 autostart,
-                init_result(name)[0],
+                init_summary(name),
                 hostname,
                 short_path(directory),
             )

@@ -41,6 +41,8 @@ NAME = "egress-proxy"
 LABEL = "agent-containers.box"
 # Where the sandbox sees the CA; the entrypoint trusts agent-containers-*.crt.
 SANDBOX_CA = "/usr/local/share/ca-certificates/agent-containers-egress-proxy.crt"
+# Where init-workspace sees it: for git only (GIT_SSL_CAINFO).
+INIT_CA = "/etc/agent-containers/egress-proxy-ca.crt"
 
 
 class Token:
@@ -220,6 +222,10 @@ class Egress:
             "EGRESS_AUTH": "".join(
                 f'export {t.auth}="$(printf "{t.user}:%%s" "${t.env}" | base64 -w0)"; '
                 for t in self.tokens()
+            ),
+            "EGRESS_INIT": (
+                f"Volume={self.ca}/root.crt:{INIT_CA}:ro\n"
+                f"Environment=GIT_SSL_CAINFO={INIT_CA}"
             ),
             "EGRESS_SANDBOX": (
                 f"Volume={self.ca}/root.crt:{SANDBOX_CA}:ro\n"
