@@ -625,5 +625,157 @@ PROXY:<sidecar>:%h:%p,proxyport=8888`, GitHub's host keys from its API and
   proxy's egress network.
 - **Without `ProxyCommand`:** "connect to host github.com port 22:
   Connection refused" (the proxy).
-- Not tested: a login with a real deploy key (`PC_SECRET`, `PC_REPO`), the
-  sidecar as a unit, the init container through it.
+- Not tested: the sidecar as a unit, the init container through it. A
+  login with real deploy keys: next section.
+
+### Several keys for one host
+
+ssh offers the agent's keys for a host in turn, and GitHub takes the first
+one it knows, whatever repository it belongs to. Can a repository pick its
+key without changing its URL? Tested with `experiments/ssh-deploy-keys.sh`
+against a test repository on GitHub, in the setup above (own network):
+the sidecar's agent holds two deploy keys of that repository, both bound to
+github.com, B read-only and first in the agent, A with write access.
+`core.sshCommand = ssh -o IdentitiesOnly=yes -i <public key>` comes into the
+clone's `.git/config` by `git clone -c`; the sandbox's ssh settings are in
+`/etc/ssh/` (ssh reads `~/.ssh` from the home in passwd, not from `$HOME`).
+
+| `core.sshCommand` | keys offered | key GitHub took | clone | push |
+|---|---|---|---|---|
+| none | B | B | works | "The key you are authenticating with has been marked as read only" |
+| `-i` A's public key | A | A | works | works |
+| `-i` B's public key | B | B | works | read only, as above |
+| `-i` a key the agent does not hold | – | – | Permission denied (publickey) | – |
+
+- **The problem is real:** without a choice, the first key GitHub knows
+  wins; with B unregistered, GitHub refused it and ssh went on to A.
+- **`IdentitiesOnly` with a public key file works through the forwarded
+  agent:** ssh offers only that key, and the agent in the sidecar signs with
+  it. The private key never reaches the sandbox.
+- **The agent can change the line**, but only to a key the sidecar already
+  offers; a key the agent does not hold gets nowhere.
+- Not tested: GitLab.
+
+### A host alias per key, with the real URL
+
+The same choice without a setting in the clone: tested with
+`experiments/ssh-host-alias.sh` against two test repositories on GitHub. The
+sidecar's agent holds a deploy key of repository 2 first, then the default
+key (a deploy key of repository 1 with write access), both bound to
+github.com. The sandbox ships, in `/etc`:
+
+- `ssh_config.d/`: `Host github.com-repo2` (`HostName github.com`,
+  `IdentityFile` with repository 2's public key, `IdentitiesOnly yes`) and
+  `Host github.com` (the default key's public key, `IdentitiesOnly yes`),
+  before the `ProxyCommand` of the sidecar;
+- `gitconfig`: `url."git@github.com-repo2:<repo 2>".insteadOf` for
+  `git@github.com:<repo 2>` and `ssh://git@github.com/<repo 2>`.
+
+Which URLs the rewrite reaches (`git ls-remote --get-url`):
+
+| URL | rewritten to the alias |
+|---|---|
+| `git@github.com:<repo 2>.git`, without `.git`, `ssh://git@github.com/<repo 2>.git` | yes |
+| `git@github.com:<repo 2>-other.git` | **yes**: `insteadOf` matches a prefix, not a name |
+| `git@github.com:<repo 1>.git`, `https://github.com/<repo 2>.git` | no |
+
+| case | key GitHub took | GitHub greets it as | clone |
+|---|---|---|---|
+| no settings, repository 1 | repository 2's | repository 2 | "ERROR: Repository not found." |
+| no settings, repository 2 | repository 2's | repository 2 | works |
+| settings, repository 1 | the default | repository 1 | works, push works |
+| settings, repository 2 (`.git`, without, `ssh://`) | repository 2's | repository 2 | works |
+
+- **A deploy key of another repository first in the agent** breaks every
+  repository it does not belong to, with "Repository not found".
+- **The alias passes the sidecar:** `%h` in the `ProxyCommand` is the
+  `HostName`, so the CONNECT filter for github.com lets it through; the
+  known_hosts check and the agent's binding (`ssh-add -h github.com`) work
+  with the alias.
+- **`Host github.com` with `IdentitiesOnly` gives every other repository the
+  default key**, whatever order the agent holds its keys in.
+- **The rewrite reaches a clone that exists:** `.git/config` keeps the real
+  URL (`git remote get-url` shows it rewritten); a fetch without
+  `/etc/gitconfig` (`GIT_CONFIG_NOSYSTEM=1`) gets the default key and
+  "Repository not found", with it the fetch works.
+- **The prefix is a pitfall:** an entry for `<repo>` also catches
+  `<repo>-other`, which then gets the wrong key and "Repository not found".
+  Bounded entries (`<repo>.git` only) would miss the URL without `.git`.
+- Not tested: GitLab; a key bound with `ssh-add -h` to the alias name.
+
+### The sidecar ends SSH and picks the key by path
+
+A tunnel or jump host sees only the host: git names the repository in the
+command it sends after the login, inside the encrypted session. Tested with
+`experiments/ssh-sidecar-forcecommand.sh` against the same two repositories:
+the sidecar runs sshd (Alpine) for user `git` with `ForceCommand`; the
+sandbox's ssh_config sends `github.com` there (`HostName` the sidecar,
+`HostKeyAlias github.com`), and its known_hosts holds the sidecar's host key
+under github.com's name; both files are read-only mounts into the stock base
+image. The sandbox logs in either with a key of its own or without one (see
+below). The sidecar makes its host key once on a volume. The ForceCommand
+reads `SSH_ORIGINAL_COMMAND`, allows `git-upload-pack`, `git-receive-pack`,
+`git-upload-archive`, `git-lfs-authenticate` and `git-lfs-transfer` only
+(the last two with `download` or `upload`), strips quotes, a leading `/` and
+`.git`, refuses a
+path that is not `owner/repo` or deeper (no `..`, no other characters),
+looks it up in a map (path, key, `rw`/`ro`, default key for the rest) and
+runs `ssh -i <key> git@<host> '<command>'` itself (`git-lfs-*` with the
+path unquoted: GitHub keeps quotes as part of it, "invalid repository").
+The keys are files in the sidecar; the sandbox has no agent.
+
+| case | sidecar chose | result |
+|---|---|---|
+| repository 1, clone and push | default key, rw | works |
+| repository 2, clone | its key, ro | works |
+| repository 2, push | – | refused by the sidecar: "read-only" |
+| repository 2 without `.git`, `ssh://` form | its key | works |
+| `<repo 2>-other` | default key | "Repository not found" (the default key's answer, no prefix match) |
+| `-c protocol.version=0` | default key | works |
+| `git-lfs-authenticate <repo 1>.git download` | default key | JSON with `href` and an `Authorization` header |
+| `git-lfs-authenticate <repo 2>.git upload` | – | refused by the sidecar: "read-only" |
+| `git-lfs-transfer` | default key | GitHub: "Invalid command"; GitLab: "Unknown command" |
+| `ssh git@github.com id`, `ssh -T git@github.com` | – | refused: "only git commands" |
+| `ssh -W api.github.com:443 git@github.com` | – | "administratively prohibited" (`DisableForwarding`) |
+
+- **The choice is by the exact path**, with the real URL and no setting in
+  the sandbox but the host and its key; nothing the agent changes in git or
+  ssh reaches another key.
+- **Read-only is enforced in the sidecar**, before GitHub sees the push.
+- **The sandbox can use the keys for git only**: no shell, no forwarding,
+  no agent to sign with.
+- **`GIT_PROTOCOL` passes** (`AcceptEnv`, then `SetEnv`): fetches arrive
+  with `version=2`, and the server answers `version 2`
+  (`GIT_TRACE_PACKET`); pushes send none (git uses v0 for `receive-pack`).
+- Works with the sandbox under gVisor and the sidecar on an internal network
+  plus one with internet.
+- **The sandbox needs no key of its own:** with user `git` given an empty
+  password and `PasswordAuthentication yes` plus `PermitEmptyPasswords yes`,
+  ssh's `none` method logs in (`IdentityFile none` in the sandbox), with the
+  same results as with a login key. Only the sandbox and the init container
+  reach the sidecar's network either way.
+- **ssh_config and known_hosts as read-only file mounts** into the stock
+  base image work under gVisor; the box's files need nothing in the image.
+- **The host key stays across a restart** of the sidecar when it lives on a
+  volume (same fingerprint, the sandbox's known_hosts still holds); read
+  once after the first start (`podman exec … cat`), as a CLI would.
+- **LFS over SSH stops at authentication:** `git-lfs-authenticate` passes
+  and returns a short-lived token for the LFS API over HTTPS (`href` on the
+  host, GitLab: `gitlab.com`); `git-lfs-transfer` (LFS entirely over SSH)
+  neither GitHub nor GitLab.com offers. The LFS objects themselves would
+  then go over HTTPS, with that token in the sandbox.
+- **GitLab (gitlab.com) gives the same results**, with two projects and a
+  deploy key each (one with write access, one without; host keys by
+  `ssh-keyscan`, fingerprints as GitLab publishes them). A project the key
+  cannot see answers "The project you were looking for could not be found
+  or you don't have permission to view it." A nested project
+  (`group/sub/project`) passes the sidecar with its full path: clone and
+  push work (with a read-only deploy key GitLab answers "This deploy key
+  does not have write access to this project").
+- Not tested: an LFS transfer through the egress proxy (with the token
+  from `git-lfs-authenticate`, or the proxy's own); `git-lfs-transfer`
+  against a server that offers it (the sidecar passes it through); the
+  sidecar as a unit;
+  KeePassXC locked when it starts. The init container through it is the
+  same as the sandbox (gVisor, the same network and files).
+
