@@ -1,7 +1,7 @@
 """Leftovers: volumes, images and build containers no known box uses."""
 
 from ... import quadlet
-from ..box import _box
+from ..box import _box, _gateway
 from ..jump import _jump as jump_host
 from ._report import NOTE, OK, WARN, Report, names
 
@@ -13,7 +13,8 @@ def check_leftovers(report: Report, boxes: list, others: list) -> None:
     are not reported, as their names cannot be read from their units."""
     report.section("Leftovers")
     known_volumes = {jump_host.HOSTKEYS}
-    known_images = {jump_host.IMAGE}
+    # The gateway's image is shared by every box, like the bases.
+    known_images = {jump_host.IMAGE, _gateway.IMAGE}
     for box in boxes:
         known_volumes.update(_box.volumes(box) + [_box.hostkey_volume(box)])
         known_images.add(box.image)
