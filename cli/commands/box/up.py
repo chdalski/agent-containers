@@ -39,13 +39,17 @@ def up(args) -> None:
     if box.egress:
         box.egress.prepare()
         check_forward_agent(box.hostname)
+    if box.ssh_proxy:
+        box.ssh_proxy.prepare()
     build_images(box)
+    if box.ssh_proxy:
+        box.ssh_proxy.write_host_key()
     pull_sidecar_images(box)
     check_ssh_access()
     on = box.autostart
     quadlet.install(box.unit_dir, box.units(on))
     quadlet.restart(box.services())
-    remove_unused_secrets(box.name, box.egress)
+    remove_unused_secrets(box.name, box.secrets())
     check_init(box)
     check_runtime(box)
     check_gateway(box)

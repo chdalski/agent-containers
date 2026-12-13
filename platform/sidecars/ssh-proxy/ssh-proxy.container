@@ -1,0 +1,48 @@
+# The box's SSH proxy (sshd, crun): the sandbox and init-workspace reach
+# the git hosts of SSH remotes here, under their own names (ssh_config in
+# the sandbox); the proxy allows git's commands for the repositories of
+# repos.toml only and runs them at the host with the repository's key, so
+# no key enters the sandbox. agent-containers renders this file when the
+# box's repos.toml has an SSH repository, and writes the routes and the git
+# hosts' keys into <box>/run/ssh-proxy/ (see README.md next to this file).
+
+[Unit]
+Description=agent-containers ${BOX_NAME}: SSH proxy (git over SSH)
+# Keep trying until the Secret Service is there (as the egress proxy).
+StartLimitIntervalSec=0
+
+[Container]
+Image=localhost/agent-containers-ssh-proxy
+Pull=never
+ContainerName=agent-containers-${BOX_NAME}-ssh-proxy
+# git-ssh: the sandbox and init-workspace reach it as ssh-proxy; not the
+# services network, where the git hosts' names belong to the egress proxy.
+# egress: its way out.
+Network=${GIT_SSH_NETWORK}:alias=ssh-proxy
+Network=${EGRESS_NETWORK}
+# The host key, made once: the sandbox's known_hosts holds it.
+Volume=agent-containers-${BOX_NAME}-ssh-proxy-hostkeys:/var/lib/sshd
+Volume=${BOX_DIR}/run/ssh-proxy/routes:/etc/ssh-proxy:ro,z
+# One secret per key (KEY_<n>): a reference into the host's Secret
+# Service, read at each start (platform/host/secret-service-driver.sh).
+${SSH_PROXY_SECRETS}
+# Health: sshd listens. Unhealthy three times in a row: kill, and Restart=
+# starts it again; Notify=healthy: started once sshd listens.
+HealthCmd=nc -z 127.0.0.1 ${SSH_PROXY_PORT}
+HealthInterval=30s
+HealthStartupCmd=nc -z 127.0.0.1 ${SSH_PROXY_PORT}
+HealthStartupInterval=2s
+HealthStartupTimeout=5s
+HealthStartupSuccess=1
+HealthTimeout=5s
+HealthRetries=3
+HealthStartPeriod=30s
+HealthOnFailure=kill
+Notify=healthy
+
+[Service]
+Restart=on-failure
+RestartSec=30
+# A locked Secret Service asks to unlock and the lookup waits for the
+# answer; wait as long as it takes.
+TimeoutStartSec=infinity

@@ -23,10 +23,11 @@ From the platform, whatever the template:
   ([how](architecture.md#cloning-the-repositories)).
 - **Gateway** as the sandbox's way to the internet: no LAN, no host, no
   IPv6 ([why](security.md#gateway)).
-- **Networks** `outbound` (sandbox, init containers, gateway), `egress` (gateway,
-  egress proxy) and `services` (sandbox, egress proxy and sidecars, no
-  internet), and
-  the shared `ssh-access` to the jump host.
+- **Networks** `outbound` (sandbox, init containers, gateway), `egress`
+  (gateway, egress proxy, SSH proxy), `services` (sandbox, egress proxy
+  and sidecars, no internet), with SSH repositories `git-ssh` (sandbox,
+  init-workspace, SSH proxy, no internet), and the shared `ssh-access` to
+  the jump host.
 - **Volumes** for the home and for the SSH host key; the workspace as a
   directory of the box on the host.
 - **Health check:** systemd restarts a sandbox whose sshd stops listening
@@ -111,6 +112,7 @@ and `defaults.toml`.
 |---|---|---|---|
 | Sidecars | `sidecars/<name>/` and `sidecars` in `box.toml` | Test services next to the sandbox | [below](#sidecars) |
 | Egress proxy | `repos.toml` (https on GitHub or GitLab) | git, `gh`, `glab` and the hosters' MCP servers with a token the sandbox never sees | [usage](usage.md#git-through-the-egress-proxy), [security](security.md#egress-proxy) |
+| SSH proxy | `repos.toml` (SSH URLs) | git over SSH with a key per repository the sandbox never sees | [usage](usage.md#git-over-ssh), [security](security.md#ssh-proxy) |
 | LAN exceptions | `gateway.toml` | Named private addresses and ports past the gateway | [reference](reference.md#gatewaytoml) |
 | Home defaults, setup scripts | `sandbox/home-defaults/`, `sandbox/home-setup.d/` | Files and installers for the home | [architecture](architecture.md#preparing-the-home) |
 | Autostart | `box autostart on` | The box starts at login | [usage](usage.md#autostart-at-login) |

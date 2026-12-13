@@ -22,7 +22,7 @@ from ...common import (
 )
 from ...ssh import jump_options, local_endpoint
 from ..jump import _jump as jump_host
-from . import _egress, _gateway, _gvisor, _repos, _settings
+from . import _egress, _gateway, _gvisor, _repos, _settings, _ssh_proxy
 
 PLATFORM = REPO_DIR / "platform" / "box"
 BASES = REPO_DIR / "platform" / "base"
@@ -217,6 +217,7 @@ class Box:
         self.egress_unit = f"{prefix}-egress.network"
         self.services_unit = f"{prefix}-services.network"
         self.outbound_unit = f"{prefix}-outbound.network"
+        self.git_ssh_unit = f"{prefix}-git-ssh.network"
         self.hostname = settings["hostname"]
         check_hostname_form(self.hostname, f"{self.settings_file}: ")
         self.legacy_repo = settings["repo"]  # moved to repos.toml by migrate
@@ -256,6 +257,19 @@ class Box:
                 f"{prefix}-{_egress.NAME}.container",
                 _egress.PLATFORM / f"{_egress.NAME}.container",
             )
+        # The SSH proxy likewise, for the SSH repositories of repos.toml.
+        self.ssh_proxy = _ssh_proxy.SshProxy.load(self.dir, self.name, self.repos)
+        if self.ssh_proxy:
+            if _ssh_proxy.NAME in self.sidecars:
+                raise Fail(
+                    f"{self.settings_file}: sidecars names {_ssh_proxy.NAME}, which "
+                    f"the platform provides for SSH repositories; rename that sidecar",
+                    2,
+                )
+            self.sidecars[_ssh_proxy.NAME] = (
+                f"{prefix}-{_ssh_proxy.NAME}.container",
+                _ssh_proxy.PLATFORM / f"{_ssh_proxy.NAME}.container",
+            )
 
     def migrate(self) -> None:
         """A former box's .env becomes its box.toml; only commands that
@@ -279,6 +293,13 @@ class Box:
         the init container: the sandbox pulls it in (Wants=), and a failed
         init must not make the start fail."""
         return [*self.sidecar_services(), quadlet.service(self.sandbox_unit)]
+
+    def secrets(self) -> set:
+        """The Podman secrets of the box's tokens and keys."""
+        used = {t.podman for t in self.egress.tokens()} if self.egress else set()
+        if self.ssh_proxy:
+            used |= {k.podman for k in self.ssh_proxy.keys}
+        return used
 
     def inits(self) -> list:
         """(label, unit) of the box's init containers: init-home always,
@@ -320,12 +341,19 @@ class Box:
             "EGRESS_SERVICE": quadlet.service(self.sidecars[_egress.NAME][0])
             if self.egress
             else "",
+            "SSH_PROXY_SERVICE": quadlet.service(self.sidecars[_ssh_proxy.NAME][0])
+            if self.ssh_proxy
+            else "",
             "EGRESS_SANDBOX": "",
             "EGRESS_INIT": "",
+            "SSH_PROXY_SANDBOX": "",
+            "SSH_PROXY_INIT": "",
             **self.gateway.unit_values(),
         }
         if self.egress:
             values.update(self.egress.unit_values())
+        if self.ssh_proxy:
+            values.update(self.ssh_proxy.unit_values())
         units = {
             self.egress_unit: quadlet.render(PLATFORM / "egress.network", values),
             self.services_unit: quadlet.render(PLATFORM / "services.network", values),
@@ -337,6 +365,10 @@ class Box:
                 PLATFORM / "init-home.container", values
             ),
         }
+        if self.ssh_proxy:
+            units[self.git_ssh_unit] = quadlet.render(
+                PLATFORM / "git-ssh.network", values
+            )
         if self.repos.repos:
             units[self.init_workspace_unit] = quadlet.render(
                 PLATFORM / "init-workspace.container", values
@@ -407,13 +439,20 @@ def build_gateway(fresh: bool = False) -> None:
     build_image(_gateway.IMAGE, _gateway.PLATFORM, fresh=fresh, pull=fresh)
 
 
+def build_ssh_proxy(fresh: bool = False) -> None:
+    build_image(_ssh_proxy.IMAGE, _ssh_proxy.PLATFORM, fresh=fresh, pull=fresh)
+
+
 def build_images(box: Box) -> None:
-    """The bases the box's FROM lines name, the box's image on top, and the
-    gateway's. Podman's cache makes an unchanged build cheap."""
+    """The bases the box's FROM lines name, the box's image on top, the
+    gateway's, and the SSH proxy's if the box has one. Podman's cache makes
+    an unchanged build cheap."""
     for tag, arguments in bases(box):
         build_base(tag, arguments)
     build_sandbox(box)
     build_gateway()
+    if box.ssh_proxy:
+        build_ssh_proxy()
 
 
 def sidecar_images(box: Box) -> list:
@@ -611,7 +650,8 @@ def stop(box: Box) -> None:
         + [
             quadlet.service(u)
             for u in (
-                box.init_home_unit, box.init_workspace_unit, box.egress_unit, box.services_unit, box.outbound_unit,
+                box.init_home_unit, box.init_workspace_unit, box.egress_unit,
+                box.services_unit, box.outbound_unit, box.git_ssh_unit,
             )
         ]
     )  # fmt: skip
@@ -619,6 +659,7 @@ def stop(box: Box) -> None:
     for network in (
         f"agent-containers-{box.name}-egress",
         f"agent-containers-{box.name}-services",
+        f"agent-containers-{box.name}-git-ssh",
         _gateway.outbound_network(box.name),
     ):
         succeeds(["podman", "network", "rm", network], env=host_env())

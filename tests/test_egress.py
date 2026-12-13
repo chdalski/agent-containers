@@ -282,13 +282,14 @@ def test_box_up_removes_the_secrets_no_repository_needs(make_box, monkeypatch):
 
     monkeypatch.setattr(_egress, "run", run)
     monkeypatch.setattr(_egress, "succeeds", succeeds)
-    _egress.remove_unused_secrets("demo", load(make_box, GITHUB))
+    used = {t.podman for t in load(make_box, GITHUB).tokens()}
+    _egress.remove_unused_secrets("demo", used)
     assert removed == [
         "agent-containers-demo-gitlab",
         "agent-containers-demo-github-org",
     ]
     removed.clear()
-    _egress.remove_unused_secrets("demo", None)
+    _egress.remove_unused_secrets("demo", set())
     assert removed == [
         "agent-containers-demo-github",
         "agent-containers-demo-gitlab",

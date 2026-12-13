@@ -32,7 +32,7 @@ defaults to the current directory.
 | `jump down` | Stops it and removes its units. The host key volume stays. |
 | `jump remove [--yes] [--hostkey]` | `down`, then deletes its image, `platform/jump/run/` and the network `agent-containers-ssh-access` once no box uses it. Asks about the host key (default: keep). `platform/jump/.env` stays. |
 | `jump autostart on\|off` | Starts the jump host at login, or not. Needs its units (one `jump up`). |
-| `update` | Builds every image of the host anew without the cache (bases once, every box, gateway, jump host) and pulls the sidecar images. Restarts nothing; names the containers still on a previous image. Removes the previous images nothing uses. |
+| `update` | Builds every image of the host anew without the cache (bases once, every box, gateway, SSH proxy, jump host) and pulls the sidecar images. Restarts nothing; names the containers still on a previous image. Removes the previous images nothing uses. |
 | `box new BOX_DIR [--template NAME]` | Creates a box from `templates/box/` (default `minimal`). Asks for hostname, repository and Git identity; without a terminal it takes the defaults. Fails if `BOX_DIR` exists. |
 | `box templates` | Lists the templates with the first comment line of their Dockerfile. |
 | `box up [BOX_DIR]` | Builds, writes the units, restarts the box (whose init-workspace clones missing repositories) and checks it ([steps](architecture.md#box-up)). |
@@ -69,7 +69,8 @@ written, so it may not hold whitespace, control characters or `%` `$` `:`
 | `sandbox/home-setup.d/` | you (template), optional | Scripts run in the home when new or changed |
 | `sidecars/<name>/<name>.container` | you (template), optional | A [sidecar](boxes.md#sidecars), started when `sidecars` names it |
 | `gateway.toml` | you, optional | [LAN exceptions](#gatewaytoml) |
-| `repos.toml` | you (`box new`) | [Repositories and tokens](#repostoml) |
+| `repos.toml` | you (`box new`) | [Repositories, tokens and keys](#repostoml) |
+| `ssh_known_hosts` | `box up`, you | The SSH host keys of the git hosts of SSH repositories, confirmed once ([how](architecture.md#box-up)); delete a host's lines to fetch them again |
 | `defaults.toml` | template only | Values `box new` puts into `box.toml`; not read after that |
 | `workspace/<name>/` | init-workspace, then the coding agent | The clone of a repository of `repos.toml` |
 | `run/` | `box up` | Generated; see below |
@@ -83,6 +84,8 @@ written, so it may not hold whitespace, control characters or `%` `$` `:`
 | `gateway/gateway.nft` | The gateway's nftables rules |
 | `egress-proxy/ca/` | With the egress proxy: the proxy's CA (`root.crt`, `root.key`, `names`) |
 | `egress-proxy/Caddyfile`, `egress-proxy/environment` | With the egress proxy: the proxy's config, the sandbox's environment |
+| `ssh-proxy/routes/` | With the SSH proxy: its `hosts`, `repos` and `known_hosts` ([what](architecture.md#ssh-proxy)) |
+| `ssh-proxy/ssh_config`, `ssh-proxy/known_hosts` | With the SSH proxy: the sandbox's ssh settings and the proxy's host key |
 
 ### `box.toml`
 
@@ -133,7 +136,7 @@ name = "repo"                # optional; default: the URL's last part
 secret = "owner"             # optional; default: the host's
 
 [[repos]]
-url = "https://gitlab.com/group/sub/project.git"
+url = "git@gitlab.com:group/sub/project.git"
 
 [hosts."github.com"]         # only where the defaults do not fit
 secret = "myproject"         # optional; default: the box name
@@ -147,20 +150,24 @@ init-workspace clones every repository whose directory in `workspace/` is
 missing, in the box ([how](architecture.md#cloning-the-repositories)); it
 never changes or deletes one that exists. The egress proxy
 runs when an https repository is on a host with a type, or a host has
-`api = true`. Other top-level keys and unknown keys are errors.
+`api = true`; the SSH proxy when there is an SSH repository. Other
+top-level keys and unknown keys are errors.
 
 | Key | Rules |
 |---|---|
-| `url` | `https://host/path`, `git@host:path` or `ssh://git@host/path`; no user, port or query. GitHub: `owner/repo`; GitLab: `group(/subgroup)*/project`. https on a host with a type goes through the egress proxy with a token, on another host without one; SSH is not cloned yet (clone it in the box). |
+| `url` | `https://host/path`, `git@host:path` or `ssh://git@host/path`; no user, port or query. GitHub: `owner/repo`; GitLab: `group(/subgroup)*/project`. https on a host with a type goes through the egress proxy with a token, on another host without one; SSH, on any host, through the SSH proxy with a key. |
 | `name` | The directory in `workspace/`. Letters, digits, `.`, `_`, `-`; unique in the box, like the repositories. |
-| `secret` (repository) | Its own token instead of the host's default; https on GitHub or GitLab only. |
-| `secret` (host) | The host's default token. Letters, digits, `.`, `_`, `-`. |
+| `secret` (repository) | Its own token or key instead of the host's default; for https on GitHub or GitLab, or SSH. |
+| `secret` (host) | The host's default token and key. Letters, digits, `.`, `_`, `-`. |
 | `api` | `true` or `false`. `true`: every API request gets the host's default token (GitHub's REST, GraphQL and MCP server; GitLab's `/api/v4/` and `/api/graphql`). `false`: the sandbox's own token headers are removed. Needs a type. |
 | `type` | `gitlab` for a self-managed GitLab. `github.com` and `gitlab.com` have theirs; another host without one gets no token. GitHub Enterprise is not supported. |
 
 A token is the Secret Service entry with the attributes `service
 agent-containers box <secret> key <github|gitlab>`, plus `host <host>`
 for a self-managed GitLab ([how to store it](usage.md#git-through-the-egress-proxy)).
+An SSH key is the entry `service agent-containers box <secret> key ssh
+host <host>`, the private key in OpenSSH's format
+([how](usage.md#git-over-ssh)).
 
 ### `defaults.toml`
 
@@ -238,9 +245,9 @@ and boxes do not collide:
 
 | Of | Names |
 |---|---|
-| A box | Units and containers `-<box>-sandbox`, `-<box>-init-home`, `-<box>-init-workspace`, `-<box>-gateway`, `-<box>-egress-proxy`, `-<box>-<sidecar>`; networks `-<box>-outbound`, `-<box>-egress`, `-<box>-services`; image `-<box>-sandbox`; volumes `-<box>-home`, `-<box>-hostkeys`; Podman secrets `-<box>-github`, `-<box>-gitlab` (a host's default token), `-<box>-<github\|gitlab>[-<host>][-<secret>]` (another host or token), labelled `agent-containers.box=<box>` |
+| A box | Units and containers `-<box>-sandbox`, `-<box>-init-home`, `-<box>-init-workspace`, `-<box>-gateway`, `-<box>-egress-proxy`, `-<box>-ssh-proxy`, `-<box>-<sidecar>`; networks `-<box>-outbound`, `-<box>-egress`, `-<box>-services`, `-<box>-git-ssh`; image `-<box>-sandbox`; volumes `-<box>-home`, `-<box>-hostkeys`, `-<box>-ssh-proxy-hostkeys`; Podman secrets `-<box>-github`, `-<box>-gitlab` (a host's default token), `-<box>-<github\|gitlab>[-<host>][-<secret>]` (another host or token), `-<box>-ssh-<host>[-<secret>]` (an SSH key), labelled `agent-containers.box=<box>` |
 | The jump host | Unit and container `agent-containers-jump`, volume `agent-containers-jump-hostkeys`, image `agent-containers-jump` |
-| Shared | Network `agent-containers-ssh-access`; images `agent-containers-base:<tag>`, `agent-containers-gateway` |
+| Shared | Network `agent-containers-ssh-access`; images `agent-containers-base:<tag>`, `agent-containers-gateway`, `agent-containers-ssh-proxy` |
 
 ## Files on the host
 

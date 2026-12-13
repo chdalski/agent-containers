@@ -8,9 +8,10 @@
 
 [Unit]
 Description=agent-containers ${BOX_NAME}: init-workspace (clones the repositories)
-# Its ways out: the gateway, and the egress proxy for tokens.
-Wants=${GATEWAY_SERVICE} ${EGRESS_SERVICE}
-After=${GATEWAY_SERVICE} ${EGRESS_SERVICE}
+# Its ways out: the gateway, the egress proxy for tokens, the SSH proxy for
+# SSH repositories.
+Wants=${GATEWAY_SERVICE} ${EGRESS_SERVICE} ${SSH_PROXY_SERVICE}
+After=${GATEWAY_SERVICE} ${EGRESS_SERVICE} ${SSH_PROXY_SERVICE}
 
 [Container]
 # The sandbox's image: git, the CA bundle, the script.
@@ -36,6 +37,9 @@ ${EGRESS_INIT}
 # aliases make the hosters' names resolve to it.
 Network=${OUTBOUND_NETWORK}
 Network=${SERVICES_NETWORK}
+# With the SSH proxy: its network, and the ssh settings that send the git
+# hosts there.
+${SSH_PROXY_INIT}
 Entrypoint=/usr/local/bin/agent-containers-workspace-init
 
 [Service]

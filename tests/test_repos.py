@@ -83,7 +83,6 @@ def test_a_host_without_type_gets_no_token(make_box):
         '[[repos]]\nurl = "https://github.com/g/sub/r.git"\n',  # no subgroups
         '[[repos]]\nurl = "https://github.com/o/r.git"\nname = "../x"\n',
         '[[repos]]\nurl = "https://github.com/o/r.git"\nsecret = "two words"\n',
-        '[[repos]]\nurl = "git@github.com:o/r.git"\nsecret = "s"\n',  # SSH: no token
         '[[repos]]\nurl = "https://codeberg.org/o/r.git"\nsecret = "s"\n',  # no type
         (  # same directory
             '[[repos]]\nurl = "https://github.com/o/r.git"\n'

@@ -6,11 +6,11 @@
 #
 #   <name> <way> <url>    way: proxy (https through the egress proxy, which
 #                         adds the token), direct (https without a token),
-#                         ssh (not cloned here yet)
+#                         ssh (through the SSH proxy, which holds the key)
 #
 # A directory that exists is never touched: the coding agent owns it. A
 # clone goes into a hidden directory first and gets its name only when it
-# is complete. While a repository through the proxy is missing and the
+# is complete. While a repository through a proxy is missing and that
 # proxy is not reachable (KeePassXC not running), it waits; any other
 # failure is reported, the next repository still runs, and the unit ends as
 # failed, but the sandbox starts anyway.
@@ -21,18 +21,38 @@ WORKSPACE="$HOME/workspace"
 PROXY=egress-proxy
 failed=0
 
-proxy_up() {
-  (exec 3<>"/dev/tcp/$PROXY/443") 2>/dev/null
+reachable() { # host port
+  (exec 3<>"/dev/tcp/$1/$2") 2>/dev/null
 }
 
-wait_for_proxy() {
+# The SSH proxy's name and port for a git host, from the ssh settings the
+# box mounts (ssh -G resolves them as git's ssh would).
+ssh_target() { # url
+  local host="${1#ssh://}"
+  host="${host#git@}"
+  host="${host%%[:/]*}"
+  ssh -G "$host" 2>/dev/null | awk '$1 == "hostname" { h = $2 } $1 == "port" { p = $2 } END { print h, p }'
+}
+
+wait_for() { # what host port
   local waited=0
-  until proxy_up; do
+  until reachable "$2" "$3"; do
     if [ $((waited % 60)) -eq 0 ]; then
-      echo "workspace-init: waiting for the egress proxy (is the Secret Service unlocked?)"
+      echo "workspace-init: waiting for the $1 (is the Secret Service unlocked?)"
     fi
     sleep 5
     waited=$((waited + 5))
+  done
+}
+
+# Clones through a proxy; waits while the proxy is not reachable, and
+# tries again if it went away during the clone.
+clone_through() { # what host port name url
+  until wait_for "$1" "$2" "$3"; clone "$4" "$5"; do
+    if reachable "$2" "$3"; then
+      echo "workspace-init: could not clone $5" >&2
+      return 1
+    fi
   done
 }
 
@@ -53,13 +73,7 @@ while read -r name way url; do
   [ -e "$WORKSPACE/$name" ] && continue
   case "$way" in
     proxy)
-      until wait_for_proxy; clone "$name" "$url"; do
-        if proxy_up; then
-          echo "workspace-init: could not clone $url" >&2
-          failed=1
-          break
-        fi
-      done
+      clone_through "egress proxy" "$PROXY" 443 "$name" "$url" || failed=1
       ;;
     direct)
       if ! clone "$name" "$url"; then
@@ -68,8 +82,8 @@ while read -r name way url; do
       fi
       ;;
     ssh)
-      echo "workspace-init: not cloned: $url is an SSH URL; clone it in the box, or use its https URL" >&2
-      failed=1
+      read -r target port <<<"$(ssh_target "$url")"
+      clone_through "SSH proxy" "$target" "$port" "$name" "$url" || failed=1
       ;;
   esac
 done <"$LIST"

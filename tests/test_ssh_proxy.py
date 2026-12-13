@@ -1,0 +1,213 @@
+"""The SSH proxy: its keys, routes and units, the sandbox's ssh settings,
+the git hosts' keys, and git-route, the proxy's ForceCommand."""
+
+import os
+import subprocess
+
+import pytest
+
+from cli import quadlet
+from cli.commands.box import _ssh_proxy
+from cli.commands.box._box import Box
+from cli.common import Fail
+
+REPOS = (
+    '[[repos]]\nurl = "git@github.com:o/r.git"\n'
+    '[[repos]]\nurl = "ssh://git@github.com/o/own.git"\nsecret = "own"\n'
+    '[[repos]]\nurl = "git@gitlab.com:g/sub/p.git"\n'
+    '[[repos]]\nurl = "https://github.com/o/web.git"\n'
+)
+PROXY = "agent-containers-demo-ssh-proxy.container"
+SANDBOX = "agent-containers-demo-sandbox.container"
+INIT = "agent-containers-demo-init-workspace.container"
+NETWORK = "agent-containers-demo-git-ssh.network"
+
+
+def proxy(make_box, repos=REPOS) -> _ssh_proxy.SshProxy:
+    return Box(str(make_box(repos=repos))).ssh_proxy
+
+
+def test_no_ssh_repository_no_proxy(make_box):
+    box = Box(str(make_box(repos='[[repos]]\nurl = "https://github.com/o/r.git"\n')))
+    assert box.ssh_proxy is None
+    units = box.units(False)
+    assert PROXY not in units and NETWORK not in units
+    assert "ssh-proxy" not in units[SANDBOX].split("[Container]")[1]
+
+
+def test_a_key_per_host_and_secret(make_box):
+    keys = proxy(make_box).keys
+    assert [(k.host, k.secret, k.paths, k.env) for k in keys] == [
+        ("github.com", "demo", ["o/r"], "KEY_0"),
+        ("github.com", "own", ["o/own"], "KEY_1"),
+        ("gitlab.com", "demo", ["g/sub/p"], "KEY_2"),
+    ]
+    assert keys[1].attributes == [
+        "service", "agent-containers", "box", "own", "key", "ssh", "host", "github.com",
+    ]  # fmt: skip
+    assert [k.podman for k in keys] == [
+        "agent-containers-demo-ssh-github.com",
+        "agent-containers-demo-ssh-github.com-own",
+        "agent-containers-demo-ssh-gitlab.com",
+    ]
+
+
+def test_the_routes_name_a_port_per_host_and_a_key_per_path(make_box):
+    routes = proxy(make_box).routes()
+    assert routes["hosts"] == "2200 github.com\n2201 gitlab.com\n"
+    assert routes["repos"] == (
+        "github.com o/r 0\ngithub.com o/own 1\ngitlab.com g/sub/p 2\n"
+    )
+
+
+def test_the_sandbox_sends_each_host_to_its_port_without_a_key(make_box):
+    config = proxy(make_box).ssh_config()
+    github = config.split("Host github.com\n")[1].split("Host ")[0]
+    for line in (
+        "HostName ssh-proxy", "Port 2200", "User git", "HostKeyAlias ssh-proxy",
+        f"GlobalKnownHostsFile {_ssh_proxy.SANDBOX_KNOWN_HOSTS}",
+        "StrictHostKeyChecking yes", "IdentityFile none", "IdentityAgent none",
+    ):  # fmt: skip
+        assert f"  {line}\n" in github
+    assert "  Port 2201\n" in config.split("Host gitlab.com\n")[1]
+
+
+def test_units_carry_the_proxy_to_sandbox_and_init_workspace(make_box):
+    units = Box(str(make_box(repos=REPOS))).units(False)
+    for text in units.values():
+        assert quadlet.PLACEHOLDER.findall(text) == []
+    unit = units[PROXY]
+    assert "Network=agent-containers-demo-git-ssh.network:alias=ssh-proxy\n" in unit
+    assert (
+        "Secret=agent-containers-demo-ssh-github.com-own,type=env,target=KEY_1\n"
+        in unit
+    )
+    assert "HealthCmd=nc -z 127.0.0.1 2200\n" in unit
+    assert "Internal=true" in units[NETWORK]
+    for name in (SANDBOX, INIT):
+        assert "Network=agent-containers-demo-git-ssh.network\n" in units[name]
+        assert f"ssh_config:{_ssh_proxy.SANDBOX_CONFIG}:ro\n" in units[name]
+        assert f"known_hosts:{_ssh_proxy.SANDBOX_KNOWN_HOSTS}:ro\n" in units[name]
+    wants = next(x for x in units[INIT].splitlines() if x.startswith("Wants="))
+    assert "agent-containers-demo-ssh-proxy.service" in wants.split()
+    wants = next(x for x in units[SANDBOX].splitlines() if x.startswith("Wants="))
+    assert "agent-containers-demo-ssh-proxy.service" in wants.split()
+
+
+def test_the_box_lists_its_keys_with_its_tokens(make_box):
+    box = Box(str(make_box(repos=REPOS)))
+    assert box.secrets() == {
+        "agent-containers-demo-github",
+        "agent-containers-demo-ssh-github.com",
+        "agent-containers-demo-ssh-github.com-own",
+        "agent-containers-demo-ssh-gitlab.com",
+    }
+
+
+def test_a_known_host_is_kept_and_a_new_one_confirmed(tmp_path, monkeypatch):
+    (tmp_path / _ssh_proxy.KNOWN_HOSTS).write_text(
+        "# confirmed\ngitlab.com ssh-ed25519 AAAAold\n"
+    )
+    asked = []
+    monkeypatch.setattr(
+        _ssh_proxy, "github_keys", lambda: ["github.com ssh-ed25519 AAAAgh"]
+    )
+    monkeypatch.setattr(
+        _ssh_proxy, "scanned_keys", lambda host, path: asked.append(host) or []
+    )
+    lines = _ssh_proxy.confirm_known_hosts(tmp_path, ["gitlab.com", "github.com"])
+    assert lines == "gitlab.com ssh-ed25519 AAAAold\ngithub.com ssh-ed25519 AAAAgh\n"
+    assert asked == []
+    stored = (tmp_path / _ssh_proxy.KNOWN_HOSTS).read_text()
+    assert stored.startswith("# confirmed\ngitlab.com ssh-ed25519 AAAAold\n")
+    assert stored.endswith("github.com ssh-ed25519 AAAAgh\n")
+
+
+def test_without_a_terminal_a_scanned_key_is_not_trusted(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        _ssh_proxy.subprocess,
+        "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(
+            cmd, 0, stdout="git.example.org ssh-ed25519 AAAAx\n"
+        ),
+    )
+    monkeypatch.setattr(_ssh_proxy.sys.stdin, "isatty", lambda: False)
+    with pytest.raises(Fail, match="not confirmed"):
+        _ssh_proxy.confirm_known_hosts(tmp_path, ["git.example.org"])
+    assert not (tmp_path / _ssh_proxy.KNOWN_HOSTS).exists()
+
+
+# git-route, run with sh: the routes in a folder of the test, ssh a stub
+# that prints what it would run.
+ROUTE = _ssh_proxy.PLATFORM / "git-route"
+
+
+@pytest.fixture
+def route(tmp_path):
+    routes = tmp_path / "routes"
+    routes.mkdir()
+    (routes / "hosts").write_text("2200 github.com\n2201 gitlab.com\n")
+    (routes / "repos").write_text("github.com o/r 0\ngitlab.com g/sub/p 1\n")
+    script = tmp_path / "git-route"
+    script.write_text(ROUTE.read_text().replace("/etc/ssh-proxy", str(routes)))
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    (stub / "ssh").write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    (stub / "ssh").chmod(0o755)
+
+    def call(command, port=2200, protocol=None):
+        env = {
+            "PATH": f"{stub}:{os.environ['PATH']}",
+            "SSH_ORIGINAL_COMMAND": command,
+            "SSH_CONNECTION": f"10.0.0.5 41000 10.0.0.2 {port}",
+        }
+        if protocol is not None:
+            env["GIT_PROTOCOL"] = protocol
+        done = subprocess.run(
+            ["sh", str(script)], env=env, capture_output=True, text=True, check=False
+        )
+        return done.returncode, done.stdout.splitlines(), done.stderr
+
+    return call
+
+
+def test_route_runs_the_command_with_the_repositorys_key(route):
+    code, args, _ = route("git-upload-pack '/o/r.git'")
+    assert code == 0
+    assert args[:2] == ["-i", "/keys/0"]
+    assert args[-2:] == ["git@github.com", "git-upload-pack 'o/r.git'"]
+
+
+def test_route_takes_the_host_from_the_port(route):
+    code, args, _ = route("git-receive-pack 'g/sub/p.git'", port=2201)
+    assert code == 0
+    assert args[1] == "/keys/1"
+    assert args[-2:] == ["git@gitlab.com", "git-receive-pack 'g/sub/p.git'"]
+
+
+def test_route_passes_the_protocol_only_as_git_sends_it(route):
+    _, args, _ = route("git-upload-pack 'o/r'", protocol="version=2")
+    assert "SetEnv=GIT_PROTOCOL=version=2" in args
+    _, args, _ = route("git-upload-pack 'o/r'", protocol="version=2 x;id")
+    assert not any("GIT_PROTOCOL" in a for a in args)
+
+
+@pytest.mark.parametrize(
+    ("command", "port", "message"),
+    [
+        ("git-upload-pack 'o/other.git'", 2200, "is not in the box's repos.toml"),
+        ("git-upload-pack 'o/r.git'", 2201, "is not in the box's repos.toml"),
+        ("git-upload-pack 'o/r-other.git'", 2200, "is not in the box's repos.toml"),
+        ("git-upload-pack 'o/../r.git'", 2200, "bad path"),
+        ("git-upload-pack 'o/r;id'", 2200, "bad path"),
+        ("git-upload-pack 'r.git'", 2200, "bad path"),
+        ("git-upload-pack 'o/r.git'", 2299, "no git host on port"),
+        ("id", 2200, "only git commands"),
+        ("", 2200, "only git commands"),
+        ("git-lfs-authenticate o/r.git download", 2200, "only git commands"),
+    ],
+)
+def test_route_refuses(route, command, port, message):
+    code, args, err = route(command, port=port)
+    assert code == 1 and args == []
+    assert message in err

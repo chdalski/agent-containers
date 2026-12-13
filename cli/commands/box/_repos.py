@@ -3,18 +3,19 @@
   [[repos]]
   url = "https://github.com/owner/repo.git"   # the scheme picks the way
   name = "repo"         # optional: the directory (default: from the URL)
-  secret = "other"      # optional: its own token instead of the host's
+  secret = "other"      # optional: its own token or key instead of the host's
 
   [hosts."github.com"]  # only where the defaults do not fit
-  secret = "project"    # the host's default token (default: the box name)
+  secret = "project"    # the host's default token and key (default: the box name)
   api = true            # the API and MCP get the default token
   [hosts."git.example.org"]
   type = "gitlab"       # a self-managed GitLab
 
 github.com and gitlab.com are known; any other host needs `type` for a
-token, or its repositories pass without one. HTTPS repositories on a host
-with a type get a token from the egress proxy (_egress.py). SSH URLs
-(git@host:path, ssh://git@host/path) stay as they are.
+token, or its https repositories pass without one. HTTPS repositories on a
+host with a type get a token from the egress proxy (_egress.py); SSH
+repositories (git@host:path, ssh://git@host/path), on any host, a key from
+the SSH proxy (_ssh_proxy.py).
 
 Boxes from before repos.toml name their repository as `repo` in box.toml
 and the proxy's in egress.toml. They are read the same way; box up
@@ -159,8 +160,12 @@ class Repos:
             secret = _typed(entry.get("secret", ""), str, at, "secret")
             if secret and not SECRET.fullmatch(secret):
                 raise Fail(f"{at}: secret '{secret}': letters, digits, _ . -", 2)
-            if secret and (scheme != "https" or not kind):
-                raise Fail(f"{at}: secret needs an https URL on GitHub or GitLab", 2)
+            if secret and scheme == "https" and not kind:
+                raise Fail(
+                    f"{at}: secret needs GitHub or GitLab for an https URL "
+                    f"(a type for {host}), or an SSH URL",
+                    2,
+                )
             repos.append(Repo(url, scheme, host, path, name, secret))
         for kind, word in (("name", "directory"), ("url", "URL")):
             seen = set()

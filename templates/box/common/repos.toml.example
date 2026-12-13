@@ -9,17 +9,19 @@
 #   https://host/owner/repo.git  through the egress proxy, which adds the
 #                                token on GitHub and GitLab; the token
 #                                never enters the sandbox
-#   git@host:owner/repo.git      SSH: not cloned yet; clone it in the box
+#   git@host:owner/repo.git      through the SSH proxy, which holds a key
+#                                per repository (any host); the key never
+#                                enters the sandbox
 #
 # [[repos]]
 # url = "https://github.com/owner/repo.git"
 # name = "repo"          # optional: the directory (default: from the URL)
-# secret = "owner"       # optional: its own token instead of the host's
+# secret = "owner"       # optional: its own token or key instead of the host's
 #
 # Hosts need a table only where the defaults do not fit:
 #
 # [hosts."github.com"]
-# secret = "project"     # the host's default token (default: the box name)
+# secret = "project"     # the host's default token and key (default: the box name)
 # api = true             # gh, the API and MCP get the default token
 #                        # (default: false, git only)
 # [hosts."git.example.org"]
@@ -28,4 +30,5 @@
 #
 # A token is the Secret Service entry `service agent-containers box
 # <secret> key <github|gitlab>` (plus `host <host>` for a self-managed
-# GitLab); box up names the command that stores a missing one.
+# GitLab), an SSH key the entry `service agent-containers box <secret> key
+# ssh host <host>`; box up names the command that stores a missing one.

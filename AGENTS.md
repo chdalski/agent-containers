@@ -7,8 +7,8 @@ This file guides coding agents (Claude Code, Codex and others that read
 
 Sandboxed dev environments for coding agents. Each box is a sandbox (a
 container under gVisor, `runsc`) plus sidecar containers (crun): a
-gateway, optionally an egress proxy that holds the GitHub/GitLab tokens,
-and test services. Rootless Podman runs them as systemd units (Quadlet).
+gateway, optionally an egress proxy that holds the GitHub/GitLab tokens
+and an SSH proxy that holds the SSH keys, and test services. Rootless Podman runs them as systemd units (Quadlet).
 Clients such as Orca reach the sandbox over SSH through a per-host jump
 host. This repository holds the platform (used directly, never copied)
 and the templates for new boxes; boxes live outside it.
@@ -92,6 +92,8 @@ A new setting of a box: add it to `KEYS` and the defaults in
     `cli/commands/box/_gateway.py`)
   - `sidecars/egress-proxy/` — the egress proxy (Caddy;
     `cli/commands/box/_egress.py`)
+  - `sidecars/ssh-proxy/` — the SSH proxy (Alpine, sshd;
+    `cli/commands/box/_ssh_proxy.py`)
   - `host/` — what runs on the host: the Podman secret driver for the
     Secret Service
 - `templates/box/` — copied once by `box new`, then owned by the box:

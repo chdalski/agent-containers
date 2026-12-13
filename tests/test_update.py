@@ -5,7 +5,7 @@ import pytest
 
 from cli import quadlet
 from cli.commands import update as update_cmd
-from cli.commands.box import _box
+from cli.commands.box import _box, _ssh_proxy
 from cli.common import Fail
 
 
@@ -33,7 +33,15 @@ def host(make_box, monkeypatch):
         "build_image",
         lambda tag, *a, **kw: calls.append(("jump", kw["fresh"])),
     )
-    monkeypatch.setattr(update_cmd, "image_inspect", lambda image, field: "id-" + image)
+    monkeypatch.setattr(
+        _box, "build_ssh_proxy", lambda fresh=False: calls.append(("ssh-proxy", fresh))
+    )
+    # Every image exists but the SSH proxy's, which no box here needs.
+    monkeypatch.setattr(
+        update_cmd,
+        "image_inspect",
+        lambda image, field: "" if image == _ssh_proxy.IMAGE else "id-" + image,
+    )
     monkeypatch.setattr(update_cmd, "_running_images", dict)
 
     def no_restart(*_):
@@ -53,6 +61,17 @@ def test_each_base_once_then_every_image_fresh(host):
         ("gateway", True),
         ("jump", True),
     ]
+
+
+def test_a_box_with_an_ssh_repository_gets_the_ssh_proxy_fresh(
+    host, make_box, monkeypatch
+):
+    boxes, calls = host
+    boxes["gamma"] = make_box(
+        "gamma", repos='[[repos]]\nurl = "git@github.com:o/r.git"\n'
+    )
+    update_cmd.update(None)
+    assert ("ssh-proxy", True) in calls
 
 
 def test_a_failing_box_does_not_stop_the_others(host, monkeypatch):

@@ -1,0 +1,6 @@
+# The way of the sandbox and init-workspace to the SSH proxy, when
+# repos.toml has an SSH repository. Internal: nothing else on it, and no
+# way out but the proxy's.
+[Network]
+NetworkName=agent-containers-${BOX_NAME}-git-ssh
+Internal=true

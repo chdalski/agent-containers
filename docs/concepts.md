@@ -75,6 +75,9 @@ consists of several containers:
   to private addresses: LAN, host, other boxes.
 - **Egress proxy** (optional): holds the GitHub and GitLab tokens and adds
   them to the box's requests to the hosters. The sandbox never sees them.
+- **SSH proxy** (optional): holds the SSH keys for git, one per
+  repository, and runs git's commands at the hosts with them. The sandbox
+  never sees them either.
 - **Sidecars** (optional): test services such as a database, next to the
   sandbox on an internal network.
 - **Init containers:** run before each start of the sandbox, then exit.

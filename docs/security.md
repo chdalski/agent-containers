@@ -207,10 +207,45 @@ token's permissions while the box runs, but cannot take the token away.
 - A taken-over proxy can pass its tokens out through the sandbox, which
   has its own way out.
 
+## SSH proxy
+
+**Mechanism:** a sidecar (sshd, crun) holds the box's SSH keys. In the
+sandbox and init-workspace, ssh sends each git host of an SSH repository
+to the proxy, on a port per host. The proxy allows git's three commands
+(`git-upload-pack`, `git-receive-pack`, `git-upload-archive`) for the
+paths of `repos.toml` only, each with its key (the host's default, or its
+own `secret`), and runs them at the git host itself. No shell, no TTY, no
+forwarding; a path that is not in `repos.toml`, or one with `..` or other
+characters, is refused before anything reaches the host. The git hosts'
+keys are confirmed once and kept in `<box>/ssh_known_hosts`; GitHub's
+come from its API over TLS, any other host's from `ssh-keyscan` after you
+compared the fingerprints.
+
+**Protects against:** a key leaving the box, and a key reaching a
+repository it was not named for: nothing the coding agent changes in git
+or ssh picks another key. The sandbox holds no key and no agent for git.
+
+**Leaves open:**
+
+- **Use within scope:** the sandbox can fetch and push with each key
+  while the box runs. Use deploy keys, one repository each; a key of your
+  account would open every repository it reaches, for the paths of
+  `repos.toml`. Read-only is the key's own setting at the host.
+- **Login without a key:** the proxy lets anyone on `git-ssh` in as `git`
+  (an empty password); only the sandbox and init-workspace are on that
+  network.
+- **LFS over SSH** (`git-lfs-authenticate`) is refused; LFS needs HTTPS
+  through the egress proxy.
+- **During `box up`** the CLI reads each key once to check it, in memory
+  only.
+- A taken-over proxy can pass its keys out through the sandbox, or over
+  its own way out (`egress`).
+
 ## Secrets on the host
 
 The Podman secret of a box holds only the attributes of its Secret
-Service entry (`service agent-containers box <tokens> key <hoster>`), in
+Service entry (`service agent-containers box <secret> key <hoster>`, or
+`key ssh host <host>` for an SSH key), in
 `~/.local/share/agent-containers/secrets/`; a shell driver
 (`platform/host/secret-service-driver.sh`) looks the value up at each
 start. The sandbox has no access to the host's D-Bus.
@@ -221,11 +256,10 @@ Secret Service entries without a prompt while the database is unlocked
 
 ## Workspace and box directory
 
-- The host never clones: init-workspace clones in the box, under gVisor.
-  Afterwards too
-  that the host never runs git in `<box>/workspace/`: the coding agent can
-  write `.git/config` (e.g. `core.fsmonitor`) and hooks there, which git
-  on the host would run as you. If you must, use
+- The host never runs git in `<box>/workspace/`: init-workspace clones
+  in the box, under gVisor. The coding agent can write `.git/config`
+  (e.g. `core.fsmonitor`) and hooks there, which git on the host would
+  run as you. If you must, use
   `git -c core.fsmonitor= -c core.hooksPath=/dev/null`.
 - Box directories live outside this repository and the project's
   repository: their files decide what runs on the host and what is

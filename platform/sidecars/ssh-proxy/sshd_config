@@ -1,0 +1,18 @@
+# The SSH proxy's sshd. The ports come from the command line, one per git
+# host (entrypoint.sh): the port tells git-route the host, as git names only
+# the repository.
+HostKey /var/lib/sshd/ssh_host_ed25519_key
+AllowUsers git
+PermitRootLogin no
+# Login with the "none" method: an empty password, allowed only for git.
+PasswordAuthentication yes
+PermitEmptyPasswords yes
+PubkeyAuthentication no
+KbdInteractiveAuthentication no
+# git's commands only: no shell, no TTY, no forwarding of any kind.
+ForceCommand /usr/local/bin/git-route
+DisableForwarding yes
+PermitTTY no
+PermitUserRC no
+# Protocol v2 for fetches; git-route passes it on.
+AcceptEnv GIT_PROTOCOL

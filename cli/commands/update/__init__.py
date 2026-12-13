@@ -25,7 +25,7 @@ from ...common import (
     run,
     warn,
 )
-from ..box import _box, _gateway
+from ..box import _box, _gateway, _ssh_proxy
 from ..jump import _jump as jump_host
 
 
@@ -97,6 +97,11 @@ def update(_args) -> None:
     jump_exists = bool(image_inspect(jump_host.IMAGE, ".Id"))
     # Removal order: images before the images they build on.
     names = [box.image for box in boxes] + [_gateway.IMAGE]
+    # The SSH proxy's image: when a box has one, or it was built before.
+    ssh_proxy = any(box.ssh_proxy for box in boxes) or bool(
+        image_inspect(_ssh_proxy.IMAGE, ".Id")
+    )
+    names += [_ssh_proxy.IMAGE] if ssh_proxy else []
     names += [jump_host.IMAGE] if jump_exists else []
     names += sidecar_images + list(bases)
     before = {name: image_inspect(name, ".Id") for name in names}
@@ -107,6 +112,8 @@ def update(_args) -> None:
         step(f"box {box.name}", _box.build_sandbox, box, fresh=True)
     if boxes:
         step("gateway", _box.build_gateway, fresh=True)
+    if ssh_proxy:
+        step("SSH proxy", _box.build_ssh_proxy, fresh=True)
     if jump_exists:
         step(
             "jump host",

@@ -164,6 +164,53 @@ retries every 30 seconds.
   agent-containers-<box>-egress-proxy` shows every request and whether the
   proxy started (a locked or absent Secret Service).
 
+## Git over SSH
+
+SSH remotes work without a key in the sandbox: the box's SSH proxy holds
+the keys and picks one per repository
+([how](architecture.md#ssh-proxy)).
+
+1. **Make a key** per repository, as a deploy key: it opens that
+   repository only (a key of your account would open all of them). The
+   private key goes straight into the host's Secret Service; `NAME` is
+   the box name, or the `secret` in `repos.toml`, `HOST` the git host:
+
+   ```sh
+   d=$(mktemp -d)
+   ssh-keygen -q -t ed25519 -N '' -C NAME -f "$d/key"
+   secret-tool store --label="agent-containers NAME ssh host HOST" \
+     service agent-containers box NAME key ssh host HOST < "$d/key"
+   cat "$d/key.pub"; rm -rf "$d"
+   ```
+
+2. **Register the public key** at the host as the repository's deploy
+   key: on GitHub under Settings → Deploy keys, on GitLab under Settings →
+   Repository → Deploy keys; allow write access for pushes.
+3. **List the repositories in `<box>/repos.toml`** with SSH URLs; a
+   repository without `secret` uses the host's default key:
+
+   ```toml
+   [[repos]]
+   url = "git@github.com:owner/repo.git"
+
+   [[repos]]
+   url = "git@github.com:owner/tool.git"
+   secret = "tool"            # its own key
+   ```
+
+4. `agent-containers box up`, in a terminal the first time for a host
+   other than GitHub: it shows the host's key fingerprints from
+   `ssh-keyscan`; compare them with the ones the host publishes, then
+   confirm. They stay in `<box>/ssh_known_hosts`.
+
+A repository that is not in `repos.toml` gets "is not in the box's
+repos.toml" from the proxy; add it and `box up`. With the egress proxy
+in the box too, SSH sessions rewrite `git@<host>:` remotes to HTTPS
+(`insteadOf`), so those go through the egress proxy with a token;
+`ssh://git@<host>/…` remotes and init-workspace's clones take the SSH
+proxy. The proxy's log: `journalctl --user -u
+agent-containers-<box>-ssh-proxy`.
+
 ## Let a box reach something in the LAN
 
 The gateway drops private addresses. Name the exceptions in
@@ -304,8 +351,9 @@ agent-containers update
 
 It builds every image of the host anew, without the cache: each base once
 (with a newer Ubuntu image if there is one, and `apt-get upgrade`), every
-box's image, the gateway's and the jump host's, and it pulls the sidecars'
-images. It restarts nothing: coding agents keep working. Each container
+box's image, the gateway's, the SSH proxy's (if built) and the jump host's,
+and it pulls the sidecars' images. It restarts nothing: coding agents keep
+working. Each container
 switches to its new image at its next start: `box up`, a login with
 autostart, or a restart by its health check. At the end it names the
 containers that still run a previous image. It takes some minutes per box.

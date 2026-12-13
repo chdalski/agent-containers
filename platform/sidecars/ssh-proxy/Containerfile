@@ -1,0 +1,20 @@
+# agent-containers-ssh-proxy: the SSH proxy of every box that clones or
+# pushes over SSH. Ends the sandbox's SSH, allows git's commands only, picks
+# the key by the repository's path and runs the command at the git host
+# itself (git-route). Shared by all boxes; their settings come as mounts
+# (run/ssh-proxy/) and their keys as Podman secrets. See README.md.
+FROM docker.io/library/alpine:3
+
+# User git with an empty password: the sandbox logs in with ssh's "none"
+# method and needs no key of its own; only the sandbox and init-workspace
+# reach this container's network. Alpine locks a new account (!), which
+# sshd refuses.
+RUN apk add --no-cache openssh-server openssh-client \
+ && adduser -D -u 1000 -s /bin/sh git \
+ && sed -i 's/^git:!:/git::/' /etc/shadow \
+ && rm -f /etc/ssh/ssh_host_*
+
+COPY sshd_config /etc/ssh/sshd_config
+COPY --chmod=755 git-route /usr/local/bin/git-route
+COPY --chmod=755 entrypoint.sh /usr/local/bin/entrypoint.sh
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

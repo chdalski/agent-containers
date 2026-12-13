@@ -14,6 +14,7 @@ together: [concepts.md](concepts.md).
 | **Sidecar** | A further container of a box for a test service, e.g. a database. Runs without gVisor (crun) and is reached by the sandbox only over the network. | `<box>/sidecars/<name>/<name>.container`, unit `agent-containers-<box>-<name>` |
 | **Gateway** | A sidecar from the platform in every box: the route of the sandbox and the init containers to the internet (the egress proxy is the other way out). Forwards to the internet, drops private ranges (LAN, host, other container networks) except what the box's `gateway.toml` allows. | unit `agent-containers-<box>-gateway`, image `agent-containers-gateway`, `platform/gateway/` |
 | **Egress proxy** | A sidecar from the platform that holds the box's GitHub and GitLab tokens and adds them on the way out, so the sandbox needs none. Runs when the box's `repos.toml` needs a token. | unit `agent-containers-<box>-egress-proxy`, `platform/sidecars/egress-proxy/` |
+| **SSH proxy** | A sidecar from the platform that holds the box's SSH keys and runs git's commands at the git host with the key of the repository, so the sandbox needs none. Runs when the box's `repos.toml` has an SSH repository. | unit `agent-containers-<box>-ssh-proxy`, image `agent-containers-ssh-proxy`, `platform/sidecars/ssh-proxy/` |
 | **Init container** | A short-lived container that runs before each start of the sandbox, then exits (a systemd oneshot). Same image and runtime as the sandbox, runs as the box user. `init-home` prepares the home; `init-workspace` clones the missing repositories of `repos.toml`. | units `agent-containers-<box>-init-home`, `-init-workspace`; templates `platform/box/init-home.container`, `init-workspace.container` |
 | **Box user** | The user everything in a sandbox runs as: `box-user`, uid 1000 on every base; the host user maps to it (keep-id). | `/home/box-user` |
 | **Home** | The box user's home, a volume. Survives restarts and rebuilds; holds Orca's server, dotfiles, logins, tools from mise and rustup; the workspace is mounted inside it. | volume `agent-containers-<box>-home`, `/home/box-user` |
@@ -49,9 +50,10 @@ together: [concepts.md](concepts.md).
 | Term | Meaning | Name |
 |---|---|---|
 | **ssh-access** | Between the jump host and the sandboxes of all boxes; owned by the jump host. No default route. | `agent-containers-ssh-access` |
-| **egress** | A box's way out to the internet: its gateway and its egress proxy. | `agent-containers-<box>-egress` |
+| **egress** | A box's way out to the internet: its gateway, its egress proxy and its SSH proxy. | `agent-containers-<box>-egress` |
 | **outbound** | The sandbox's and the init containers' network to the gateway: no route of its own, one default route to the gateway. | `agent-containers-<box>-outbound` |
 | **services** | Internal, no internet: the sandbox, the egress proxy and the box's sidecars. | `agent-containers-<box>-services` |
+| **git-ssh** | Internal, no internet, with SSH repositories: the sandbox, init-workspace and the SSH proxy. | `agent-containers-<box>-git-ssh` |
 
 ## Repository
 

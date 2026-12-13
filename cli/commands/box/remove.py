@@ -48,7 +48,7 @@ def remove(args) -> None:
     succeeds(["podman", "rmi", box.image], env=host_env())
     # The egress proxy's Podman secrets are only references; the tokens stay
     # in the Secret Service, and run/ with the proxy's CA goes below.
-    remove_unused_secrets(box.name, None)
+    remove_unused_secrets(box.name, set())
     shutil.rmtree(box.run, ignore_errors=True)
     ok(
         f"box {box.name} removed: units, containers, home and sidecar volumes, "

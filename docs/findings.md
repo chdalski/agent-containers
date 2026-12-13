@@ -815,8 +815,35 @@ The keys are files in the sidecar; the sandbox has no agent.
   does not have write access to this project").
 - Not tested: an LFS transfer through the egress proxy (with the token
   from `git-lfs-authenticate`, or the proxy's own); `git-lfs-transfer`
-  against a server that offers it (the sidecar passes it through); the
-  sidecar as a unit;
-  KeePassXC locked when it starts. The init container through it is the
-  same as the sandbox (gVisor, the same network and files).
+  against a server that offers it (the sidecar passes it through);
+  KeePassXC locked when it starts. The sidecar as a unit: next section.
+
+### The SSH proxy as a box's sidecar
+
+The design above as the platform's SSH proxy (`platform/sidecars/ssh-proxy/`),
+tested with a box on GitHub: two SSH repositories, the first with the
+host's default key, the second with its own (`secret`), each a deploy key
+with write access stored in KeePassXC; an https repository on another
+host next to them.
+
+| case | result |
+|---|---|
+| `box up` | GitHub's host keys from its API into `ssh_known_hosts`; one Podman secret per key; the proxy healthy |
+| init-workspace, the second repository missing | cloned over SSH with its own key |
+| clone and push of both repositories in the sandbox | work, each with its key (pushes to a throwaway branch, deleted again) |
+| a repository of the account that is not in `repos.toml` | refused by the proxy, "is not in the box's repos.toml" |
+| `ssh git@github.com id`, `ssh -T git@github.com` | refused: "only git commands" |
+| `ssh -W github.com:443 git@github.com` | "administratively prohibited" |
+| `ls-remote` with `GIT_TRACE_PACKET` | the server answers `version 2` |
+| the proxy restarted | same host key (volume); the sandbox's known_hosts still holds |
+| `box up` again, without a terminal | nothing asked: the host keys come from `ssh_known_hosts` |
+| a new host (gitlab.com) without a terminal | `box up` stops before anything runs: "not confirmed yet" |
+
+- **The port names the host:** one sshd port per git host; `git-route`
+  reads it from `SSH_CONNECTION`.
+- **ssh always tries the `none` method first:** even with
+  `PreferredAuthentications publickey` the sandbox logged in; the network
+  is the only boundary of the login, as intended.
+- Not tested: KeePassXC locked or not running when the proxy starts
+  (the unit retries like the egress proxy's); a second git host.
 

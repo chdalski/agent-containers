@@ -1,0 +1,52 @@
+#!/bin/sh
+# The SSH proxy's ForceCommand: runs as user git for every session, with
+# git's stdin and stdout. git names the repository only in its command
+# (git-upload-pack 'owner/repo.git'), after the login; so this, not a
+# tunnel, picks the key. It allows git's three commands, a path of the
+# box's repos.toml on the host the port stands for, and runs the command at
+# that host with the repository's key. The sandbox never sees a key.
+#
+#   /etc/ssh-proxy/hosts        <port> <host>
+#   /etc/ssh-proxy/repos        <host> <path without .git> <key number>
+#   /etc/ssh-proxy/known_hosts  the git hosts' keys, confirmed at box up
+set -u
+ROUTES=/etc/ssh-proxy
+
+refuse() {
+  echo "ssh-proxy: $1" >&2
+  exit 1
+}
+
+cmd="${SSH_ORIGINAL_COMMAND:-}"
+verb="${cmd%% *}"
+path="${cmd#"$verb"}"
+path="${path# }"
+case "$verb" in
+  git-upload-pack|git-receive-pack|git-upload-archive) ;;
+  *) refuse "only git commands (git-upload-pack, git-receive-pack, git-upload-archive)" ;;
+esac
+path="${path#\'}"; path="${path%\'}"; path="${path#/}"; path="${path%.git}"
+case "$path" in
+  *..*|*//*|*[!A-Za-z0-9._/-]*|/*|*/|"") refuse "bad path: $path" ;;
+  */*) ;;
+  *) refuse "bad path: $path" ;;
+esac
+
+# SSH_CONNECTION: client address, client port, own address, own port.
+# shellcheck disable=SC2086 # four words wanted
+set -- ${SSH_CONNECTION:-}
+port="${4:-}"
+host="$(awk -v p="$port" '$1 == p { print $2; exit }' "$ROUTES/hosts")"
+[ -n "$host" ] || refuse "no git host on port $port"
+key="$(awk -v h="$host" -v p="$path" '$1 == h && $2 == p { print $3; exit }' "$ROUTES/repos")"
+[ -n "$key" ] || refuse "$host:$path is not in the box's repos.toml"
+
+# GIT_PROTOCOL comes from the client (AcceptEnv); pass only what git sends.
+protocol="${GIT_PROTOCOL:-}"
+case "$protocol" in *[!A-Za-z0-9=:._-]*) protocol="" ;; esac
+
+exec ssh -i "/keys/$key" -o IdentitiesOnly=yes -o IdentityAgent=none \
+  -o BatchMode=yes -o StrictHostKeyChecking=yes \
+  -o UserKnownHostsFile="$ROUTES/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+  ${protocol:+-o "SetEnv=GIT_PROTOCOL=$protocol"} \
+  "git@$host" "$verb '$path.git'"

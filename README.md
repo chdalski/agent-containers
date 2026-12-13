@@ -46,8 +46,9 @@ What exactly is protected and what stays open is in
   boxes share one port and one firewall rule.
 - **Gateway per box:** the sandbox reaches the internet, but not your LAN
   or the host.
-- **Tokens outside the sandbox:** with an egress proxy, git, `gh` and
-  `glab` work in the box while GitHub and GitLab tokens stay in a sidecar.
+- **Tokens and keys outside the sandbox:** with an egress proxy, git,
+  `gh` and `glab` work in the box while GitHub and GitLab tokens stay in a
+  sidecar; with an SSH proxy, git over SSH while the keys stay in one.
 - **Workspace on the host:** the repositories of `repos.toml`, cloned in
   the box, live in a host directory, mounted with `keep-id`. It is in your backup and safe from
   `podman volume prune`.

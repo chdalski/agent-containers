@@ -262,8 +262,13 @@ class Egress:
         (self.dir / "Caddyfile").write_text(self.caddyfile())
         (self.dir / "environment").write_text(self.environment())
         for t in self.tokens():
-            self._check_token(t)
-            self._create_secret(t)
+            check_secret(
+                self.box_name,
+                t.attributes,
+                f"{t.label} token '{t.secret}'",
+                ", ".join(t.paths) or "the API",
+            )
+            create_secret(self.box_name, t.podman, t.attributes)
 
     def write_ca(self) -> None:
         """A CA valid only for the hosters' names (name constraints), made
@@ -299,56 +304,62 @@ class Egress:
         (self.ca / "root.crt").chmod(0o644)
         recorded.write_text("\n".join(names) + "\n")
 
-    def _check_token(self, t: Token) -> None:
-        """The token must be in the Secret Service, or the proxy never
-        starts. A locked one asks to unlock here."""
-        found = subprocess.run(
-            ["secret-tool", "lookup", *t.attributes],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        ).stdout
-        if not found.strip():
-            what = ", ".join(t.paths) or "the API"
-            raise Fail(
-                f"no {t.label} token '{t.secret}' for box {self.box_name} in the "
-                f"Secret Service; store one for {what} with: "
-                f"secret-tool store --label='agent-containers {t.secret} {t.attributes[5]}' "
-                + " ".join(t.attributes),
-                2,
-            )
 
-    def _create_secret(self, t: Token) -> None:
-        """The Podman secret: a reference to the Secret Service entry,
-        through the shell driver. Made again if it points to another
-        driver (a moved repository) or entry (secret changed)."""
-        install_driver()
-        lookup = f"{DRIVER} lookup"
-        secret_id, _, shown = run(
-            ["podman", "secret", "inspect", t.podman,
-             "--format", "{{.ID}}|{{.Spec.Driver.Options.lookup}}"],
-            env=host_env(), capture=True, check=False,
-        ).strip().partition("|")  # fmt: skip
-        if shown == lookup and stored_attributes(secret_id) == t.attributes:
-            return
-        if shown and not succeeds(["podman", "secret", "rm", t.podman], env=host_env()):
-            old = shown.removesuffix(" lookup")
-            raise Fail(
-                f"the Podman secret {t.podman} uses the driver {old}, which is "
-                f"gone; Podman needs it to delete the secret: ln -s {DRIVER} {old} "
-                f"&& podman secret rm {t.podman} && rm {old}"
-            )
-        options = ",".join(
-            f"{op}={DRIVER} {op}" for op in ("list", "lookup", "store", "delete")
+def check_secret(box_name: str, attributes: list, what: str, use: str,
+                 source: str = "") -> None:  # fmt: skip
+    """The entry must be in the Secret Service, or its sidecar never
+    starts. A locked one asks to unlock here. source: how secret-tool gets
+    the value (empty: it asks)."""
+    found = subprocess.run(
+        ["secret-tool", "lookup", *attributes],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    ).stdout
+    if not found.strip():
+        raise Fail(
+            f"no {what} for box {box_name} in the Secret Service; store one for "
+            f"{use} with: secret-tool store --label='agent-containers "
+            f"{attributes[3]} {' '.join(attributes[5:])}' "
+            + " ".join(attributes)
+            + (f" {source}" if source else ""),
+            2,
         )
-        subprocess.run(
-            ["podman", "secret", "create", "--driver", "shell",
-             "--driver-opts", options, "--label", f"{LABEL}={self.box_name}",
-             t.podman, "-"],
-            input=" ".join(t.attributes).encode(),
-            env=host_env(), stdout=subprocess.DEVNULL, check=True,
-        )  # fmt: skip
-        info(f"Created the Podman secret {t.podman} (a reference, no value)")
+
+
+def create_secret(box_name: str, name: str, attributes: list) -> None:
+    """The Podman secret: a reference to the Secret Service entry, through
+    the shell driver. Made again if it points to another driver (a moved
+    repository) or entry (secret changed)."""
+    install_driver()
+    lookup = f"{DRIVER} lookup"
+    # A missing secret is the usual case here, not an error to show.
+    secret_id, _, shown = subprocess.run(
+        ["podman", "secret", "inspect", name,
+         "--format", "{{.ID}}|{{.Spec.Driver.Options.lookup}}"],
+        env=host_env(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        text=True, check=False,
+    ).stdout.strip().partition("|")  # fmt: skip
+    if shown == lookup and stored_attributes(secret_id) == attributes:
+        return
+    if shown and not succeeds(["podman", "secret", "rm", name], env=host_env()):
+        old = shown.removesuffix(" lookup")
+        raise Fail(
+            f"the Podman secret {name} uses the driver {old}, which is "
+            f"gone; Podman needs it to delete the secret: ln -s {DRIVER} {old} "
+            f"&& podman secret rm {name} && rm {old}"
+        )
+    options = ",".join(
+        f"{op}={DRIVER} {op}" for op in ("list", "lookup", "store", "delete")
+    )
+    subprocess.run(
+        ["podman", "secret", "create", "--driver", "shell",
+         "--driver-opts", options, "--label", f"{LABEL}={box_name}",
+         name, "-"],
+        input=" ".join(attributes).encode(),
+        env=host_env(), stdout=subprocess.DEVNULL, check=True,
+    )  # fmt: skip
+    info(f"Created the Podman secret {name} (a reference, no value)")
 
 
 def box_secrets(box_name: str) -> list:
@@ -372,11 +383,10 @@ def box_secrets(box_name: str) -> list:
     return found
 
 
-def remove_unused_secrets(box_name: str, egress: "Egress | None") -> None:
+def remove_unused_secrets(box_name: str, used: set) -> None:
     """Deletes the box's Podman secrets its repos.toml no longer needs (all
-    of them without a proxy). Run after the units are replaced: the
-    proxy's old unit still refers to them."""
-    used = {t.podman for t in egress.tokens()} if egress else set()
+    of them with an empty set). Run after the units are replaced: the
+    proxies' old units still refer to them."""
     for name in box_secrets(box_name):
         if name in used:
             continue
