@@ -49,13 +49,14 @@ What exactly is protected and what stays open is in
 - **Tokens and keys outside the sandbox:** with an egress proxy, git,
   `gh` and `glab` work in the box while GitHub and GitLab tokens stay in a
   sidecar; with an SSH proxy, git over SSH while the keys stay in one.
-- **Workspace on the host:** the repositories of `repos.toml`, cloned in
-  the box, live in a host directory, mounted with `keep-id`. It is in your backup and safe from
-  `podman volume prune`.
+- **Repositories in the box:** the repositories of `repos.toml` are cloned
+  in the box into a volume at `/workspace/repos`; no tool on the host
+  reads the agent's files by accident. Files go in and out with `box
+  file`.
 - **Platform and boxes:** this repository holds the platform and box
   templates. A box is a directory outside it with its own sandbox image
   (`sandbox/Dockerfile`, `FROM agent-containers-base:ubuntu-26.04`),
-  settings, sidecars and workspace. The platform is used, not copied: a
+  settings and sidecars. The platform is used, not copied: a
   `git pull` reaches every box at its next `box up`.
 
 ## Requirements

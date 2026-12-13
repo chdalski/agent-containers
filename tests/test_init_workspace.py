@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from cli import quadlet
-from cli.commands.box import _egress
+from cli.commands.box import _box, _egress
 from cli.commands.box._box import Box
 
 UNIT = "agent-containers-demo-init-workspace.container"
@@ -53,7 +53,7 @@ def test_it_runs_like_the_sandbox_and_trusts_the_ca_for_git_only(make_box):
     assert "User=1000\n" in unit
     assert "Network=agent-containers-demo-outbound.network\n" in unit
     assert "Network=agent-containers-demo-services.network\n" in unit
-    assert "/workspace:/home/box-user/workspace\n" in unit
+    assert "Volume=agent-containers-demo-repos:/workspace/repos\n" in unit
     assert "/run/repos:/etc/agent-containers/repos:ro\n" in unit
     assert f"root.crt:{_egress.INIT_CA}:ro\n" in unit
     assert f"Environment=GIT_SSL_CAINFO={_egress.INIT_CA}\n" in unit
@@ -100,7 +100,9 @@ def workspace(tmp_path):
     listing = tmp_path / "repos"
     script = tmp_path / "workspace-init"
     script.write_text(
-        SCRIPT.read_text().replace("/etc/agent-containers/repos", str(listing))
+        SCRIPT.read_text()
+        .replace("/etc/agent-containers/repos", str(listing))
+        .replace("WORKSPACE=/workspace/repos", f"WORKSPACE={home / 'workspace'}")
     )
 
     def clone(name, origin):
@@ -136,7 +138,7 @@ def test_a_changed_origin_is_set_back_with_a_warning(workspace):
         == "git@github.com:o/r.git"
     )
     assert (
-        "workspace-init: warning: changed the origin of ~/workspace/r from "
+        f"workspace-init: warning: changed the origin of {path} from "
         "https://github.com/o/r.git to git@github.com:o/r.git (repos.toml)"
     ) in out
 
@@ -180,6 +182,21 @@ def test_no_origin_or_no_repository_is_left_alone(workspace, tmp_path):
          "plain direct https://example.org/o/plain.git"]
     )  # fmt: skip
     assert code == 0
-    assert "~/workspace/bare has no remote origin; left as it is" in out
-    assert "~/workspace/plain is no git repository; left as it is" in out
+    workspace = tmp_path / "home" / "workspace"
+    assert f"{workspace}/bare has no remote origin; left as it is" in out
+    assert f"{workspace}/plain is no git repository; left as it is" in out
     assert not (tmp_path / "home" / "workspace" / "plain" / ".git").exists()
+
+
+def test_the_repositories_are_a_volume_that_box_remove_keeps(make_box):
+    box = Box(str(make_box(repos=REPOS)))
+    units = box.units(False)
+    for name in (SANDBOX, UNIT):
+        assert "Volume=agent-containers-demo-repos:/workspace/repos\n" in units[name]
+        assert "/workspace:" not in units[name].replace("-repos:/workspace", "")
+    assert _box.repos_volume(box) == "agent-containers-demo-repos"
+    # Deleted only on request (box remove --repos), like the host key.
+    assert _box.volumes(box) == [
+        "agent-containers-demo-home",
+        "agent-containers-demo-ssh-proxy-hostkeys",  # REPOS has an SSH URL
+    ]

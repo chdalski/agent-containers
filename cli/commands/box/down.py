@@ -10,4 +10,4 @@ from ._box import (
 def down(args) -> None:
     box = Box(args.box_dir)
     stop(box)
-    info(f"Box {box.name} stopped; its units are removed (volumes and workspace stay).")
+    info(f"Box {box.name} stopped; its units are removed (volumes stay).")

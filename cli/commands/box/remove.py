@@ -13,8 +13,10 @@ from ...common import (
     succeeds,
 )
 from ._box import (
+    REPOS,
     Box,
     hostkey_volume,
+    repos_volume,
     stop,
     volumes,
 )
@@ -25,6 +27,8 @@ def remove(args) -> None:
     box = Box(args.box_dir)
     # All questions first, so nothing is half done when one is declined.
     delete_key = args.hostkey
+    delete_repos = args.repos
+    repos = repos_volume(box)
     if not args.yes:
         if not interactive():
             raise Fail("box remove deletes data; run it in a terminal or pass --yes", 2)
@@ -40,11 +44,20 @@ def remove(args) -> None:
             delete_key = confirm(
                 "Also delete its SSH host key? Clients will see a new fingerprint."
             )
+        # The repositories may hold work that was never pushed; the host
+        # does not run git there to find out.
+        if not delete_repos:
+            delete_repos = confirm(
+                f"Also delete its repositories (the volume {repos} at {REPOS})? "
+                "Work that was never pushed is lost."
+            )
     stop(box)
     for volume in volumes(box):
         succeeds(["podman", "volume", "rm", volume], env=host_env())
     if delete_key:
         succeeds(["podman", "volume", "rm", hostkey_volume(box)], env=host_env())
+    if delete_repos:
+        succeeds(["podman", "volume", "rm", repos], env=host_env())
     succeeds(["podman", "rmi", box.image], env=host_env())
     # The egress proxy's Podman secrets are only references; the tokens stay
     # in the Secret Service, and run/ with the proxy's CA goes below.
@@ -52,13 +65,17 @@ def remove(args) -> None:
     shutil.rmtree(box.run, ignore_errors=True)
     ok(
         f"box {box.name} removed: units, containers, home and sidecar volumes, "
-        "image, run/" + ("; host key deleted" if delete_key else "; host key kept")
+        "image, run/"
+        + ("; host key deleted" if delete_key else "; host key kept")
+        + ("; repositories deleted" if delete_repos else "; repositories kept")
     )
-    # The directory holds the coding agent's clone, which may have work that
-    # was never pushed; the host does not run git there to find out.
+    if not delete_repos:
+        info(
+            f"The repositories stay in the volume {repos}: a new box named "
+            f"{box.name} takes them over; to delete them: podman volume rm {repos}"
+        )
     if interactive() and confirm(
-        f"Also delete {box.dir} (box.toml, gitconfig, sandbox/, sidecars/, "
-        "workspace/ with the coding agent's clone)?"
+        f"Also delete {box.dir} (box.toml, repos.toml, gitconfig, sandbox/, sidecars/)?"
     ):
         try:
             shutil.rmtree(box.dir)

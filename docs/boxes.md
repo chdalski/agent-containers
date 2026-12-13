@@ -28,8 +28,8 @@ From the platform, whatever the template:
   and sidecars, no internet), with SSH repositories `git-ssh` (sandbox,
   init-workspace, SSH proxy, no internet), and the shared `ssh-access` to
   the jump host.
-- **Volumes** for the home and for the SSH host key; the workspace as a
-  directory of the box on the host.
+- **Volumes** for the home, the repositories (`/workspace/repos`) and
+  the SSH host key.
 - **Health check:** systemd restarts a sandbox whose sshd stops listening
   or whose logins hang ([details](architecture.md#units)).
 - **Base image** `agent-containers-base:<distribution>-<version>`:
@@ -37,7 +37,8 @@ From the platform, whatever the template:
     `jq`;
   - GitHub's SSH host keys in `/etc/ssh/ssh_known_hosts`, fetched at
     build time, so a clone over SSH needs no fingerprint prompt;
-  - `box-user` with bash and `~/workspace`; no `sudo`, so `box-user`
+  - `box-user` with bash; `/workspace` (root's) with `/workspace/repos`
+    (the box user's) for the repos volume; no `sudo`, so `box-user`
     cannot become root;
   - the ssh-agent link `~/.ssh/agent.sock`, which survives reconnects
     ([how](architecture.md#forwarded-ssh-agent));

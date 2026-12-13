@@ -17,7 +17,9 @@ def check_leftovers(report: Report, boxes: list, others: list) -> None:
     # like the bases.
     known_images = {jump_host.IMAGE, _gateway.IMAGE, _ssh_proxy.IMAGE}
     for box in boxes:
-        known_volumes.update(_box.volumes(box) + [_box.hostkey_volume(box)])
+        known_volumes.update(
+            _box.volumes(box) + [_box.hostkey_volume(box), _box.repos_volume(box)]
+        )
         known_images.add(box.image)
     prefixes = tuple(f"{quadlet.PREFIX}{name}-" for name in others)
     volumes = [

@@ -53,7 +53,7 @@ def check_box(report: Report, name: str, directory, published: str, quick: bool)
     problems = []
     if _box.sandbox_runtime(box) != str(box.runtime):
         problems.append("not on gVisor")
-    if _box.workspace_owner(box) != "1000":
+    if _box.keep_id_owner(box) != "1000":
         problems.append("keep-id not in effect")
     gateway = _box.gateway_problem(box)
     if gateway:

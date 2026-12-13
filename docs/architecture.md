@@ -136,7 +136,7 @@ Runs on the host as you, with your git and your ssh-agent:
 13. Reports the autostart state.
 
 `box down` stops the services and removes the units and the box's
-networks. Volumes, workspace, `run/` and the Podman secrets stay; `box up`
+networks. Volumes, `run/` and the Podman secrets stay; `box up`
 brings the box back as it was.
 
 ## Login on the host (autostart)
@@ -189,7 +189,7 @@ sidecars.
 ## Cloning the repositories
 
 init-workspace clones each repository of `repos.toml` whose directory in
-`workspace/` is missing, before every start of the sandbox, as `box-user`
+`/workspace/repos` (the repos volume) is missing, before every start of the sandbox, as `box-user`
 under gVisor (`platform/base/common/workspace-init`). `box up` writes the
 list into `run/repos`, one line `<name> <way> <url>` per repository:
 
@@ -214,29 +214,39 @@ rewrites between HTTPS and SSH otherwise: each remote takes the way of
 its scheme. A failure is
 reported, the other repositories still run, and the unit ends as failed;
 the sandbox starts anyway and `box up` warns. Nothing missing: it ends at
-once (0.3 s measured). The host never runs git in the workspace: the
+once (0.3 s measured). The host never runs git on the repositories: the
 coding agent can write `.git/config` and hooks there.
 
 ## Workspace, home and volumes
 
-The repositories live on the host in `<box>/workspace/<name>`,
-bind-mounted to `~/workspace` inside the home volume. It is in the host's
-backup, can be read and edited on the host, and is safe from `podman
-volume prune`.
+The repositories live in the repos volume, at `/workspace/repos/<name>`,
+outside the home. `/workspace` itself belongs to root (755): a write
+outside its mounts fails instead of vanishing with the container, and it
+leaves room for other mounts later. The base image has `/workspace/repos`
+owned by `box-user`, which a new volume copies on its first mount,
+whoever mounts it ([findings](findings.md#the-repositories-in-a-volume-at-workspacerepos)).
+There is no `WORKDIR`: a login starts in the home. Files go in and out
+with `box file` over SSH ([usage](usage.md#exchange-files)).
 
 The container runs with `keep-id:uid=1000,gid=1000`: the host user,
-whatever its own uid, is uid 1000 (`box-user`) inside. Files `box-user`
-creates belong to you on the host; files root creates belong to a subuid.
-`podman inspect` shows `UsernsMode=private` even so; `box up` checks the
-effect instead.
+whatever its own uid, is uid 1000 (`box-user`) inside. The files of the
+box directory mounted into it belong to `box-user`; what `box-user`
+writes into a volume belongs to you on the host (under
+`~/.local/share/containers/storage/volumes/`), what root writes to a
+subuid. `podman inspect` shows `UsernsMode=private` even so; `box up`
+checks the effect instead: `run/authorized_keys` must belong to uid 1000
+inside.
 
 | Volume | Content |
 |---|---|
 | `agent-containers-<box>-home` | `/home/box-user`: Orca's server and worktrees, dotfiles, logins, tools from mise and rustup |
+| `agent-containers-<box>-repos` | `/workspace/repos`: the repositories of `repos.toml`, cloned by init-workspace, and what the coding agent does in them |
 | `agent-containers-<box>-hostkeys` | sshd's host key and the sandbox's machine id (written to `/etc/machine-id` at every start, so it outlives image builds), created by the entrypoint once |
 
-Volumes survive `down` and every restart; `box remove` deletes the home
-and asks about the host key.
+Volumes survive `down` and every restart, not `podman volume prune` while
+the box is not running. `box remove` deletes the home and asks about the
+host key and the repositories (default: keep); a new box of the same name
+takes kept ones over.
 
 `<box>/gitconfig` is mounted read-only as `/etc/gitconfig`. A `git config
 --global` in the sandbox writes `~/.gitconfig` in the home volume and wins
@@ -396,7 +406,7 @@ against `ssh_known_hosts`.
 | Podman secret | host, Podman | refers to the entry through the driver | `service … box … key …` | the value: nothing on disk |
 | egress-proxy | container, crun | adds a token per path, TLS with its own CA | the tokens in its environment, the CA key | your SSH key |
 | ssh-proxy | container, crun | runs git's commands at the git host with a key per path | the keys as files, its host key | your SSH key, tokens |
-| sandbox | container, gVisor | sshd, coding agent, Orca's server, the clone | home, workspace, the CA's certificate | token, CA key, the SSH proxy's keys, a container API; your SSH key unless forwarded |
+| sandbox | container, gVisor | sshd, coding agent, Orca's server, the clones | home, repos volume, the CA's certificate | token, CA key, the SSH proxy's keys, a container API; your SSH key unless forwarded |
 | init-home | container, gVisor | prepares the home, then exits | nothing | token |
 | init-workspace | container, gVisor | clones missing repositories, then exits | nothing | token, CA key, SSH keys |
 | gateway | container, crun | forwards, masquerades, drops private ranges | its rules | token, the content of TLS connections |

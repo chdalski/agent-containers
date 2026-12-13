@@ -2,8 +2,8 @@
 # box up, from a former box); edit as needed. Changes take effect on the
 # next `agent-containers box up`.
 #
-# Each [[repos]] entry is cloned in the box into workspace/<name> (mounted
-# as ~/workspace/<name>) before the sandbox starts, if that directory is
+# Each [[repos]] entry is cloned in the box into /workspace/repos/<name>
+# (the box's repos volume) before the sandbox starts, if that directory is
 # missing; the coding agent owns the clone from then on. Only its remote
 # origin follows the URL here: at each start it is set back if it differs
 # (a fork needs another remote). The URL's scheme picks the way:

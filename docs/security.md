@@ -47,7 +47,7 @@ changes routes and firewall rules.
 
 **Leaves open:**
 
-- What is mounted: the workspace (read-write, your files on the host),
+- What is mounted: the home and repos volumes (read-write),
   `run/authorized_keys` and `gitconfig` (read-only), the egress proxy's CA
   certificate and environment (read-only).
 - SELinux labels are off for the two gVisor containers
@@ -156,7 +156,7 @@ files they do not need.
   follow_symlinks`); with `no_contain_symlinks` a write through a link
   overwrote a host file ([findings](findings.md#files-over-ssh-through-the-jump-host)).
   Git on the host in a mounted repository runs the agent's
-  `core.fsmonitor` and hooks, as in the workspace.
+  `core.fsmonitor` and hooks.
 - **Forwarding in the sandbox:** its sshd allows agent and TCP forwarding,
   so `ForwardAgent yes` and port forwards work if the client asks for
   them.
@@ -254,23 +254,23 @@ start. The sandbox has no access to the host's D-Bus.
 Secret Service entries without a prompt while the database is unlocked
 (tested with KeePassXC). The host user is trusted.
 
-## Workspace and box directory
+## Repositories and box directory
 
-- The host never runs git in `<box>/workspace/`: init-workspace clones
-  in the box, under gVisor. The coding agent can write `.git/config`
-  (e.g. `core.fsmonitor`) and hooks there, which git on the host would
-  run as you. If you must, use
-  `git -c core.fsmonitor= -c core.hooksPath=/dev/null`.
+- The repositories live in a volume, not in a host directory: no tool on
+  the host reads them by accident (`.envrc` for direnv, `mise.toml`,
+  editor tasks, build scripts, git's `core.fsmonitor` and hooks, which
+  the coding agent can write). Files reach the host only through `box
+  file get`, as files you chose.
+- The host never runs git on them: init-workspace clones in the box,
+  under gVisor, and sets `origin` there.
+- **Leaves open:** the volume is not in a backup of your home unless that
+  backup includes Podman's storage, and `podman volume prune` deletes it
+  while the box is not running. Push what matters; `podman volume export`
+  writes the volume into a tar file.
 - Box directories live outside this repository and the project's
   repository: their files decide what runs on the host and what is
   mounted, so neither the coding agent nor a change to a project may
   reach them.
-- What root in the sandbox creates in the workspace belongs to a subuid,
-  not to you.
-- Files the agent writes into the workspace can run code on the host when
-  a host tool reads them: `.envrc` (direnv), `mise.toml`, editor tasks
-  and settings, build scripts. Open the workspace on the host only with
-  tools that do not run project files, or check them first.
 
 ## Clients
 
@@ -323,7 +323,7 @@ is limited by the mechanisms above, not by asking you.
 
 **Leaves open:** auto mode's classifier would be one more check against
 instructions planted in what the agent reads. Without it, nothing in the
-box stops such an instruction from uploading the workspace or, with
+box stops such an instruction from uploading the repositories or, with
 `api = true`, using the token within its scope (e.g. closing issues,
 pushing branches). Keep tokens narrow; for a box where that matters, set
 `"defaultMode": "auto"` in its `~/.claude/settings.json`.

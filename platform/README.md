@@ -19,8 +19,8 @@ Dockerfile may add anything, but must not undo them:
 - `ssh-agent-relink`, `/etc/ssh/sshrc`, `/etc/profile.d/ssh-agent-sock.sh` and
   its fish version in `/etc/fish/conf.d/`: a forwarded ssh-agent that
   survives reconnects
-- `/home/box-user/workspace`, owned by the box user, for the bind-mounted
-  clone
+- `/workspace`, owned by root (755), and `/workspace/repos`, owned by the
+  box user: the repos volume is mounted there
 - `/usr/local/bin/agent-containers-home-init` and the folders
   `/etc/agent-containers/home-defaults/` and `/etc/agent-containers/home-setup.d/`:
   init-home prepares the home from them (see `common/home-init`)

@@ -5,11 +5,12 @@ with rootless Podman and systemd (Quadlet).
                        create a box from templates/box/ (default: minimal), asking
                        for its settings
   box templates        list the templates
-  box up [BOX_DIR]     clone, build, start, test the SSH login
-  box down [BOX_DIR]   stop and remove its units (volumes and workspace stay)
-  box remove [BOX_DIR] [--yes] [--hostkey]
+  box up [BOX_DIR]     build, start (init-workspace clones), test the SSH login
+  box down [BOX_DIR]   stop and remove its units (volumes stay)
+  box remove [BOX_DIR] [--yes] [--hostkey] [--repos]
                        down, then delete its home, volumes, image and run/;
-                       asks about the host key (default: keep) and the directory
+                       asks about the host key and the repositories (default:
+                       keep) and the directory
   box autostart on|off [BOX_DIR]
                        start the box at login or not
   box status [BOX_DIR] the state of one box: units, init-home, image, autostart
@@ -24,11 +25,11 @@ this repository:
   sandbox/     the sandbox image: Dockerfile (FROM agent-containers-base:
                <distro>-<version> + project tools), home-defaults/,
                home-setup.d/
-  box.toml     name, hostname, repo, sidecars, autostart
+  box.toml     name, hostname, sidecars, autostart
                (see templates/box/common/box.toml.example)
+  repos.toml   the repositories, cloned into the volume at /workspace/repos
   gitconfig    the coding agent's Git identity, mounted as /etc/gitconfig
   sidecars/    one folder per sidecar with <name>.container, chosen by sidecars
-  workspace/   the coding agent's clone (created here)
   run/         generated files (created here)
 The box name is name in box.toml (default: the directory's name), unique
 per host. Units, containers, images, volumes and networks are named
@@ -36,10 +37,10 @@ agent-containers-<box>-..., so boxes do not collide.
 
 Each box is a set of Quadlet units in
 ~/.config/containers/systemd/agent-containers/<box>/, rendered from
-platform/box/: the sandbox (sandbox.container), its init container
-(init-home.container), its networks, and its sidecars. The sandbox and the
-init container get gVisor through --runtime; the sidecars run with the
-normal runtime (crun).
+platform/box/: the sandbox (sandbox.container), its init containers
+(init-home.container, init-workspace.container), its networks, and its
+sidecars. The sandbox and the init containers get gVisor through
+--runtime; the sidecars run with the normal runtime (crun).
 """
 
 from . import autostart, down, file, new, remove, status, templates, up
@@ -67,7 +68,7 @@ def register(commands) -> None:
     )
     for name, func, text in (
         ("up", up.up, "clone, build, start, test the SSH login"),
-        ("down", down.down, "stop and remove its units (volumes and workspace stay)"),
+        ("down", down.down, "stop and remove its units (volumes stay)"),
     ):
         p = actions.add_parser(name, help=text)
         p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
@@ -79,12 +80,17 @@ def register(commands) -> None:
     p.add_argument(
         "--yes",
         action="store_true",
-        help="do not ask (the host key and the directory stay)",
+        help="do not ask (the host key, the repositories and the directory stay)",
     )
     p.add_argument(
         "--hostkey",
         action="store_true",
         help="also delete the SSH host key (clients see a new fingerprint)",
+    )
+    p.add_argument(
+        "--repos",
+        action="store_true",
+        help="also delete the repositories (work never pushed is lost)",
     )
     p.set_defaults(func=remove.remove)
     p = actions.add_parser("status", help="the state of one box (read-only)")

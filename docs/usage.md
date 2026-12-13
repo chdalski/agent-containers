@@ -84,10 +84,11 @@ box is its `hostname` from `box.toml`. Then `ssh myproject`.
 
 ```sh
 agent-containers box file put report.pdf inbox/ ~/boxes/myproject
-agent-containers box file get workspace/myproject/out ./out ~/boxes/myproject
+agent-containers box file get /workspace/repos/myproject/out ./out ~/boxes/myproject
 ```
 
-Paths in the box are relative to its home. The box must run; `box file`
+Paths in the box are relative to its home; the repositories are in
+`/workspace/repos/<name>`, a volume, not on the host. The box must run; `box file`
 goes through the jump host on this host. From another machine, or with a
 file manager, use the alias from `~/.ssh/config`: `scp`, `sftp` and SFTP
 clients work as they are (`scp myproject:notes.md .`). Links in the box
@@ -424,22 +425,22 @@ containers that still run a previous image. It takes some minutes per box.
   run --security-opt label=disable …`.
 - **Never `podman volume prune`** (or `podman system prune --volumes`):
   whenever a box is not running, no container uses its volumes, and prune
-  deletes its home (Orca's server and worktrees) and its host key. Remove
-  volumes by name.
+  deletes its repositories, its home (Orca's server and worktrees) and its
+  host key. Remove volumes by name; to keep a copy of the repositories,
+  `podman volume export agent-containers-<box>-repos -o repos.tar`.
 
 ## Remove
 
 ```sh
 agent-containers box down          # stop; everything stays
-agent-containers box remove        # delete home, image, run/; asks about host key and directory
+agent-containers box remove        # delete home, image, run/; asks about host key, repositories, directory
 agent-containers jump remove       # the jump host; asks about its host key
 ```
 
-A box removed with its host key kept comes back with `box up` with a
-fresh home and the same fingerprint. The box directory holds
-`workspace/`, which may have work that was never pushed: `box remove`
-deletes it only when you confirm in a terminal. Files root created in the
-container belong to a subuid; remove what is left with `podman unshare
-rm -rf <box>`. Tokens stay in the Secret Service.
+A box removed with its host key and repositories kept comes back with
+`box up` with a fresh home, the same fingerprint and its repositories as
+they were, work that was never pushed included. `box remove --repos`, or
+yes to its question, deletes them. Tokens and SSH keys stay in the Secret
+Service.
 
 Next: [architecture.md](architecture.md), how the parts work inside.

@@ -52,8 +52,7 @@ rendering mistake otherwise shows only in a real box. `up`, `down`,
 `./agent-containers box up <box>` and reading its `OK:`/`ERROR:` lines. A
 throwaway box comes from `./agent-containers box new` (defaults without a
 terminal); remove it with `./agent-containers box remove --yes <box>` and
-`rm -rf <box>` (or `podman unshare rm -rf <box>` if root wrote in its
-workspace).
+`rm -rf <box>`; `--hostkey --repos` deletes its other volumes too.
 
 `experiments/` tests the substrate (gVisor, Podman, networking), not this
 code; the results are the evidence in `docs/findings.md`. Run them again
@@ -172,8 +171,11 @@ message. Chat replies may use the user's language.
   effect, not the field.
 - An unknown `${…}` in a unit template stays as written; a misspelt
   placeholder passes silently into the unit.
-- The host never runs git in `<box>/workspace/`; init-workspace clones in
-  the box. The coding agent can write `.git/config` and hooks there.
+- The repositories live in the repos volume (`/workspace/repos`), not on
+  the host; init-workspace clones them in the box and sets `origin` there.
+  The coding agent can write `.git/config` and hooks: never run git on
+  them from the host.
 - Never `podman volume prune`, not even to clean up after a test: a box that
-  is not running has no container, so prune deletes its home and host key.
+  is not running has no container, so prune deletes its repositories, home
+  and host key.
   Remove volumes by name.

@@ -1,6 +1,7 @@
 """box.toml: the box name apart from its directory, checked settings, a
 former box's .env, box new, and one name per host."""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -191,3 +192,14 @@ def test_box_new_refuses_a_proposed_hostname_that_is_too_long(tmp_path):
     with pytest.raises(Fail, match="at most 63"):
         new.new(SimpleNamespace(box_dir=str(tmp_path / "longbox"), template="minimal"))
     assert not (tmp_path / "longbox").exists()
+
+
+def test_discover_reads_units_from_before_the_repos_volume(units, tmp_path):
+    # Older sandbox units named the box directory only in the workspace's
+    # bind mount.
+    unit_dir = tmp_path / "units" / "old"
+    unit_dir.mkdir(parents=True)
+    (unit_dir / "agent-containers-old-sandbox.container").write_text(
+        "[Container]\nVolume=/boxes/old/workspace:/home/box-user/workspace\n"
+    )
+    assert discover() == {"old": Path("/boxes/old")}

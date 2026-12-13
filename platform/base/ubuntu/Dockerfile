@@ -38,12 +38,15 @@ RUN curl -fsSL https://api.github.com/meta \
 
 # The box user, uid 1000, the same on every base. Ubuntu images since 23.04
 # ship the user ubuntu with that uid; remove it to free the uid.
-# ~/workspace exists in the image with the box user as owner: a named volume
-# mounted there instead of the bind mount copies that owner on its first
-# mount (docs/findings.md, "A mount inside the home volume").
+# /workspace belongs to root, so a write outside its mounts fails instead of
+# vanishing with the container; /workspace/repos, where the box's repos
+# volume is mounted, belongs to the box user, which a new volume copies on
+# its first mount, whoever mounts it (docs/findings.md, "The repositories
+# in a volume at /workspace/repos").
 RUN (userdel -r ubuntu 2>/dev/null || true) \
     && useradd -m -u 1000 -U -s /bin/bash box-user \
-    && install -d -o box-user -g box-user /home/box-user/workspace
+    && install -d -o root -g root -m 755 /workspace \
+    && install -d -o box-user -g box-user /workspace/repos
 
 COPY common/sshd/sshd.conf /etc/ssh/sshd_config.d/agent-containers.conf
 COPY common/sshd/entrypoint.sh /usr/local/bin/entrypoint.sh

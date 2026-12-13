@@ -86,9 +86,10 @@ consists of several containers:
 
 Two places hold the box's data:
 
-- **Workspace:** the project's clones, a folder in the box directory on the
-  host, mounted into the sandbox. It is yours: in your backup, readable on
-  the host.
+- **Workspace:** the project's clones, in a Podman volume at
+  `/workspace/repos`, cloned by the box itself. Files go in and out with
+  `box file`; push what matters, as the volume is not in a backup of
+  your files.
 - **Home:** `/home/box-user`, a Podman volume: the agent's logins,
   dotfiles, tools it installed, Orca's server. It survives restarts and
   rebuilds.
@@ -103,7 +104,7 @@ not in the workspace, the home or the image is gone after a restart.
 | **Platform** | Everything in this repository a box uses directly: the command line, the base image, the units of sandbox, gateway, proxy and jump host | this repository; a `git pull` reaches every box at its next `box up` |
 | **Base** | The image every sandbox starts `FROM`: sshd, `box-user`, the entrypoint | the platform |
 | **Template** | The start of a new box (`minimal`, `postgres`, `claude-dev`), copied once by `box new` | after copying: the box |
-| **Box directory** | The box's `Dockerfile` (base plus the project's tools), `box.toml` settings, `repos.toml`, sidecars, optional `gateway.toml`, the workspace | you |
+| **Box directory** | The box's `Dockerfile` (base plus the project's tools), `box.toml` settings, `repos.toml`, sidecars, optional `gateway.toml` | you |
 
 ## A day with a box
 

@@ -2,7 +2,7 @@
 # Clones the box's repositories that are missing and keeps the origin of
 # those that exist as repos.toml says: runs in the box's init container
 # init-workspace (platform/box/init-workspace.container) before every start
-# of the sandbox, as box-user, under gVisor, with the workspace mounted.
+# of the sandbox, as box-user, under gVisor, with the repos volume mounted.
 # box up writes the list, one repository per line:
 #
 #   <name> <way> <url>    way: proxy (https through the egress proxy, which
@@ -20,7 +20,7 @@
 set -u
 
 LIST=/etc/agent-containers/repos
-WORKSPACE="$HOME/workspace"
+WORKSPACE=/workspace/repos
 PROXY=egress-proxy
 failed=0
 
@@ -63,7 +63,7 @@ clone() { # name url
   local tmp="$WORKSPACE/.agent-containers-clone-$1"
   rm -rf "$tmp"
   if git clone --quiet "$2" "$tmp" && mv "$tmp" "$WORKSPACE/$1"; then
-    echo "workspace-init: cloned $2 into ~/workspace/$1"
+    echo "workspace-init: cloned $2 into $WORKSPACE/$1"
     return 0
   fi
   rm -rf "$tmp"
@@ -91,18 +91,18 @@ normalize() { # url
 sync_origin() { # name url
   local dir="$WORKSPACE/$1" current
   if ! git -C "$dir" rev-parse --git-dir >/dev/null 2>&1; then
-    echo "workspace-init: warning: ~/workspace/$1 is no git repository; left as it is"
+    echo "workspace-init: warning: $WORKSPACE/$1 is no git repository; left as it is"
     return 0
   fi
   if ! current="$(git -C "$dir" config --get remote.origin.url)"; then
-    echo "workspace-init: warning: ~/workspace/$1 has no remote origin; left as it is"
+    echo "workspace-init: warning: $WORKSPACE/$1 has no remote origin; left as it is"
     return 0
   fi
   [ "$(normalize "$current")" = "$(normalize "$2")" ] && return 0
   if git -C "$dir" remote set-url origin "$2"; then
-    echo "workspace-init: warning: changed the origin of ~/workspace/$1 from $current to $2 (repos.toml)"
+    echo "workspace-init: warning: changed the origin of $WORKSPACE/$1 from $current to $2 (repos.toml)"
   else
-    echo "workspace-init: could not set the origin of ~/workspace/$1 to $2" >&2
+    echo "workspace-init: could not set the origin of $WORKSPACE/$1 to $2" >&2
     return 1
   fi
 }

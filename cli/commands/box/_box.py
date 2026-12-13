@@ -31,8 +31,11 @@ TEMPLATES = REPO_DIR / "templates" / "box"
 HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?")
 # A hostname is one DNS label: at most 63 characters (RFC 1035).
 HOSTNAME_MAX = 63
-# Where the sandbox mounts the workspace (platform/box/sandbox.container).
-WORKSPACE = f"/home/{BOX_USER}/workspace"
+# Where the sandbox mounts the repos volume (platform/box/sandbox.container).
+REPOS = "/workspace/repos"
+# A file of the box directory mounted into the sandbox: with keep-id it
+# belongs to box-user (uid 1000) inside, without it to root.
+KEEP_ID_PROBE = f"/etc/ssh/authorized_keys/{BOX_USER}"
 IMAGE_LINE = re.compile(r"^Image=(\S+)", re.MULTILINE)
 VOLUME_LINE = re.compile(r"^Volume=([^:\s]+):", re.MULTILINE)
 # FROM [localhost/]agent-containers-base[:<distro>-<version>] in a box's Dockerfile.
@@ -144,10 +147,9 @@ def check_name_free(name: str, directory: Path) -> None:
     means the box moved or was renamed: its units are this box's to
     replace."""
     unit = sandbox_unit_file(name)
-    match = WORKSPACE_VOLUME.search(unit.read_text()) if unit.is_file() else None
-    if match is None or Path(match.group(1)) == directory:
+    other = unit_box_dir(unit)
+    if other is None or other == directory:
         return
-    other = Path(match.group(1))
     if not _settings.exists(other):
         return
     try:
@@ -390,11 +392,17 @@ def write_runtime_wrapper(box: Box) -> None:
 
 
 def prepare_workspace(box: Box) -> None:
-    """The workspace directory and run/repos, the list init-workspace
-    clones from in the box. The host never runs git there: the coding agent
-    can write .git/config and hooks."""
-    (box.dir / "workspace").mkdir(exist_ok=True)
+    """run/repos, the list init-workspace clones from into the repos volume.
+    A workspace/ of a box from before the volume is left alone: it may hold
+    work that was never pushed."""
     (box.run / "repos").write_text(box.repos_list())
+    old = box.dir / "workspace"
+    if old.is_dir() and any(old.iterdir()):
+        warn(
+            f"{old} is no longer used: the repositories live in the volume "
+            f"{repos_volume(box)} at {REPOS}, cloned there by init-workspace. "
+            f"Move what you still need with {PROG} box file put, then delete it"
+        )
 
 
 def bases(box: Box) -> list:
@@ -539,10 +547,11 @@ def sandbox_runtime(box: Box) -> str:
     ).strip()
 
 
-def workspace_owner(box: Box) -> str:
-    """The uid that owns the workspace inside the running sandbox."""
+def keep_id_owner(box: Box) -> str:
+    """The uid that owns a file of the box directory inside the running
+    sandbox: 1000 with keep-id."""
     return run(
-        ["podman", "exec", box.container, "stat", "-c", "%u", WORKSPACE],
+        ["podman", "exec", box.container, "stat", "-c", "%u", KEEP_ID_PROBE],
         env=host_env(),
         capture=True,
         check=False,
@@ -596,13 +605,13 @@ def check_gateway(box: Box) -> None:
 
 def check_keep_id(box: Box) -> None:
     """podman inspect reports UsernsMode "private" even with keep-id; check
-    the effect: the host-owned workspace must belong to uid 1000 inside."""
-    owner = workspace_owner(box)
+    the effect: a file the host user owns must belong to uid 1000 inside."""
+    owner = keep_id_owner(box)
     if owner != "1000":
         raise Fail(
-            f"keep-id not in effect ({WORKSPACE} owned by uid '{owner}', not 1000)"
+            f"keep-id not in effect ({KEEP_ID_PROBE} owned by uid '{owner}', not 1000)"
         )
-    ok("keep-id in effect (workspace belongs to the container user)")
+    ok("keep-id in effect (the box directory's files belong to the container user)")
 
 
 def login_works(box: Box, published: str, quiet: bool = False) -> bool:
@@ -693,23 +702,39 @@ def hostkey_volume(box: Box) -> str:
     return f"{quadlet.PREFIX}{box.name}-hostkeys"
 
 
+def repos_volume(box: Box) -> str:
+    return f"{quadlet.PREFIX}{box.name}-repos"
+
+
 def volumes(box: Box) -> list:
-    """The box's named volumes except the host key: home and those its
-    sidecars name (Volume=<name>:… without a path). Taken from the units,
-    never from a name pattern: agent-containers-rlsp-* would also match the
-    box rlsp-tuxedo."""
+    """The box's named volumes but the host key and the repositories: home
+    and those its sidecars name (Volume=<name>:… without a path). Taken
+    from the units, never from a name pattern: agent-containers-rlsp-*
+    would also match the box rlsp-tuxedo."""
     names = [f"{quadlet.PREFIX}{box.name}-home"]
+    kept = [hostkey_volume(box), repos_volume(box)]
     for unit, text in box.units(False).items():
         if unit.endswith(".container"):
             for source in VOLUME_LINE.findall(text):
-                if "/" not in source and source not in names + [hostkey_volume(box)]:
+                if "/" not in source and source not in names + kept:
                     names.append(source)
     return names
 
 
-# Volume=<box>/workspace:<path> in a sandbox unit names its box directory;
-# units from before the move to the home mount it at /workspace.
-WORKSPACE_VOLUME = re.compile(r"^Volume=(\S+)/workspace:\S+$", re.MULTILINE)
+# A sandbox unit names its box directory in the mount of run/authorized_keys;
+# units from before the repos volume also in the workspace's bind mount.
+BOX_DIR_VOLUME = re.compile(
+    r"^Volume=(\S+)/run/authorized_keys:\S+$|^Volume=(\S+)/workspace:\S+$",
+    re.MULTILINE,
+)
+
+
+def unit_box_dir(unit: Path) -> Path | None:
+    """The box directory a sandbox unit mounts; None without the unit."""
+    match = BOX_DIR_VOLUME.search(unit.read_text()) if unit.is_file() else None
+    if match is None:
+        return None
+    return Path(match.group(1) or match.group(2))
 
 
 def sandbox_unit_file(name: str) -> Path:
@@ -819,11 +844,7 @@ def discover() -> dict:
         for unit_dir in sorted(quadlet.ROOT.iterdir()):
             if not unit_dir.is_dir() or unit_dir.name == "jump":
                 continue
-            unit = sandbox_unit_file(unit_dir.name)
-            match = (
-                WORKSPACE_VOLUME.search(unit.read_text()) if unit.is_file() else None
-            )
-            found[unit_dir.name] = Path(match.group(1)) if match else None
+            found[unit_dir.name] = unit_box_dir(sandbox_unit_file(unit_dir.name))
     boxes = config.boxes_dir()
     if boxes is not None and boxes.is_dir():
         for directory in sorted(boxes.iterdir()):

@@ -28,9 +28,9 @@ GlobalArgs=--runtime=${RUNTIME}
 # supported").
 SecurityLabelDisable=true
 # keep-id maps the host user to uid 1000 (box-user, the same on every
-# base), whatever the host user's own uid, so the bind-mounted workspace
-# belongs to box-user inside and every file it creates belongs to the host
-# user outside. podman inspect shows UsernsMode "private" even so;
+# base), whatever the host user's own uid, so the files of the box
+# directory mounted here belong to box-user inside, and what it writes into
+# the volumes belongs to the host user outside. podman inspect shows UsernsMode "private" even so;
 # agent-containers checks the effect.
 UserNS=keep-id:uid=1000,gid=1000
 # keep-id starts the container as uid 1000; sshd needs root.
@@ -39,9 +39,9 @@ Volume=agent-containers-${BOX_NAME}-hostkeys:/etc/ssh/hostkeys
 # Home (Orca's server and worktrees, dotfiles, logins); it survives
 # restarts, not `podman volume prune`.
 Volume=agent-containers-${BOX_NAME}-home:/home/box-user
-# The repositories live in the box directory on the host; init-workspace
-# clones them there.
-Volume=${BOX_DIR}/workspace:/home/box-user/workspace
+# The repositories, cloned by init-workspace; outside the home, which may
+# be reset. It survives restarts, not `podman volume prune`.
+Volume=agent-containers-${BOX_NAME}-repos:/workspace/repos
 Volume=${BOX_DIR}/run/authorized_keys:/etc/ssh/authorized_keys/box-user:ro
 Volume=${BOX_DIR}/gitconfig:/etc/gitconfig:ro
 # With the egress proxy: its CA and settings, which the entrypoint adds to
