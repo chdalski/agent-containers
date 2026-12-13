@@ -213,7 +213,7 @@ class Box:
         self.container = f"{prefix}-sandbox"
         self.unit_dir = quadlet.ROOT / self.name
         self.sandbox_unit = f"{prefix}-sandbox.container"
-        self.init_unit = f"{prefix}-init.container"
+        self.init_home_unit = f"{prefix}-init-home.container"
         self.egress_unit = f"{prefix}-egress.network"
         self.services_unit = f"{prefix}-services.network"
         self.outbound_unit = f"{prefix}-outbound.network"
@@ -282,7 +282,7 @@ class Box:
             "OUTBOUND_NETWORK": self.outbound_unit,
             "GATEWAY_SERVICE": quadlet.service(self.sidecars[_gateway.NAME][0]),
             "SIDECAR_SERVICES": " ".join(self.sidecar_services()),
-            "INIT_SERVICE": quadlet.service(self.init_unit),
+            "INIT_HOME_SERVICE": quadlet.service(self.init_home_unit),
             "EGRESS_SANDBOX": "",
             **self.gateway.unit_values(),
         }
@@ -295,7 +295,9 @@ class Box:
             self.sandbox_unit: quadlet.render(
                 PLATFORM / "sandbox.container", values, on
             ),
-            self.init_unit: quadlet.render(PLATFORM / "init.container", values),
+            self.init_home_unit: quadlet.render(
+                PLATFORM / "init-home.container", values
+            ),
         }
         for unit, source in self.sidecars.values():
             units[unit] = quadlet.render(source, values)
@@ -415,16 +417,15 @@ def check_ssh_access() -> None:
 
 
 def check_init(box: Box) -> None:
-    """The init container prepares the home; the sandbox starts even when it
-    fails,
+    """init-home prepares the home; the sandbox starts even when it fails,
     so say so here."""
-    service = quadlet.service(box.init_unit)
+    service = quadlet.service(box.init_home_unit)
     result = quadlet.result_of(service)
     if result == "success":
-        ok("home prepared (init container)")
+        ok("home prepared (init-home)")
     else:
         warn(
-            f"the init container did not succeed ({result}); the sandbox runs anyway. "
+            f"init-home did not succeed ({result}); the sandbox runs anyway. "
             f"Details: journalctl --user -u {service}"
         )
 
@@ -579,7 +580,7 @@ def stop(box: Box) -> None:
         + [
             quadlet.service(u)
             for u in (
-                box.init_unit, box.egress_unit, box.services_unit, box.outbound_unit,
+                box.init_home_unit, box.egress_unit, box.services_unit, box.outbound_unit,
             )
         ]
     )  # fmt: skip
@@ -674,7 +675,7 @@ def init_result(name: str) -> tuple:
             "journalctl",
             "--user",
             "-u",
-            f"{quadlet.PREFIX}{name}-init.service",
+            f"{quadlet.PREFIX}{name}-init-home.service",
             "-o",
             "json",
             "--output-fields=JOB_TYPE,JOB_RESULT",

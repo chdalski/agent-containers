@@ -38,7 +38,7 @@ defaults to the current directory.
 | `box down [BOX_DIR]` | Stops the box, removes its units and networks. Volumes, workspace, Podman secrets and `run/` stay. |
 | `box remove [BOX_DIR] [--yes] [--hostkey]` | `down`, then deletes the home volume, every named volume in the box's sidecar units, the image, `run/`, and its Podman secrets while `egress.toml` exists. It asks before it starts. It asks whether to delete the host key; `--hostkey` deletes it without asking. Last it asks whether to delete the box directory; without a terminal it never does. `--yes` asks nothing and keeps the host key and the directory. |
 | `box autostart on\|off [BOX_DIR]` | Starts the box at login, or not. Before the first `box up` it only writes `box.toml`; after it, it writes the units again from the current files. |
-| `box status [BOX_DIR]` | Reads the state of one box: units, health, init, image, autostart, next step. Suggests `update` once the image is 7 days old. |
+| `box status [BOX_DIR]` | Reads the state of one box: units, health, init-home, image, autostart, next step. Suggests `update` once the image is 7 days old. |
 | `box list` | One line per box: BOX, STATE, AUTOSTART, INIT, HOSTNAME, DIRECTORY, then the jump host. Lists boxes with units, and with `[boxes] dir` also the boxes there without units. |
 | `doctor [BOX_DIR] [--quick]` | Reads and checks host, jump host and boxes from the bottom up, with the next step per problem. `BOX_DIR`: only that box (without the network and leftover sections). `--quick`: no login tests. Warns when a box's image is 7 days old. |
 
@@ -219,7 +219,7 @@ and boxes do not collide:
 
 | Of | Names |
 |---|---|
-| A box | Units and containers `-<box>-sandbox`, `-<box>-init`, `-<box>-gateway`, `-<box>-egress-proxy`, `-<box>-<sidecar>`; networks `-<box>-outbound`, `-<box>-egress`, `-<box>-services`; image `-<box>-sandbox`; volumes `-<box>-home`, `-<box>-hostkeys`; Podman secrets `-<box>-github`, `-<box>-gitlab` |
+| A box | Units and containers `-<box>-sandbox`, `-<box>-init-home`, `-<box>-gateway`, `-<box>-egress-proxy`, `-<box>-<sidecar>`; networks `-<box>-outbound`, `-<box>-egress`, `-<box>-services`; image `-<box>-sandbox`; volumes `-<box>-home`, `-<box>-hostkeys`; Podman secrets `-<box>-github`, `-<box>-gitlab` |
 | The jump host | Unit and container `agent-containers-jump`, volume `agent-containers-jump-hostkeys`, image `agent-containers-jump` |
 | Shared | Network `agent-containers-ssh-access`; images `agent-containers-base:<tag>`, `agent-containers-gateway` |
 

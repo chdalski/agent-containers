@@ -1,12 +1,11 @@
-# The init container of a box: prepares the home before every start of the
-# sandbox
-# (see platform/base/common/home-init). agent-containers renders this file
+# The init container init-home of a box: prepares the home before every
+# start of the sandbox (see platform/base/common/home-init). agent-containers renders this file
 # into the box's unit directory; systemd runs it as
-# agent-containers-<box>-init.service, a oneshot: it exits when done, and
+# agent-containers-<box>-init-home.service, a oneshot: it exits when done, and
 # the sandbox's Wants= starts it again at the next start of the sandbox.
 
 [Unit]
-Description=agent-containers ${BOX_NAME}: init container (prepares the home)
+Description=agent-containers ${BOX_NAME}: init-home (prepares the home)
 # Its way out is the gateway.
 Wants=${GATEWAY_SERVICE}
 After=${GATEWAY_SERVICE}
@@ -15,7 +14,7 @@ After=${GATEWAY_SERVICE}
 # The sandbox's image: it carries the home defaults and setup scripts.
 Image=localhost/agent-containers-${BOX_NAME}-sandbox
 Pull=never
-ContainerName=agent-containers-${BOX_NAME}-init
+ContainerName=agent-containers-${BOX_NAME}-init-home
 # Under gVisor like the sandbox: setup scripts run installers from the network.
 GlobalArgs=--runtime=${RUNTIME}
 SecurityLabelDisable=true

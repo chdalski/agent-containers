@@ -74,12 +74,15 @@ def check_box(report: Report, name: str, directory, published: str, quick: bool)
     result, _ = _box.init_result(name)
     init_hint = ""
     if result == "success":
-        parts.append("init ok")
+        parts.append("init-home ok")
+    elif result == "-":
+        # A running box whose init-home never ran was started by units from
+        # before init-home (the init container's former name).
+        parts.append("init-home has not run")
+        init_hint = f"its units are older: {PROG} box up {box.dir}"
     else:
-        parts.append("init failed")
-        init_hint = (
-            f"init log: journalctl --user -u {quadlet.service(box.init_unit)} -n 50"
-        )
+        parts.append("init-home failed")
+        init_hint = f"init-home log: journalctl --user -u {quadlet.service(box.init_home_unit)} -n 50"
     for sidecar, (unit, _) in box.sidecars.items():
         active = quadlet.show(quadlet.service(unit), "ActiveState").get("ActiveState")
         if active != "active":

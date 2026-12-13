@@ -12,7 +12,7 @@ with rootless Podman and systemd (Quadlet).
                        asks about the host key (default: keep) and the directory
   box autostart on|off [BOX_DIR]
                        start the box at login or not
-  box status [BOX_DIR] the state of one box: units, init, image, autostart
+  box status [BOX_DIR] the state of one box: units, init-home, image, autostart
   box list             the boxes of this host, one line each
 
 BOX_DIR defaults to the current directory. A box is a directory outside
@@ -32,9 +32,10 @@ agent-containers-<box>-..., so boxes do not collide.
 
 Each box is a set of Quadlet units in
 ~/.config/containers/systemd/agent-containers/<box>/, rendered from
-platform/box/: the sandbox (sandbox.container), its init container, its
-networks, and its sidecars. The sandbox and the init container get gVisor
-through --runtime; the sidecars run with the normal runtime (crun).
+platform/box/: the sandbox (sandbox.container), its init container
+(init-home.container), its networks, and its sidecars. The sandbox and the
+init container get gVisor through --runtime; the sidecars run with the
+normal runtime (crun).
 """
 
 from . import autostart, down, new, remove, status, templates, up

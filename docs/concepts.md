@@ -77,8 +77,8 @@ consists of several containers:
   them to the box's requests to the hosters. The sandbox never sees them.
 - **Sidecars** (optional): test services such as a database, next to the
   sandbox on an internal network.
-- **Init container:** runs before each start of the sandbox and prepares
-  its home, then exits.
+- **Init container** (`init-home`): runs before each start of the sandbox
+  and prepares its home, then exits.
 
 Two places hold the box's data:
 

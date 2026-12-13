@@ -104,7 +104,7 @@ def test_every_box_gets_the_gateway_and_leaves_through_it(make_box):
     gw = units["agent-containers-demo-gateway.container"]
     outbound = units["agent-containers-demo-outbound.network"]
     sandbox = units["agent-containers-demo-sandbox.container"]
-    init = units["agent-containers-demo-init.container"]
+    init = units["agent-containers-demo-init-home.container"]
     for text in units.values():
         assert quadlet.PLACEHOLDER.findall(text) == []
     address = box.gateway.address
@@ -125,3 +125,14 @@ def test_a_sidecar_named_gateway_collides(make_box):
     (box / "sidecars" / "gateway" / "gateway.container").write_text("")
     with pytest.raises(Fail, match="sidecars names gateway"):
         Box(str(box))
+
+
+def test_the_sandbox_wants_init_home(make_box):
+    units = Box(str(make_box())).units(False)
+    sandbox = units["agent-containers-demo-sandbox.container"]
+    init = units["agent-containers-demo-init-home.container"]
+    assert "agent-containers-demo-init.container" not in units
+    assert "ContainerName=agent-containers-demo-init-home\n" in init
+    for key in ("Wants=", "After="):
+        line = next(x for x in sandbox.splitlines() if x.startswith(key))
+        assert "agent-containers-demo-init-home.service" in line.split()

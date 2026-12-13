@@ -48,7 +48,7 @@ Each box is a directory of Quadlet units in
 | Unit | Template | Role |
 |---|---|---|
 | `agent-containers-<box>-sandbox.container` | `platform/box/sandbox.container` | The sandbox: gVisor, keep-id, mounts, networks |
-| `agent-containers-<box>-init.container` | `platform/box/init.container` | The init container: a oneshot with the sandbox's image, as `box-user`, with the home volume |
+| `agent-containers-<box>-init-home.container` | `platform/box/init-home.container` | The init container init-home: a oneshot with the sandbox's image, as `box-user`, with the home volume |
 | `agent-containers-<box>-gateway.container` | `platform/gateway/gateway.container` | The gateway: `NET_ADMIN` in its own namespace, forwarding on |
 | `agent-containers-<box>-egress-proxy.container` | `platform/sidecars/egress-proxy/egress-proxy.container` | The egress proxy, with `egress.toml` only |
 | `agent-containers-<box>-<name>.container` | `<box>/sidecars/<name>/<name>.container` | A sidecar named in `sidecars` |
@@ -81,7 +81,7 @@ wait.
 systemctl --user list-units 'agent-containers-*'
 systemctl --user status agent-containers-<box>-sandbox
 journalctl --user -u agent-containers-<box>-sandbox
-journalctl --user -u agent-containers-<box>-init      # what the init container did
+journalctl --user -u agent-containers-<box>-init-home # what init-home did
 podman healthcheck run agent-containers-<box>-sandbox
 ```
 
