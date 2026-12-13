@@ -231,6 +231,34 @@ rootful Docker for comparison.
 - Copy-up happens only for a new, empty volume; an existing volume keeps
   its owner.
 
+### The repositories in a volume at /workspace/repos
+
+Tested with `experiments/repos-volume.sh`: a new named volume at
+`/workspace/repos`, outside the home, in an image on the base with
+`/workspace` owned by root (755) and `/workspace/repos` by the box user;
+mounted with keep-id the way init-workspace (uid 1000) and the sandbox
+(root) would, in either order, then by the other.
+
+| Case | Owner inside | box-user writes | Second container | git as box-user | `/workspace` itself |
+|---|---|---|---|---|---|
+| init-workspace first, gVisor | box-user | yes | sees the file | works | refused (file and directory) |
+| sandbox first, gVisor | box-user | yes | sees the file | works | refused |
+| sandbox first, image without `/workspace/repos` | root | no ("Permission denied") | – | – | refused |
+| init-workspace first, crun | box-user | yes | sees the file | works | refused |
+
+- **The image's directory makes the owner certain:** with it the volume
+  is the box user's whoever mounts it first.
+- **Without it, the order decides:** a volume first mounted as root is
+  root's; Podman gave it to the box user at the next mount as uid 1000,
+  while it was still empty (tried by hand). Too fragile to rely on.
+- **A write outside the volume fails** with "Permission denied" instead
+  of landing in the container's layer, where it would vanish with the
+  container.
+- **On the host** the files belong to you (uid 0 in Podman's namespace),
+  under `~/.local/share/containers/storage/volumes/`.
+- A volume is deleted by `podman volume prune` whenever no container uses
+  it, that is whenever the box is not running.
+
 ## Compose with Podman
 
 agent-containers used Compose until it moved to Quadlet; the arrows say what
