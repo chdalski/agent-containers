@@ -1,7 +1,7 @@
-"""The box's gateway: the route of its sandbox and init container to the
+"""The box's gateway: the route of its sandbox and init containers to the
 internet.
 
-Every box gets one. The sandbox and the init container sit on the box's
+Every box gets one. The sandbox and the init containers sit on the box's
 outbound network, whose one default route points to the gateway's fixed
 address; the gateway forwards to the internet and drops everything to
 private ranges (LAN, host, other container networks). A box may allow some

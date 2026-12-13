@@ -292,8 +292,8 @@ class Box:
 
     def services(self) -> list:
         """Sidecars first, then the sandbox; systemd orders them anyway. Not
-        the init container: the sandbox pulls it in (Wants=), and a failed
-        init must not make the start fail."""
+        the init containers: the sandbox pulls them in (Wants=), and a
+        failed init must not make the start fail."""
         return [*self.sidecar_services(), quadlet.service(self.sandbox_unit)]
 
     def secrets(self) -> set:

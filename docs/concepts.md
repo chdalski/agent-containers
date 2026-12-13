@@ -17,13 +17,14 @@ flowchart LR
   ws["Workstation<br/>Orca, terminal"]
   subgraph host["Host"]
     jump["jump (crun)<br/>forwarding only"]
+    ss["Secret Service<br/>e.g. KeePassXC"]
     subgraph box["Box"]
       sb["sandbox (gVisor)<br/>sshd, coding agent"]
       proxy["egress-proxy (crun)<br/>Caddy, own CA"]
+      sshp["ssh-proxy (crun)<br/>sshd, git commands only"]
       sec["Podman secret<br/>attributes only"]
       gw["gateway (crun)<br/>nftables"]
     end
-    ss["Secret Service<br/>e.g. KeePassXC"]
   end
   hoster["GitHub, GitLab"]
   net["Internet"]
@@ -33,17 +34,25 @@ flowchart LR
   jump -- "port 22" --> sb
   sb -- "HTTPS" --> proxy
   proxy -- "+ token" --> hoster
-  sec -- "secret-tool lookup" --> ss
+  ss -- "secret-tool lookup" --> sec
   sec -- "token at start" --> proxy
+  sb -- "git over SSH" --> sshp
+  sshp -- "+ key" --> hoster
+  sec -- "key at start" --> sshp
   sb -. "no token" .-> gw
   gw -. "forwards" .-> net
   gw -- "dropped" --x lan
-  linkStyle 3,4,5 stroke:#ff7a1a,stroke-width:3px
+  ws ~~~ ss
+  linkStyle 3,4,5,7,8 stroke:#ff7a1a,stroke-width:3px
 ```
 
-Arrows point from the caller. Orange marks the token: at the proxy's
-start, Podman reads it through the secret's driver from the Secret Service
-and hands it to the proxy, which adds it only to requests to the hosters.
+Arrows point from the caller; orange arrows follow the tokens and SSH
+keys instead, from where they are kept to where they are used: at a
+proxy's start, Podman reads them through the secret's driver from the
+Secret Service and hands them to that proxy. The egress proxy adds a token
+to HTTPS requests to the hosters; the SSH proxy runs git's commands at the
+hosters with a key. Both pick by the repository's path and serve only the
+repositories of `repos.toml`.
 The dotted arrows are the sandbox's other way out: through the box's
 gateway to the internet, never to private ranges (LAN, host, other
 container networks) except what the box's `gateway.toml` allows.

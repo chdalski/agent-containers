@@ -1,4 +1,4 @@
-"""egress.toml: what it accepts, and what box up renders from it."""
+"""The egress proxy: what repos.toml gives it, and what box up renders."""
 
 import pytest
 

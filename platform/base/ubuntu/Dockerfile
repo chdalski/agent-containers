@@ -57,7 +57,7 @@ COPY common/sshd/sshrc /etc/ssh/sshrc
 COPY --chmod=755 common/sshd/healthcheck /usr/local/bin/agent-containers-healthcheck
 COPY common/profile.d/ssh-agent-sock.sh /etc/profile.d/ssh-agent-sock.sh
 COPY common/fish/ssh-agent-sock.fish /etc/fish/conf.d/agent-containers-ssh-agent.fish
-# The init container's script and the places templates and boxes fill with
+# init-home's script and the places templates and boxes fill with
 # home defaults and home setup scripts (see common/home-init).
 COPY --chmod=755 common/home-init /usr/local/bin/agent-containers-home-init
 RUN mkdir -p /etc/agent-containers/home-defaults /etc/agent-containers/home-setup.d

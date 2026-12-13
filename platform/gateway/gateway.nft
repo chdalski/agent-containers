@@ -2,7 +2,7 @@
 # <box>/run/gateway/gateway.nft with the box's outbound subnet and the
 # exceptions from its gateway.toml.
 #
-# Forwarded from the sandbox (and the init container): the internet, and of
+# Forwarded from the sandbox (and the init containers): the internet, and of
 # the private ranges only what gateway.toml allows. The private ranges hold
 # the LAN, the host (through bridge addresses and host.containers.internal)
 # and other container networks.

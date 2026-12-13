@@ -26,7 +26,7 @@ Host
 | Container | Runtime | Role |
 |---|---|---|
 | `jump` | crun | The host's only SSH port. User `jump`, no shell, forwarding only to port 22. One per host. |
-| `sandbox` | runsc (gVisor's own network stack) | sshd, Orca's server, coding agents, the clone. Named `hostname` (`box.toml`) on `ssh-access`. |
+| `sandbox` | runsc (gVisor's own network stack) | sshd, Orca's server, coding agents, the repositories. Named `hostname` (`box.toml`) on `ssh-access`. |
 | `init-home` | runsc | Prepares the home before each start of the sandbox, then exits. |
 | `init-workspace` | runsc | With repositories in `repos.toml`: clones the missing ones before each start of the sandbox, then exits. |
 | `gateway` | crun | The sandbox's and the init containers' route to the internet; drops private ranges. |
@@ -97,15 +97,14 @@ CLI, never from the environment of the sandbox.
 
 ## `box up`
 
-Runs on the host as you, with your git and your ssh-agent:
+Runs on the host as you, with your ssh-agent:
 
 1. Installs the gVisor release `platform/gvisor.toml` pins into `bin/`,
    if `bin/` holds another or none, and checks the download against the
    SHA-512 in that file.
 2. Writes `run/runsc-rootless` (runsc with `--ignore-cgroups`) and
    `run/authorized_keys` from `ssh-add -L`.
-3. Creates `workspace/` and writes `run/repos`, the list init-workspace
-   clones from ([how](#cloning-the-repositories)). The host runs no git.
+3. Writes `run/repos`, the list init-workspace clones from ([how](#cloning-the-repositories)). The host runs no git.
 4. Chooses the outbound subnet (once per network) and writes the
    gateway's rules from `gateway.toml` into `run/gateway/gateway.nft`.
 5. With the egress proxy: writes the CA, the Caddyfile and the sandbox's
