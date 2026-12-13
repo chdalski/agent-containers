@@ -205,7 +205,13 @@ list into `run/repos`, one line `<name> <way> <url>` per repository:
   ([how](#ssh-proxy)); while the proxy is not reachable, it waits.
 
 A clone goes into a hidden directory first and gets its name when it is
-complete. A directory that exists is never touched. A failure is
+complete. A directory that exists belongs to the coding agent, but for
+the URL of its remote `origin`: if its scheme, host or path differ from
+`repos.toml`, init-workspace sets it (`git remote set-url`, in the box)
+and `box up` shows that as a warning. Another form of the same URL (with
+or without `.git`, `git@host:` or `ssh://git@host/`) stays. Nothing
+rewrites between HTTPS and SSH otherwise: each remote takes the way of
+its scheme. A failure is
 reported, the other repositories still run, and the unit ends as failed;
 the sandbox starts anyway and `box up` warns. Nothing missing: it ends at
 once (0.3 s measured). The host never runs git in the workspace: the
@@ -280,7 +286,7 @@ With the egress proxy, use `ForwardAgent no` ([why](security.md#ssh-access)).
 |---|---|
 | `run/egress-proxy/ca/` | A CA valid only for the hosters' names (name constraints): `github.com` with its subdomains, `api.githubcopilot.com`, the GitLab host. 10 years; made again when the names change. Only the proxy mounts the key. |
 | `run/egress-proxy/Caddyfile` | `platform/sidecars/egress-proxy/Caddyfile` plus one part per hoster (`github.caddy`, `gitlab.caddy`) |
-| `run/egress-proxy/environment` | For the sandbox: `NODE_EXTRA_CA_CERTS`; with `api`, placeholder tokens `GH_TOKEN`, `GITLAB_TOKEN` (the CLIs need one to run; the proxy replaces it), and `GITLAB_HOST` for a self-managed GitLab; `insteadOf` from `git@<host>:` to `https://<host>/` as `GIT_CONFIG_*` variables, so the box's `gitconfig` stays as it is |
+| `run/egress-proxy/environment` | For the sandbox: `NODE_EXTRA_CA_CERTS`; with `api`, placeholder tokens `GH_TOKEN`, `GITLAB_TOKEN` (the CLIs need one to run; the proxy replaces it), and `GITLAB_HOST` for a self-managed GitLab |
 | Podman secrets `agent-containers-<box>-<hoster>` | Attributes of the Secret Service entry, read by `platform/host/secret-service-driver.sh`, which `box up` installs to `~/.local/share/agent-containers/`. A secret names its driver by path and needs it to be deleted again. |
 
 The sandbox mounts the CA's certificate into
@@ -308,7 +314,7 @@ sequenceDiagram
   participant git as git in the sandbox
   participant proxy as egress-proxy
   participant hoster as GitHub
-  Note over git: remote git@github.com:owner/repo<br/>insteadOf turns it into https://github.com/…
+  Note over git: remote https://github.com/owner/repo
   git->>proxy: HTTPS to github.com (resolves to the proxy)
   Note over git,proxy: TLS with the proxy's CA,<br/>valid only for the hosters' names
   proxy->>proxy: whose path? add that token

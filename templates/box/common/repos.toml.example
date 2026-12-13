@@ -4,8 +4,9 @@
 #
 # Each [[repos]] entry is cloned in the box into workspace/<name> (mounted
 # as ~/workspace/<name>) before the sandbox starts, if that directory is
-# missing; the coding agent owns the clone from then on, and nothing here
-# changes or deletes it. The URL's scheme picks the way:
+# missing; the coding agent owns the clone from then on. Only its remote
+# origin follows the URL here: at each start it is set back if it differs
+# (a fork needs another remote). The URL's scheme picks the way:
 #   https://host/owner/repo.git  through the egress proxy, which adds the
 #                                token on GitHub and GitLab; the token
 #                                never enters the sandbox

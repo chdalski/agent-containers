@@ -212,7 +212,8 @@ def legacy_settings(box_dir: Path, box_name: str, repo: str) -> dict:
     """repos.toml's settings from a former box: the egress proxy's
     repositories as https URLs, and box.toml's repo first. An SSH repo the
     proxy serves becomes its https URL: git took that way already, through
-    the proxy's insteadOf."""
+    the insteadOf of earlier versions, and the box has a token for it, not
+    a key. init-workspace then sets the clone's origin to it."""
     egress = _read(box_dir / LEGACY) if (box_dir / LEGACY).is_file() else {}
     tokens = egress.pop("tokens", box_name)
     hosts, urls = {}, []

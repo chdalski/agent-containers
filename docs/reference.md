@@ -112,7 +112,8 @@ name). Every command reads it; `box up` and `box autostart` replace it
 with a `box.toml` of the same settings. A box from before `repos.toml`
 has `repo` in `box.toml` and an `egress.toml`; every command reads them,
 and `box up` replaces them with a `repos.toml` (an SSH `repo` the proxy
-served becomes its https URL, the way git took through `insteadOf`).
+served becomes its https URL, the way git took through the former
+`insteadOf`; init-workspace then sets the clone's `origin` to it).
 
 ### `gateway.toml`
 
@@ -148,7 +149,8 @@ type = "gitlab"              # a self-managed GitLab
 
 init-workspace clones every repository whose directory in `workspace/` is
 missing, in the box ([how](architecture.md#cloning-the-repositories)); it
-never changes or deletes one that exists. The egress proxy
+never deletes one that exists, and sets only its `origin` to the URL
+here when they differ. The egress proxy
 runs when an https repository is on a host with a type, or a host has
 `api = true`; the SSH proxy when there is an SSH repository. Other
 top-level keys and unknown keys are errors.

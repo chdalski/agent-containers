@@ -156,8 +156,13 @@ retries every 30 seconds.
 - **403 from the hoster:** the token lacks a permission (e.g. Contents
   write) or does not cover the repository. "denied by the egress proxy"
   is the proxy's own 403: only `/mcp` passes on `api.githubcopilot.com`.
-- **An SSH remote fails:** `insteadOf` rewrites `git@<host>:owner/repo`,
-  not `ssh://git@<host>/…`. Use the first form or an HTTPS URL.
+- **An SSH remote fails with "Permission denied (publickey)":** nothing
+  rewrites SSH to HTTPS; an SSH remote needs its repository in
+  `repos.toml` with an SSH URL and a key ([Git over SSH](#git-over-ssh)),
+  or an HTTPS remote.
+- **`box up` warns "changed the origin":** init-workspace set the clone's
+  `origin` back to the URL in `repos.toml`. Change the URL there, or use
+  another remote name for a fork.
 - **Certificate errors with `podman exec`:** the CA's environment reaches
   SSH sessions only (pam_env). Test over SSH.
 - **The proxy's log:** `journalctl --user -u
@@ -204,12 +209,8 @@ the keys and picks one per repository
    confirm. They stay in `<box>/ssh_known_hosts`.
 
 A repository that is not in `repos.toml` gets "is not in the box's
-repos.toml" from the proxy; add it and `box up`. With the egress proxy
-in the box too, SSH sessions rewrite `git@<host>:` remotes to HTTPS
-(`insteadOf`), so those go through the egress proxy with a token;
-`ssh://git@<host>/…` remotes and init-workspace's clones take the SSH
-proxy. The proxy's log: `journalctl --user -u
-agent-containers-<box>-ssh-proxy`.
+repos.toml" from the proxy; add it and `box up`. The proxy's log:
+`journalctl --user -u agent-containers-<box>-ssh-proxy`.
 
 ## Let a box reach something in the LAN
 

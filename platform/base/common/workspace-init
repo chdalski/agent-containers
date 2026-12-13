@@ -1,16 +1,19 @@
 #!/bin/bash
-# Clones the box's repositories that are missing: runs in the box's init
-# container init-workspace (platform/box/init-workspace.container) before
-# every start of the sandbox, as box-user, under gVisor, with the workspace
-# mounted. box up writes the list, one repository per line:
+# Clones the box's repositories that are missing and keeps the origin of
+# those that exist as repos.toml says: runs in the box's init container
+# init-workspace (platform/box/init-workspace.container) before every start
+# of the sandbox, as box-user, under gVisor, with the workspace mounted.
+# box up writes the list, one repository per line:
 #
 #   <name> <way> <url>    way: proxy (https through the egress proxy, which
 #                         adds the token), direct (https without a token),
 #                         ssh (through the SSH proxy, which holds the key)
 #
-# A directory that exists is never touched: the coding agent owns it. A
-# clone goes into a hidden directory first and gets its name only when it
-# is complete. While a repository through a proxy is missing and that
+# A directory that exists belongs to the coding agent; only the URL of its
+# remote origin follows the list: if its scheme, host or path differ, it is
+# set and reported as a warning (box up shows it). A fork needs another
+# remote. A clone goes into a hidden directory first and gets its name only
+# when it is complete. While a repository through a proxy is missing and that
 # proxy is not reachable (KeePassXC not running), it waits; any other
 # failure is reported, the next repository still runs, and the unit ends as
 # failed, but the sandbox starts anyway.
@@ -67,10 +70,50 @@ clone() { # name url
   return 1
 }
 
+# "<scheme> <host> <path>" of a URL, so that forms of one repository
+# compare equal: with or without .git, git@host:path or ssh://git@host/path.
+normalize() { # url
+  local u="$1" scheme host path
+  case "$u" in
+    https://*) scheme=https; u="${u#https://}"; host="${u%%/*}"; path="${u#*/}" ;;
+    ssh://*) scheme=ssh; u="${u#ssh://}"; host="${u%%/*}"; path="${u#*/}" ;;
+    *@*:*) scheme=ssh; host="${u%%:*}"; path="${u#*:}" ;;
+    *) echo "other $u"; return ;;
+  esac
+  host="${host#*@}"
+  path="${path%/}"
+  path="${path%.git}"
+  echo "$scheme $host $path"
+}
+
+# The origin of an existing clone, as the list says. Read with git config,
+# not remote get-url, which would show the URL after an insteadOf.
+sync_origin() { # name url
+  local dir="$WORKSPACE/$1" current
+  if ! git -C "$dir" rev-parse --git-dir >/dev/null 2>&1; then
+    echo "workspace-init: warning: ~/workspace/$1 is no git repository; left as it is"
+    return 0
+  fi
+  if ! current="$(git -C "$dir" config --get remote.origin.url)"; then
+    echo "workspace-init: warning: ~/workspace/$1 has no remote origin; left as it is"
+    return 0
+  fi
+  [ "$(normalize "$current")" = "$(normalize "$2")" ] && return 0
+  if git -C "$dir" remote set-url origin "$2"; then
+    echo "workspace-init: warning: changed the origin of ~/workspace/$1 from $current to $2 (repos.toml)"
+  else
+    echo "workspace-init: could not set the origin of ~/workspace/$1 to $2" >&2
+    return 1
+  fi
+}
+
 [ -f "$LIST" ] || exit 0
 while read -r name way url; do
   [ -n "$name" ] || continue
-  [ -e "$WORKSPACE/$name" ] && continue
+  if [ -e "$WORKSPACE/$name" ]; then
+    sync_origin "$name" "$url" || failed=1
+    continue
+  fi
   case "$way" in
     proxy)
       clone_through "egress proxy" "$PROXY" 443 "$name" "$url" || failed=1

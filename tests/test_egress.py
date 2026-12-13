@@ -109,7 +109,6 @@ def test_a_self_managed_gitlab_names_its_host(make_box):
     assert token.podman == "agent-containers-demo-gitlab-git.example.test"
     lines = egress.environment().splitlines()
     assert "GITLAB_HOST=git.example.test" in lines
-    assert "GIT_CONFIG_VALUE_0=git@git.example.test:" in lines
 
 
 # The Caddyfile
@@ -169,17 +168,18 @@ def test_environment_without_api(make_box):
     lines = load(make_box, GITHUB).environment().splitlines()
     assert lines[0] == f"NODE_EXTRA_CA_CERTS={_egress.SANDBOX_CA}"
     assert not any(line.startswith(("GH_TOKEN", "GITLAB_TOKEN")) for line in lines)
-    assert "GIT_CONFIG_COUNT=1" in lines
-    assert "GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf" in lines
-    assert "GIT_CONFIG_VALUE_0=git@github.com:" in lines
+
+
+def test_ssh_remotes_are_not_rewritten_to_https(make_box):
+    # Each remote takes the way of its scheme: SSH goes to the SSH proxy.
+    text = load(make_box, BOTH).environment()
+    assert "GIT_CONFIG" not in text and "insteadOf" not in text
 
 
 def test_environment_with_api_and_two_hosters(make_box):
     lines = load(make_box, BOTH).environment().splitlines()
     assert "GH_TOKEN=replaced-by-the-egress-proxy" in lines
     assert "GITLAB_TOKEN=replaced-by-the-egress-proxy" in lines
-    assert "GIT_CONFIG_COUNT=2" in lines
-    assert "GIT_CONFIG_KEY_1=url.https://gitlab.com/.insteadOf" in lines
     assert not any(line.startswith("GITLAB_HOST=") for line in lines)
 
 

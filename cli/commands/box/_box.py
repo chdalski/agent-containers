@@ -489,13 +489,37 @@ def check_ssh_access() -> None:
         )
 
 
+def workspace_messages(service: str) -> list:
+    """What init-workspace said in its last run: its own lines, once (the
+    journal holds them from podman and from the unit's output)."""
+    invocation = quadlet.show(service, "InvocationID").get("InvocationID", "")
+    if not invocation:
+        return []
+    output = subprocess.run(
+        ["journalctl", "--user", f"_SYSTEMD_INVOCATION_ID={invocation}",
+         "_TRANSPORT=stdout", "-o", "cat", "--no-pager"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False,
+    ).stdout  # fmt: skip
+    prefix = "workspace-init: "
+    return [
+        line[len(prefix) :] for line in output.splitlines() if line.startswith(prefix)
+    ]
+
+
 def check_init(box: Box) -> None:
-    """init-home prepares the home, init-workspace clones the repositories;
-    the sandbox starts even when one fails, so say so here."""
-    done = {"init-home": "home prepared", "init-workspace": "repositories cloned"}
+    """init-home prepares the home, init-workspace clones the repositories
+    and keeps their origin; the sandbox starts even when one fails, so say
+    so here, with what init-workspace did."""
+    done = {"init-home": "home prepared", "init-workspace": "repositories ready"}
     for label, unit in box.inits():
         service = quadlet.service(unit)
         result = quadlet.result_of(service)
+        if label == "init-workspace":
+            for message in workspace_messages(service):
+                if message.startswith("warning: "):
+                    warn(f"init-workspace: {message.removeprefix('warning: ')}")
+                else:
+                    info(f"    init-workspace: {message}")
         if result == "success":
             ok(f"{done[label]} ({label})")
         else:

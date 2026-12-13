@@ -143,7 +143,7 @@ class Hoster:
         )
 
     def environment(self) -> list:
-        """Variables for SSH sessions in the sandbox, besides insteadOf."""
+        """Variables for SSH sessions in the sandbox."""
         return []
 
 
@@ -242,17 +242,12 @@ class Egress:
         return base + "".join(h.caddy() for h in self.hosters)
 
     def environment(self) -> str:
-        """Variables for SSH sessions in the sandbox (pam_env). The git
-        settings turn SSH remotes into HTTPS without touching the gitconfig."""
+        """Variables for SSH sessions in the sandbox (pam_env). Nothing
+        rewrites SSH remotes to HTTPS: each remote takes the way of its
+        scheme (SSH: the SSH proxy)."""
         lines = [f"NODE_EXTRA_CA_CERTS={SANDBOX_CA}"]
         for h in self.hosters:
             lines += h.environment()
-        lines.append(f"GIT_CONFIG_COUNT={len(self.hosters)}")
-        for i, h in enumerate(self.hosters):
-            lines += [
-                f"GIT_CONFIG_KEY_{i}=url.https://{h.host}/.insteadOf",
-                f"GIT_CONFIG_VALUE_{i}=git@{h.host}:",
-            ]
         return "\n".join(lines) + "\n"
 
     def prepare(self) -> None:

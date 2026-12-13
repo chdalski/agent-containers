@@ -1,4 +1,11 @@
-"""init-workspace: its unit, and the list box up writes for it."""
+"""init-workspace: its unit, the list box up writes for it, and its
+script's keeping of the origin."""
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
 
 from cli import quadlet
 from cli.commands.box import _egress
@@ -71,3 +78,108 @@ def test_the_list_names_the_way(make_box):
         "public direct https://codeberg.org/o/public.git\n"
         "p ssh git@git.example.org:g/p.git\n"
     )
+
+
+# workspace-init, run with bash on a workspace of the test: only existing
+# clones, so nothing is fetched.
+SCRIPT = (
+    Path(__file__).parent.parent / "platform" / "base" / "common" / "workspace-init"
+)
+
+
+def git(*args, cwd=None):
+    return subprocess.run(
+        ["git", *args], cwd=cwd, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    home = tmp_path / "home"
+    (home / "workspace").mkdir(parents=True)
+    listing = tmp_path / "repos"
+    script = tmp_path / "workspace-init"
+    script.write_text(
+        SCRIPT.read_text().replace("/etc/agent-containers/repos", str(listing))
+    )
+
+    def clone(name, origin):
+        path = home / "workspace" / name
+        git("init", "-q", str(path))
+        if origin:
+            git("remote", "add", "origin", origin, cwd=path)
+        return path
+
+    def run(lines):
+        listing.write_text("".join(f"{line}\n" for line in lines))
+        env = {
+            "HOME": str(home),
+            "PATH": os.environ["PATH"],
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+        }
+        done = subprocess.run(
+            ["bash", str(script)], env=env, capture_output=True, text=True, check=False
+        )
+        return done.returncode, done.stdout + done.stderr
+
+    return clone, run
+
+
+def test_a_changed_origin_is_set_back_with_a_warning(workspace):
+    clone, run = workspace
+    path = clone("r", "https://github.com/o/r.git")
+    code, out = run(["r ssh git@github.com:o/r.git"])
+    assert code == 0
+    assert (
+        git("config", "--get", "remote.origin.url", cwd=path)
+        == "git@github.com:o/r.git"
+    )
+    assert (
+        "workspace-init: warning: changed the origin of ~/workspace/r from "
+        "https://github.com/o/r.git to git@github.com:o/r.git (repos.toml)"
+    ) in out
+
+
+@pytest.mark.parametrize(
+    ("origin", "listed"),
+    [
+        ("git@github.com:o/r", "git@github.com:o/r.git"),
+        ("ssh://git@github.com/o/r.git", "git@github.com:o/r.git"),
+        ("https://github.com/o/r", "https://github.com/o/r.git"),
+        ("https://github.com/o/r.git/", "https://github.com/o/r.git"),
+    ],
+)
+def test_another_form_of_the_same_url_stays(workspace, origin, listed):
+    clone, run = workspace
+    path = clone("r", origin)
+    code, out = run([f"r direct {listed}"])
+    assert (code, out) == (0, "")
+    assert git("config", "--get", "remote.origin.url", cwd=path) == origin
+
+
+@pytest.mark.parametrize(
+    "origin", ["https://github.com/o/fork.git", "git@gitlab.com:o/r.git"]
+)
+def test_another_repository_or_host_is_changed(workspace, origin):
+    clone, run = workspace
+    path = clone("r", origin)
+    _, out = run(["r proxy https://github.com/o/r.git"])
+    assert "changed the origin" in out
+    assert git("config", "--get", "remote.origin.url", cwd=path) == (
+        "https://github.com/o/r.git"
+    )
+
+
+def test_no_origin_or_no_repository_is_left_alone(workspace, tmp_path):
+    clone, run = workspace
+    clone("bare", "")
+    (tmp_path / "home" / "workspace" / "plain").mkdir()
+    code, out = run(
+        ["bare direct https://example.org/o/bare.git",
+         "plain direct https://example.org/o/plain.git"]
+    )  # fmt: skip
+    assert code == 0
+    assert "~/workspace/bare has no remote origin; left as it is" in out
+    assert "~/workspace/plain is no git repository; left as it is" in out
+    assert not (tmp_path / "home" / "workspace" / "plain" / ".git").exists()
