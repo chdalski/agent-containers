@@ -852,7 +852,7 @@ The design above as the platform's SSH proxy (`platform/sidecars/ssh-proxy/`),
 tested with a box on GitHub: two SSH repositories, the first with the
 host's default key, the second with its own (`secret`), each a deploy key
 with write access stored in KeePassXC; an https repository on another
-host next to them.
+host next to them; later two gitlab.com projects as a second git host.
 
 | case | result |
 |---|---|
@@ -866,6 +866,9 @@ host next to them.
 | the proxy restarted | same host key (volume); the sandbox's known_hosts still holds |
 | `box up` again, without a terminal | nothing asked: the host keys come from `ssh_known_hosts` |
 | a new host (gitlab.com) without a terminal | `box up` stops before anything runs: "not confirmed yet" |
+| a second host: two gitlab.com projects next to the GitHub ones, one in a subgroup with its own key | `box up` in a terminal showed gitlab.com's three fingerprints from `ssh-keyscan` (the ones GitLab publishes), kept them after the confirmation, created both Podman secrets; init-workspace cloned both; gitlab.com got port 2201, github.com kept 2200 |
+| push to both gitlab.com projects | works, each with its key (throwaway branch, deleted again); GitHub still works |
+| a gitlab.com project not in `repos.toml`, `ssh -T git@gitlab.com` | refused: "is not in the box's repos.toml", "only git commands" |
 | KeePassXC not running, the proxy restarted | its start fails ("secret-tool: The name is not activatable"), systemd retries every 30 s; the running sandbox stays, git over SSH there fails with "Could not resolve hostname ssh-proxy" |
 | the same, the sandbox restarted, nothing missing | init-workspace ends at once, the sandbox runs after 5 s |
 | the same, an SSH repository missing | init-workspace waits ("waiting for the SSH proxy"), the sandbox's start with it; KeePassXC started and unlocked: the proxy's next try succeeded, init-workspace cloned, the sandbox ran within 10 s of it |
@@ -887,5 +890,4 @@ host next to them.
   secret driver serves both
   ([egress proxy](#secrets-through-an-egress-proxy)), and the unit has
   `TimeoutStartSec=infinity` too.
-- Not tested: a second git host.
 
