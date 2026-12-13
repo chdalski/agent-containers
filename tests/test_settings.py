@@ -55,9 +55,10 @@ def legacy_box(make_box):
 def test_a_former_box_is_read_from_its_env_without_writing(make_box):
     box_dir = legacy_box(make_box)
     box = Box(str(box_dir))
-    assert (box.name, box.hostname, box.repo_url, box.autostart) == (
+    assert (box.name, box.hostname, box.legacy_repo, box.autostart) == (
         "old", "old-host", "git@example.com:o/r.git", True,
     )  # fmt: skip
+    assert [r.url for r in box.repos.repos] == ["git@example.com:o/r.git"]
     assert "postgres" in box.sidecars
     assert not (box_dir / "box.toml").exists()
 
@@ -67,7 +68,9 @@ def test_migrate_replaces_the_env_with_the_same_settings(make_box):
     before = _settings.read(box_dir)
     Box(str(box_dir)).migrate()
     assert not (box_dir / ".env").exists()
-    assert _settings.read(box_dir) == before
+    # repo moves on into repos.toml.
+    assert _settings.read(box_dir) == {**before, "repo": ""}
+    assert 'url = "git@example.com:o/r.git"' in (box_dir / "repos.toml").read_text()
     assert "# Hostname of the sandbox" in (box_dir / "box.toml").read_text()
 
 

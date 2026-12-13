@@ -42,7 +42,7 @@ settings are in `ruff.toml`; the checks and the pre-push hook in `hk.pkl`
 together). Run `mise run fix` before committing Python changes and `mise
 run lint` after shell changes, or the push is refused.
 
-`tests/` covers what the CLI renders and reads (`egress.toml`,
+`tests/` covers what the CLI renders and reads (`repos.toml`,
 `gateway.toml`, the Caddyfile, the nftables rules, units, `config.toml`,
 health output, box names, autostart), without containers and outside the
 user's files (`tmp_path`). `conftest.py` stubs the subnet discovery, so

@@ -162,7 +162,7 @@ files they do not need.
   them.
 - **`ForwardAgent yes`** gives every process in the box your key while
   you are connected: it can push anywhere with it and log in to other
-  hosts. `box up` warns for a box with `egress.toml`. Without the egress
+  hosts. `box up` warns for a box with the egress proxy. Without the egress
   proxy, pushing from the box needs the forwarded agent.
 
 ## Egress proxy
@@ -173,8 +173,9 @@ resolve to the proxy, which answers with certificates of a CA of its own.
 The CA is valid only for the hosters' names (X.509 name constraints), and
 only the sandbox trusts it. The proxy adds the token:
 
-- for git, only on the paths of the box's `repos`; public clones and
-  downloads pass without it;
+- for git, only on the paths of the box's repositories, each with its
+  token (the host's default, or its own `secret`); public clones and
+  downloads pass without one;
 - for the APIs and MCP servers only with `api = true`; otherwise it
   removes the sandbox's own token headers;
 - for `api.githubcopilot.com`, only on `/mcp`; everything else there
@@ -192,7 +193,9 @@ token's permissions while the box runs, but cannot take the token away.
   name no repository in their path; there the token's own permissions
   are the only limit. Give each token only what the box needs
   ([which permissions](usage.md#git-through-the-egress-proxy)).
-- **One token per hoster and box;** all `repos` of a hoster share it.
+- **A token per repository only where you name one:** repositories
+  without `secret` share their host's default token, and GraphQL and the
+  MCP servers always get the default.
 - **The CA key** lies unencrypted in `<box>/run/egress-proxy/ca/root.key`
   (mode 600), valid for 10 years; it is made again only when the names
   change. Whoever reads it can make certificates for the hosters' names
@@ -218,7 +221,8 @@ Secret Service entries without a prompt while the database is unlocked
 
 ## Workspace and box directory
 
-- `box up` clones `repo` once, on the host, with your SSH key. After
+- `box up` clones each repository of `repos.toml` once, on the host,
+  with your git and SSH key. After
   that the host never runs git in `<box>/workspace/`: the coding agent can
   write `.git/config` (e.g. `core.fsmonitor`) and hooks there, which git
   on the host would run as you. If you must, use

@@ -18,13 +18,6 @@ name = "sandbox"
 # proposes <box>-<host>, so it is unique across hosts too.
 hostname = "sandbox"
 
-# Repository the box works on. agent-containers clones it once into
-# workspace/<name> of the box (with the host's ssh-agent), before the
-# container starts; mounted as ~/workspace/<name>. Never touched again by the
-# host: the coding agent owns the clone from then on. <name> is the last
-# part of the URL without .git. Empty: none.
-repo = ""
-
 # Sidecars: names of folders in sidecars/ of the box; each holds
 # <name>.container (e.g. sidecars = ["postgres"]).
 sidecars = []

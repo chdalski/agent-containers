@@ -3,29 +3,40 @@
 import pytest
 
 from cli import quadlet
-from cli.commands.box import _egress
+from cli.commands.box import _egress, _repos
 from cli.commands.box._box import Box
 from cli.common import Fail
 
-GITHUB = '[github]\nrepos = ["owner/repo"]\n'
-BOTH = GITHUB + 'api = true\n[gitlab]\nrepos = ["group/sub/project"]\napi = true\n'
+GITHUB = '[[repos]]\nurl = "https://github.com/owner/repo.git"\n'
+BOTH = (
+    GITHUB
+    + '[[repos]]\nurl = "https://gitlab.com/group/sub/project.git"\n'
+    + '[hosts."github.com"]\napi = true\n[hosts."gitlab.com"]\napi = true\n'
+)
 
 
 def load(make_box, text, name="demo"):
-    box = make_box(name, egress=text)
-    return _egress.Egress.load(box, box.name)
+    box = make_box(name, repos=text)
+    return _egress.Egress.load(box, name, _repos.Repos.load(box, name))
 
 
 def leftovers(text):
     return quadlet.PLACEHOLDER.findall(text)
 
 
-# Reading egress.toml
+# Which hosts get the proxy, with which tokens
 
 
-def test_no_file_no_proxy(make_box):
-    box = make_box()
-    assert _egress.Egress.load(box, box.name) is None
+def test_no_repositories_no_proxy(make_box):
+    assert load(make_box, "") is None
+
+
+def test_ssh_and_untyped_hosts_need_no_proxy(make_box):
+    text = (
+        '[[repos]]\nurl = "git@github.com:o/r.git"\n'
+        '[[repos]]\nurl = "https://codeberg.org/o/r2.git"\n'
+    )
+    assert load(make_box, text) is None
 
 
 def test_github_alone(make_box):
@@ -37,51 +48,68 @@ def test_github_alone(make_box):
         ["owner/repo"],
         False,
     )
-
-
-def test_gitlab_host_defaults_and_can_be_set(make_box):
-    [gitlab] = load(make_box, '[gitlab]\nrepos = ["g/p"]\n').hosters
-    assert gitlab.host == "gitlab.com"
-    [gitlab] = load(
-        make_box, '[gitlab]\nhost = "git.example.test"\nrepos = ["g/p"]\n', "other"
-    ).hosters
-    assert gitlab.host == "git.example.test"
-
-
-def test_tokens_are_found_by_the_box_name_by_default(make_box):
-    [github] = load(make_box, GITHUB).hosters
-    assert github.attributes == [
+    [token] = github.tokens
+    assert token.attributes == [
         "service", "agent-containers", "box", "demo", "key", "github",
     ]  # fmt: skip
+    assert (token.podman, token.env, token.auth) == (
+        "agent-containers-demo-github",
+        "TOKEN_0",
+        "AUTH_0",
+    )
 
 
-def test_tokens_can_be_named_for_boxes_on_several_hosts(make_box):
-    egress = load(make_box, 'tokens = "project"\n' + BOTH, "project-laptop")
-    for h in egress.hosters:
-        assert h.attributes[3] == "project"
-        # The Podman secret stays the box's own.
-        assert h.secret == f"agent-containers-project-laptop-{h.key}"
+def test_a_repository_with_its_own_token(make_box):
+    text = GITHUB + (
+        '[[repos]]\nurl = "https://github.com/org/tool.git"\nsecret = "org"\n'
+    )
+    [github] = load(make_box, text).hosters
+    own, default = github.tokens
+    assert (own.secret, own.paths, own.podman) == (
+        "org",
+        ["org/tool"],
+        "agent-containers-demo-github-org",
+    )
+    assert own.attributes[3] == "org"
+    assert (default.secret, default.paths) == ("demo", ["owner/repo"])
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "",  # no hoster
-        "[bitbucket]\nrepos = ['a/b']\n",  # unknown table
-        "[github]\n",  # no repos
-        "[github]\nrepos = []\n",
-        "[github]\nrepos = ['no-slash']\n",
-        "[github]\nrepos = ['a/b/c']\n",  # GitHub has no subgroups
-        "[github]\nrepos = ['a/b']\napi = 'yes'\n",
-        "[gitlab]\nhost = 'not a host'\nrepos = ['g/p']\n",
-        "[github\n",  # no TOML
-        "tokens = 'two words'\n[github]\nrepos = ['a/b']\n",
-        "tokens = 1\n[github]\nrepos = ['a/b']\n",
-    ],
-)
-def test_invalid_files_fail(make_box, text):
-    with pytest.raises(Fail):
-        load(make_box, text)
+def test_api_alone_needs_the_default_token(make_box):
+    text = (
+        '[[repos]]\nurl = "https://github.com/org/tool.git"\nsecret = "org"\n'
+        '[hosts."github.com"]\napi = true\n'
+    )
+    [github] = load(make_box, text).hosters
+    assert [(t.secret, t.paths) for t in github.tokens] == [
+        ("org", ["org/tool"]),
+        ("demo", []),
+    ]
+    [github] = load(make_box, '[hosts."github.com"]\napi = true\n', "api").hosters
+    assert [t.secret for t in github.tokens] == ["api"]
+
+
+def test_the_host_default_can_be_named_for_boxes_on_several_hosts(make_box):
+    text = GITHUB + '[hosts."github.com"]\nsecret = "project"\n'
+    [github] = load(make_box, text, "project-laptop").hosters
+    [token] = github.tokens
+    assert token.attributes[3] == "project"
+    # The Podman secret stays the box's own.
+    assert token.podman == "agent-containers-project-laptop-github"
+
+
+def test_a_self_managed_gitlab_names_its_host(make_box):
+    text = (
+        '[[repos]]\nurl = "https://git.example.test/g/p.git"\n'
+        '[hosts."git.example.test"]\ntype = "gitlab"\napi = true\n'
+    )
+    egress = load(make_box, text)
+    [gitlab] = egress.hosters
+    [token] = gitlab.tokens
+    assert token.attributes[-2:] == ["host", "git.example.test"]
+    assert token.podman == "agent-containers-demo-gitlab-git.example.test"
+    lines = egress.environment().splitlines()
+    assert "GITLAB_HOST=git.example.test" in lines
+    assert "GIT_CONFIG_VALUE_0=git@git.example.test:" in lines
 
 
 # The Caddyfile
@@ -91,12 +119,23 @@ def test_git_paths_get_the_token_and_nothing_is_left_unfilled(make_box):
     caddyfile = load(make_box, BOTH).caddyfile()
     assert leftovers(caddyfile) == []
     assert (
-        "@repo path /owner/repo.git /owner/repo.git/* /owner/repo /owner/repo/*"
+        "@repo_0 path /owner/repo.git /owner/repo.git/* /owner/repo /owner/repo/*"
         in caddyfile
     )
-    assert "/group/sub/project.git/*" in caddyfile
-    assert 'request_header Authorization "Basic {env.GITHUB_AUTH}"' in caddyfile
-    assert 'request_header Authorization "Basic {env.GITLAB_AUTH}"' in caddyfile
+    assert "@repo_1 path /group/sub/project.git " in caddyfile
+    assert 'request_header Authorization "Basic {env.AUTH_0}"' in caddyfile
+    assert 'request_header Authorization "Basic {env.AUTH_1}"' in caddyfile
+
+
+def test_each_token_gets_its_own_paths(make_box):
+    text = GITHUB + (
+        '[[repos]]\nurl = "https://github.com/org/tool.git"\nsecret = "org"\n'
+    )
+    caddyfile = load(make_box, text).caddyfile()
+    own = caddyfile.index("@repo_0 path /org/tool.git")
+    default = caddyfile.index("@repo_1 path /owner/repo.git")
+    assert own < default
+    assert "/owner/repo" not in caddyfile[own:default]
 
 
 def test_without_api_no_token_reaches_the_api(make_box):
@@ -108,8 +147,8 @@ def test_without_api_no_token_reaches_the_api(make_box):
 
 def test_with_api_the_api_gets_the_token(make_box):
     caddyfile = load(make_box, BOTH).caddyfile()
-    assert 'request_header Authorization "Bearer {env.GITHUB_TOKEN}"' in caddyfile
-    assert 'request_header Authorization "Bearer {env.GITLAB_TOKEN}"' in caddyfile
+    assert 'request_header Authorization "Bearer {env.TOKEN_0}"' in caddyfile
+    assert 'request_header Authorization "Bearer {env.TOKEN_1}"' in caddyfile
 
 
 def test_only_the_configured_hosters_get_a_site(make_box):
@@ -144,13 +183,6 @@ def test_environment_with_api_and_two_hosters(make_box):
     assert not any(line.startswith("GITLAB_HOST=") for line in lines)
 
 
-def test_a_self_managed_gitlab_is_named(make_box):
-    text = '[gitlab]\nhost = "git.example.test"\nrepos = ["g/p"]\napi = true\n'
-    lines = load(make_box, text).environment().splitlines()
-    assert "GITLAB_HOST=git.example.test" in lines
-    assert "GIT_CONFIG_VALUE_0=git@git.example.test:" in lines
-
-
 # The units
 
 
@@ -164,15 +196,20 @@ def test_a_box_without_egress_gets_nothing_of_it(make_box):
 
 
 def test_a_box_with_egress_gets_the_proxy_and_the_mounts(make_box):
-    box = Box(str(make_box(egress=BOTH)))
+    box = Box(str(make_box(repos=BOTH)))
     units = box.units(False)
     proxy = units["agent-containers-demo-egress-proxy.container"]
     sandbox = units["agent-containers-demo-sandbox.container"]
     for text in units.values():
         assert leftovers(text) == []
     assert "alias=github.com" in proxy and "alias=gitlab.com" in proxy
-    assert "Secret=agent-containers-demo-github,type=env,target=GITHUB_TOKEN" in proxy
-    assert "Secret=agent-containers-demo-gitlab,type=env,target=GITLAB_TOKEN" in proxy
+    assert "Secret=agent-containers-demo-github,type=env,target=TOKEN_0" in proxy
+    assert "Secret=agent-containers-demo-gitlab,type=env,target=TOKEN_1" in proxy
+    assert (
+        'export AUTH_0="$(printf "x-access-token:%%s" "$TOKEN_0" | base64 -w0)"; '
+        'export AUTH_1="$(printf "oauth2:%%s" "$TOKEN_1" | base64 -w0)"; '
+        "exec caddy run" in proxy
+    )
     # Aliases per network: NetworkAlias= would replace them.
     assert "\nNetworkAlias=" not in proxy
     assert f"run/egress-proxy/ca/root.crt:{_egress.SANDBOX_CA}:ro" in sandbox
@@ -180,7 +217,7 @@ def test_a_box_with_egress_gets_the_proxy_and_the_mounts(make_box):
 
 
 def test_a_hand_made_egress_sidecar_collides(make_box):
-    box = make_box(egress=GITHUB, sidecars="egress-proxy")
+    box = make_box(repos=GITHUB, sidecars="egress-proxy")
     (box / "sidecars" / "egress-proxy").mkdir(parents=True)
     (box / "sidecars" / "egress-proxy" / "egress-proxy.container").write_text("")
     with pytest.raises(Fail, match="sidecars names egress-proxy"):
@@ -210,8 +247,9 @@ def test_the_ca_is_made_once_and_again_when_the_names_change(make_box):
     egress.write_ca()
     assert key.read_bytes() == first  # unchanged names: same CA
 
-    (egress.dir.parent.parent / "egress.toml").write_text(BOTH)
-    egress = _egress.Egress.load(egress.dir.parent.parent, "demo")
+    box = egress.dir.parent.parent
+    (box / "repos.toml").write_text(BOTH)
+    egress = _egress.Egress.load(box, "demo", _repos.Repos.load(box, "demo"))
     egress.write_ca()
     assert key.read_bytes() != first
     shown = subprocess.run(
@@ -223,19 +261,36 @@ def test_the_ca_is_made_once_and_again_when_the_names_change(make_box):
         assert f"DNS:{name}" in shown
 
 
-def test_box_up_removes_the_secrets_of_hosters_no_longer_named(make_box, monkeypatch):
-    existing = {"agent-containers-demo-github", "agent-containers-demo-gitlab"}
+def test_box_up_removes_the_secrets_no_repository_needs(make_box, monkeypatch):
+    labels = {
+        "agent-containers-demo-github": "",  # from before the label
+        "agent-containers-demo-gitlab": "",
+        "agent-containers-demo-github-org": "demo",
+        "agent-containers-demo-x-github": "demo-x",  # another box
+        "agent-containers-demo-notes": "",  # not ours
+    }
     removed = []
 
-    def succeeds(cmd, env=None):
-        name = cmd[-1]
-        if cmd[2] == "rm":
-            removed.append(name)
-        return name in existing
+    def run(cmd, env=None, capture=False, check=True):
+        if cmd[2] == "ls":
+            return "\n".join(labels)
+        return labels[cmd[3]]
 
+    def succeeds(cmd, env=None):
+        removed.append(cmd[-1])
+        return True
+
+    monkeypatch.setattr(_egress, "run", run)
     monkeypatch.setattr(_egress, "succeeds", succeeds)
     _egress.remove_unused_secrets("demo", load(make_box, GITHUB))
-    assert removed == ["agent-containers-demo-gitlab"]
+    assert removed == [
+        "agent-containers-demo-gitlab",
+        "agent-containers-demo-github-org",
+    ]
     removed.clear()
     _egress.remove_unused_secrets("demo", None)
-    assert removed == ["agent-containers-demo-github", "agent-containers-demo-gitlab"]
+    assert removed == [
+        "agent-containers-demo-github",
+        "agent-containers-demo-gitlab",
+        "agent-containers-demo-github-org",
+    ]

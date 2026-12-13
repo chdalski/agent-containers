@@ -1,5 +1,5 @@
 # The box's egress proxy. agent-containers renders this file into
-# <box>/run/egress-proxy/Caddyfile from the box's egress.toml. The sandbox
+# <box>/run/egress-proxy/Caddyfile from the box's repos.toml. The sandbox
 # reaches the proxy under the hosters' own names (network aliases), over TLS
 # with certificates from the proxy's own CA (ca/), which the sandbox trusts
 # and which is valid only for these names. One part per hoster follows,

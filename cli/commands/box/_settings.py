@@ -16,7 +16,8 @@ FILE = "box.toml"
 LEGACY = ".env"
 EXAMPLE = REPO_DIR / "templates" / "box" / "common" / "box.toml.example"
 # The settings and their types; anything else in box.toml is refused, so a
-# misspelt key does not pass silently.
+# misspelt key does not pass silently. repo is a former box's repository:
+# box up moves it into repos.toml (_repos.migrate).
 KEYS = {
     "name": str,
     "hostname": str,
@@ -141,6 +142,27 @@ def migrate(box_dir: Path) -> bool:
     write(box_dir, read(box_dir))
     (box_dir / LEGACY).unlink()
     return True
+
+
+def remove_key(box_dir: Path, key: str) -> None:
+    """Removes `key = …` from box.toml with the comment lines right above
+    it."""
+    toml = box_dir / FILE
+    lines = toml.read_text().splitlines(keepends=True)
+    pattern = re.compile(rf"{re.escape(key)}\s*=")
+    for i, line in enumerate(lines):
+        if pattern.match(line):
+            start = i
+            while start > 0 and lines[start - 1].startswith("#"):
+                start -= 1
+            end = i + 1
+            # One blank line stays between the neighbours.
+            blank_before = start > 0 and lines[start - 1].strip() == ""
+            if blank_before and end < len(lines) and lines[end].strip() == "":
+                end += 1
+            del lines[start:end]
+            toml.write_text("".join(lines))
+            return
 
 
 def set_autostart(box_dir: Path, on: bool) -> None:

@@ -7,7 +7,7 @@ box; the upper ones belong to the box.
 |---|---|---|---|
 | Platform | `platform/` in this repository | this repository | Used directly, never copied; takes effect at the next `box up` |
 | Template | `templates/box/<name>/` | this repository | Copied once by `box new`; the copy belongs to the box |
-| The box's own files: `Dockerfile`, `box.toml`, sidecars, `egress.toml`, `gateway.toml` | the box directory | you | Read by every `box up` |
+| The box's own files: `Dockerfile`, `box.toml`, `repos.toml`, sidecars, `gateway.toml` | the box directory | you | Read by every `box up` |
 | Home | the home volume | the coding agent, tools, you | Survives restarts and rebuilds of the image |
 
 ## In every box
@@ -108,7 +108,7 @@ and `defaults.toml`.
 | Part | Turned on by | Gives | Details |
 |---|---|---|---|
 | Sidecars | `sidecars/<name>/` and `sidecars` in `box.toml` | Test services next to the sandbox | [below](#sidecars) |
-| Egress proxy | `egress.toml` | git, `gh`, `glab` and the hosters' MCP servers with a token the sandbox never sees | [usage](usage.md#git-through-the-egress-proxy), [security](security.md#egress-proxy) |
+| Egress proxy | `repos.toml` (https on GitHub or GitLab) | git, `gh`, `glab` and the hosters' MCP servers with a token the sandbox never sees | [usage](usage.md#git-through-the-egress-proxy), [security](security.md#egress-proxy) |
 | LAN exceptions | `gateway.toml` | Named private addresses and ports past the gateway | [reference](reference.md#gatewaytoml) |
 | Home defaults, setup scripts | `sandbox/home-defaults/`, `sandbox/home-setup.d/` | Files and installers for the home | [architecture](architecture.md#preparing-the-home) |
 | Autostart | `box autostart on` | The box starts at login | [usage](usage.md#autostart-at-login) |

@@ -11,7 +11,7 @@ from ...common import (
     interactive,
     run,
 )
-from . import _settings
+from . import _repos, _settings
 from ._box import (
     TEMPLATES,
     check_dir,
@@ -43,6 +43,7 @@ def new(args) -> None:
     if (template / DEFAULTS).is_file():
         settings.update(_settings.read_defaults(template / DEFAULTS))
     gname, gmail = "Coding Agent", "agent@example.invalid"
+    urls = []
     if interactive():
         info(f"New box {box} from template {args.template}:")
         settings["name"] = ask(f"Box name, unique per host [{box.name}]", box.name)
@@ -54,9 +55,12 @@ def new(args) -> None:
             f"Hostname of the sandbox, unique per host [{settings['hostname']}]",
             settings["hostname"],
         )
-        settings["repo"] = ask(
-            "Repository to clone, e.g. git@github.com:me/project.git (empty: none)"
+        url = ask(
+            "Repository to clone, e.g. https://github.com/me/project.git (empty: none)"
         )
+        if url:
+            _repos.parse_url(url)
+            urls.append(url)
         gname = ask(f"Git name of the coding agent [{gname}]", gname)
         gmail = ask(f"Git email of the coding agent [{gmail}]", gmail)
     host = settings["hostname"]
@@ -70,6 +74,8 @@ def new(args) -> None:
     )
     _settings.write(box, settings)
     (box / f"{_settings.FILE}.example").unlink()
+    _repos.write(box, urls)
+    (box / f"{_repos.FILE}.example").unlink()
     (box / "gitconfig.example").rename(box / "gitconfig")
     run(["git", "config", "--file", str(box / "gitconfig"), "user.name", gname])
     run(["git", "config", "--file", str(box / "gitconfig"), "user.email", gmail])

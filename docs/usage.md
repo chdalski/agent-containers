@@ -36,7 +36,7 @@ agent-containers box up
   the login stays in the home volume.
 - `box up` takes some minutes the first time (images, gVisor). It ends
   with `OK:` lines; an `ERROR:` names the step that failed.
-- Change `box.toml`, `gitconfig`, `egress.toml`, `gateway.toml` or the
+- Change `box.toml`, `gitconfig`, `repos.toml`, `gateway.toml` or the
   Dockerfile at any time; they take effect at the next `box up`, which
   restarts the box. Coding agents in it lose their session.
 
@@ -98,29 +98,39 @@ resolve in the box ([security](security.md#ssh-access)).
 The box gets git, `gh`, `glab` and the hosters' MCP servers without a
 token in the sandbox ([how](architecture.md#egress-proxy)).
 
-1. **Create a token** per hoster:
+1. **Create a token** per hoster, and one more for each repository that
+   needs other rights or another owner:
    - GitHub: a fine-grained personal access token for the box's
      repositories: Contents read and write, Metadata read; more for
-     `gh pr`, issues and so on.
+     `gh pr`, issues and so on. It holds for the repositories of one
+     owner (a user or an organisation).
    - GitLab: a project access token, role Developer, scopes
      `read_repository` and `write_repository`, and `api` for `glab`. A
      personal access token works too, but holds for all your projects.
 2. **Store it** in the host's Secret Service. `NAME` is the box name, or
-   the value of `tokens` in `egress.toml`; `KEY` is `github` or `gitlab`:
+   the `secret` in `repos.toml`; `KEY` is `github` or `gitlab` (`box up`
+   names the command for a missing one):
 
    ```sh
    secret-tool store --label="agent-containers NAME KEY" \
      service agent-containers box NAME key KEY
    ```
 
-   With `tokens`, the boxes of one project on several hosts use the same
-   entry, e.g. from a KeePassXC database both hosts open. Each host needs
-   it in its own Secret Service.
-3. **Write `<box>/egress.toml`** ([keys](reference.md#egresstoml)):
+   With a host's `secret`, the boxes of one project on several hosts use
+   the same entry, e.g. from a KeePassXC database both hosts open. Each
+   host needs it in its own Secret Service.
+3. **List the repositories in `<box>/repos.toml`**
+   ([keys](reference.md#repostoml)), with https URLs:
 
    ```toml
-   [github]
-   repos = ["owner/repo"]
+   [[repos]]
+   url = "https://github.com/owner/repo.git"
+
+   [[repos]]
+   url = "https://github.com/some-org/tool.git"
+   secret = "some-org"        # its own token
+
+   [hosts."github.com"]
    api = true
    ```
 

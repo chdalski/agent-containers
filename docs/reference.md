@@ -12,7 +12,8 @@ to use them is in [usage.md](usage.md); what they do inside is in
 - OpenSSH (`ssh`, `ssh-add`) with an ssh-agent that holds your key.
 - Python 3.11 or newer (standard library only), `git`, `curl`, `tar`,
   `zstd`, `ip` (iproute2), `journalctl`.
-- For a box with `egress.toml`: `openssl` and `secret-tool` (libsecret),
+- For a box with tokens (an https repository on GitHub or GitLab in
+  `repos.toml`): `openssl` and `secret-tool` (libsecret),
   and a Secret Service such as KeePassXC or GNOME Keyring.
 - x86_64 or arm64 (aarch64): `platform/gvisor.toml` pins a gVisor release
   for each.
@@ -36,7 +37,7 @@ defaults to the current directory.
 | `box templates` | Lists the templates with the first comment line of their Dockerfile. |
 | `box up [BOX_DIR]` | Clones, builds, writes the units, restarts the box and checks it ([steps](architecture.md#box-up)). |
 | `box down [BOX_DIR]` | Stops the box, removes its units and networks. Volumes, workspace, Podman secrets and `run/` stay. |
-| `box remove [BOX_DIR] [--yes] [--hostkey]` | `down`, then deletes the home volume, every named volume in the box's sidecar units, the image, `run/`, and its Podman secrets while `egress.toml` exists. It asks before it starts. It asks whether to delete the host key; `--hostkey` deletes it without asking. Last it asks whether to delete the box directory; without a terminal it never does. `--yes` asks nothing and keeps the host key and the directory. |
+| `box remove [BOX_DIR] [--yes] [--hostkey]` | `down`, then deletes the home volume, every named volume in the box's sidecar units, the image, `run/`, and its Podman secrets. It asks before it starts. It asks whether to delete the host key; `--hostkey` deletes it without asking. Last it asks whether to delete the box directory; without a terminal it never does. `--yes` asks nothing and keeps the host key and the directory. |
 | `box autostart on\|off [BOX_DIR]` | Starts the box at login, or not. Before the first `box up` it only writes `box.toml`; after it, it writes the units again from the current files. |
 | `box file get PATH_IN_BOX LOCAL [BOX_DIR]`, `box file put LOCAL PATH_IN_BOX [BOX_DIR]` | Copies a file or folder from or to a running box with `scp -r`, through the local jump host. `PATH_IN_BOX` is relative to the home unless it starts with `/`. Takes only the host keys `box up` stored in `run/known_hosts`. |
 | `box status [BOX_DIR]` | Reads the state of one box: units, health, init-home, image, autostart, next step. Suggests `update` once the image is 7 days old. |
@@ -68,9 +69,9 @@ written, so it may not hold whitespace, control characters or `%` `$` `:`
 | `sandbox/home-setup.d/` | you (template), optional | Scripts run in the home when new or changed |
 | `sidecars/<name>/<name>.container` | you (template), optional | A [sidecar](boxes.md#sidecars), started when `sidecars` names it |
 | `gateway.toml` | you, optional | [LAN exceptions](#gatewaytoml) |
-| `egress.toml` | you, optional | [The egress proxy](#egresstoml) |
+| `repos.toml` | you (`box new`) | [Repositories and tokens](#repostoml) |
 | `defaults.toml` | template only | Values `box new` puts into `box.toml`; not read after that |
-| `workspace/<name>/` | `box up`, then the coding agent | The clone of `repo` |
+| `workspace/<name>/` | `box up`, then the coding agent | The clone of a repository of `repos.toml` |
 | `run/` | `box up` | Generated; see below |
 
 | `run/` file | Content |
@@ -79,15 +80,14 @@ written, so it may not hold whitespace, control characters or `%` `$` `:`
 | `runsc-rootless` | runsc with `--ignore-cgroups`; the runtime of sandbox and init container |
 | `known_hosts` | The sandbox's host key, for the login test |
 | `gateway/gateway.nft` | The gateway's nftables rules |
-| `egress-proxy/ca/` | With `egress.toml`: the proxy's CA (`root.crt`, `root.key`, `names`) |
-| `egress-proxy/Caddyfile`, `egress-proxy/environment` | With `egress.toml`: the proxy's config, the sandbox's environment |
+| `egress-proxy/ca/` | With the egress proxy: the proxy's CA (`root.crt`, `root.key`, `names`) |
+| `egress-proxy/Caddyfile`, `egress-proxy/environment` | With the egress proxy: the proxy's config, the sandbox's environment |
 
 ### `box.toml`
 
 ```toml
 name = "myproject"
 hostname = "myproject"
-repo = "git@github.com:owner/repo.git"
 sidecars = ["postgres"]
 autostart = false
 ```
@@ -97,16 +97,18 @@ the next `box up`. No secrets: values end up in unit files.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `name` | the directory's name; `box new` writes it | The box name, part of the names of its units, containers, networks, volumes, image and Podman secrets, and the default of `tokens` in `egress.toml`. Letters, digits, `.`, `_` and `-`, starting with a letter or digit; not `jump`. Unique per host: `box new`, `box up` and `box autostart` refuse a name whose units belong to a box in another directory that still exists and still has that name (a box after `down` has no units, so it is not seen). A moved box takes its units over. A changed name is a new box: the units and volumes of the old name stay behind. |
+| `name` | the directory's name; `box new` writes it | The box name, part of the names of its units, containers, networks, volumes, image and Podman secrets, and the default `secret` in `repos.toml`. Letters, digits, `.`, `_` and `-`, starting with a letter or digit; not `jump`. Unique per host: `box new`, `box up` and `box autostart` refuse a name whose units belong to a box in another directory that still exists and still has that name (a box after `down` has no units, so it is not seen). A moved box takes its units over. A changed name is a new box: the units and volumes of the old name stay behind. |
 | `hostname` | required; `box new` proposes `<box>-<host>` (the box name in hostname characters, and the [host's name](#host-configuration)) | The sandbox's hostname and its name on `agent-containers-ssh-access`, the `HostName` in `ssh_config`. Lowercase letters, digits and inner `-`, at most 63 characters (one DNS label). Unique per host: `box new`, `box up` and `box autostart` refuse a hostname the units of another box use. It should also be unique across hosts. |
-| `repo` | empty | The repository `box up` clones once into `workspace/<name>`; `<name>` is the last part of the URL without `.git`. Empty: no clone. |
-| `sidecars` | `[]` | Folder names in `sidecars/`. Not `gateway`; not `egress-proxy` while `egress.toml` exists. |
+| `sidecars` | `[]` | Folder names in `sidecars/`. Not `gateway`; not `egress-proxy` while the box has the egress proxy. |
 | `autostart` | `false` | Set with `box autostart`. |
 
 A box created before `box.toml` has an `.env` instead (`SANDBOX_HOSTNAME`,
 `REPO_URL`, `SIDECARS`, `AUTOSTART`; the box name is the directory's
 name). Every command reads it; `box up` and `box autostart` replace it
-with a `box.toml` of the same settings.
+with a `box.toml` of the same settings. A box from before `repos.toml`
+has `repo` in `box.toml` and an `egress.toml`; every command reads them,
+and `box up` replaces them with a `repos.toml` (an SSH `repo` the proxy
+served becomes its https URL, the way git took through `insteadOf`).
 
 ### `gateway.toml`
 
@@ -121,28 +123,42 @@ gateway drops unless allowed: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`,
 `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.168.0.0/16`,
 `224.0.0.0/3`. IPv6 is dropped completely.
 
-### `egress.toml`
+### `repos.toml`
 
 ```toml
-tokens = "myproject"         # optional; default: the box name
+[[repos]]
+url = "https://github.com/owner/repo.git"
+name = "repo"                # optional; default: the URL's last part
+secret = "owner"             # optional; default: the host's
 
-[github]
-repos = ["owner/repo"]       # git gets the token for these only
+[[repos]]
+url = "https://gitlab.com/group/sub/project.git"
+
+[hosts."github.com"]         # only where the defaults do not fit
+secret = "myproject"         # optional; default: the box name
 api = true                   # optional, default false
 
-[gitlab]
-host = "gitlab.com"          # optional; a self-managed GitLab's name
-repos = ["group/sub/project"]
-api = true
+[hosts."git.example.org"]
+type = "gitlab"              # a self-managed GitLab
 ```
+
+`box up` clones every repository whose directory in `workspace/` is
+missing; it never changes or deletes one that exists. The egress proxy
+runs when an https repository is on a host with a type, or a host has
+`api = true`. Other top-level keys and unknown keys are errors.
 
 | Key | Rules |
 |---|---|
-| `tokens` | Letters, digits, `.`, `_`, `-`. The `box` attribute of the Secret Service entries ([how to store them](usage.md#git-through-the-egress-proxy)). |
-| `[github]`, `[gitlab]` | One table per hoster; at least one. Other top-level keys are errors. Unknown keys inside a table are ignored. GitHub Enterprise is not supported (no `host`). |
-| `repos` | GitHub `owner/repo`; GitLab `group(/subgroup)*/project`. Git requests to these paths get the token. |
-| `api` | `true` or `false`. `true`: every API request gets the token (GitHub's REST, GraphQL and MCP server; GitLab's `/api/v4/` and `/api/graphql`). `false`: the sandbox's own token headers are removed. |
-| `host` | GitLab only; a DNS name with at least one dot. |
+| `url` | `https://host/path`, `git@host:path` or `ssh://git@host/path`; no user, port or query. GitHub: `owner/repo`; GitLab: `group(/subgroup)*/project`. https on a host with a type goes through the egress proxy with a token; SSH is cloned with your ssh-agent. |
+| `name` | The directory in `workspace/`. Letters, digits, `.`, `_`, `-`; unique in the box, like the repositories. |
+| `secret` (repository) | Its own token instead of the host's default; https on GitHub or GitLab only. |
+| `secret` (host) | The host's default token. Letters, digits, `.`, `_`, `-`. |
+| `api` | `true` or `false`. `true`: every API request gets the host's default token (GitHub's REST, GraphQL and MCP server; GitLab's `/api/v4/` and `/api/graphql`). `false`: the sandbox's own token headers are removed. Needs a type. |
+| `type` | `gitlab` for a self-managed GitLab. `github.com` and `gitlab.com` have theirs; another host without one gets no token. GitHub Enterprise is not supported. |
+
+A token is the Secret Service entry with the attributes `service
+agent-containers box <secret> key <github|gitlab>`, plus `host <host>`
+for a self-managed GitLab ([how to store it](usage.md#git-through-the-egress-proxy)).
 
 ### `defaults.toml`
 
@@ -220,7 +236,7 @@ and boxes do not collide:
 
 | Of | Names |
 |---|---|
-| A box | Units and containers `-<box>-sandbox`, `-<box>-init-home`, `-<box>-gateway`, `-<box>-egress-proxy`, `-<box>-<sidecar>`; networks `-<box>-outbound`, `-<box>-egress`, `-<box>-services`; image `-<box>-sandbox`; volumes `-<box>-home`, `-<box>-hostkeys`; Podman secrets `-<box>-github`, `-<box>-gitlab` |
+| A box | Units and containers `-<box>-sandbox`, `-<box>-init-home`, `-<box>-gateway`, `-<box>-egress-proxy`, `-<box>-<sidecar>`; networks `-<box>-outbound`, `-<box>-egress`, `-<box>-services`; image `-<box>-sandbox`; volumes `-<box>-home`, `-<box>-hostkeys`; Podman secrets `-<box>-github`, `-<box>-gitlab` (a host's default token), `-<box>-<github\|gitlab>[-<host>][-<secret>]` (another host or token), labelled `agent-containers.box=<box>` |
 | The jump host | Unit and container `agent-containers-jump`, volume `agent-containers-jump-hostkeys`, image `agent-containers-jump` |
 | Shared | Network `agent-containers-ssh-access`; images `agent-containers-base:<tag>`, `agent-containers-gateway` |
 

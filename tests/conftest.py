@@ -12,10 +12,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 @pytest.fixture
 def make_box(tmp_path):
-    """make_box(name, egress=None, sidecars="", directory=None) -> the box
-    directory (tmp_path/<directory or name>)."""
+    """make_box(name, egress=None, sidecars="", directory=None, repos=None)
+    -> the box directory (tmp_path/<directory or name>). egress: a former
+    box's egress.toml; repos: repos.toml."""
 
-    def make(name="demo", egress=None, sidecars="", directory=None):
+    def make(name="demo", egress=None, sidecars="", directory=None, repos=None):
         box = tmp_path / (directory or name)
         (box / "sandbox").mkdir(parents=True)
         listed = ", ".join(f'"{s}"' for s in sidecars.split())
@@ -28,6 +29,8 @@ def make_box(tmp_path):
         )
         if egress is not None:
             (box / "egress.toml").write_text(egress)
+        if repos is not None:
+            (box / "repos.toml").write_text(repos)
         return box
 
     return make

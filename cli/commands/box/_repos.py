@@ -1,0 +1,280 @@
+"""repos.toml: the repositories of a box and the hosts it reaches them on.
+
+  [[repos]]
+  url = "https://github.com/owner/repo.git"   # the scheme picks the way
+  name = "repo"         # optional: the directory (default: from the URL)
+  secret = "other"      # optional: its own token instead of the host's
+
+  [hosts."github.com"]  # only where the defaults do not fit
+  secret = "project"    # the host's default token (default: the box name)
+  api = true            # the API and MCP get the default token
+  [hosts."git.example.org"]
+  type = "gitlab"       # a self-managed GitLab
+
+github.com and gitlab.com are known; any other host needs `type` for a
+token, or its repositories pass without one. HTTPS repositories on a host
+with a type get a token from the egress proxy (_egress.py). SSH URLs
+(git@host:path, ssh://git@host/path) stay as they are.
+
+Boxes from before repos.toml name their repository as `repo` in box.toml
+and the proxy's in egress.toml. They are read the same way; box up
+replaces them with a repos.toml (migrate), so the read-only commands
+never change a box.
+"""
+
+import re
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from ...common import REPO_DIR, Fail
+from . import _settings
+
+FILE = "repos.toml"
+LEGACY = "egress.toml"
+EXAMPLE = REPO_DIR / "templates" / "box" / "common" / "repos.toml.example"
+NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+SECRET = re.compile(r"[A-Za-z0-9_.-]+")
+HOST = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
+SEGMENT = r"[A-Za-z0-9_.-]+"
+# What a hoster calls a repository: GitHub owner/repo, GitLab
+# group(/subgroup)*/project.
+PATHS = {
+    "github": re.compile(rf"{SEGMENT}/{SEGMENT}"),
+    "gitlab": re.compile(rf"{SEGMENT}(/{SEGMENT})+"),
+}
+FORMS = {"github": "owner/repo", "gitlab": "group/project"}
+KNOWN = {"github.com": "github", "gitlab.com": "gitlab"}
+DEFAULT_HOST = {kind: host for host, kind in KNOWN.items()}
+HOST_KEYS = {"secret": str, "api": bool, "type": str}
+REPO_KEYS = {"url": str, "name": str, "secret": str}
+
+
+@dataclass
+class Repo:
+    url: str
+    scheme: str  # https or ssh
+    host: str
+    path: str  # without .git
+    name: str  # the directory
+    secret: str  # empty: the host's default
+
+
+@dataclass
+class Host:
+    name: str
+    type: str  # github, gitlab, or empty: no token
+    secret: str  # the default token
+    api: bool
+
+
+def parse_url(url: str) -> tuple:
+    """(scheme, host, path without .git) of an https or SSH URL."""
+    for scheme, pattern in (
+        ("https", r"https://(?P<host>[^/@:]+)/(?P<path>[^?#]+?)/?"),
+        ("ssh", r"git@(?P<host>[^/@:]+):(?P<path>[^?#]+?)/?"),
+        ("ssh", r"ssh://git@(?P<host>[^/@:]+)/(?P<path>[^?#]+?)/?"),
+    ):
+        m = re.fullmatch(pattern, url)
+        if m and HOST.fullmatch(m["host"]):
+            path = m["path"].removesuffix(".git")
+            if re.fullmatch(rf"{SEGMENT}(/{SEGMENT})+", path) and ".." not in path:
+                return scheme, m["host"], path
+    raise Fail(
+        f"'{url}' is no repository URL (https://host/owner/repo, "
+        "git@host:owner/repo or ssh://git@host/owner/repo)",
+        2,
+    )
+
+
+def _typed(value, kind, where: str, key: str):
+    if not isinstance(value, kind):
+        expected = {str: "a string", bool: "true or false"}[kind]
+        raise Fail(f"{where}: {key} = {value!r}: use {expected}", 2)
+    return value
+
+
+def _check_keys(table, known: dict, where: str) -> None:
+    if not isinstance(table, dict):
+        raise Fail(f"{where}: use a table", 2)
+    unknown = sorted(set(table) - set(known))
+    if unknown:
+        raise Fail(
+            f"{where}: unknown key {', '.join(unknown)} (known: {', '.join(known)})", 2
+        )
+
+
+class Repos:
+    """The repositories and hosts of one box."""
+
+    def __init__(self, repos: list, hosts: dict, legacy: bool = False):
+        self.repos = repos
+        self.hosts = hosts
+        self.legacy = legacy  # read from box.toml and egress.toml
+
+    @classmethod
+    def parse(cls, settings: dict, box_name: str, where: str) -> "Repos":
+        _check_keys(settings, {"repos": list, "hosts": dict}, where)
+        if not isinstance(settings.get("repos", []), list):
+            raise Fail(f"{where}: repos: use [[repos]] entries", 2)
+        if not isinstance(settings.get("hosts", {}), dict):
+            raise Fail(f'{where}: hosts: use [hosts."<host>"] tables', 2)
+        hosts = {}
+        for host, table in settings.get("hosts", {}).items():
+            at = f'{where} [hosts."{host}"]'
+            if not HOST.fullmatch(host):
+                raise Fail(f"{at}: '{host}' is not a host name", 2)
+            _check_keys(table, HOST_KEYS, at)
+            kind = _typed(table.get("type", KNOWN.get(host, "")), str, at, "type")
+            if kind not in ("", *PATHS):
+                raise Fail(f"{at}: type = '{kind}': use {' or '.join(PATHS)}", 2)
+            if host in KNOWN and kind != KNOWN[host]:
+                raise Fail(f"{at}: {host} is {KNOWN[host]}", 2)
+            if kind == "github" and host != "github.com":
+                raise Fail(f"{at}: GitHub Enterprise is not supported", 2)
+            secret = _typed(table.get("secret", box_name), str, at, "secret")
+            if not SECRET.fullmatch(secret):
+                raise Fail(f"{at}: secret '{secret}': letters, digits, _ . -", 2)
+            api = _typed(table.get("api", False), bool, at, "api")
+            if api and not kind:
+                raise Fail(f"{at}: api needs a type (github or gitlab)", 2)
+            hosts[host] = Host(host, kind, secret, api)
+        repos = []
+        entries = settings.get("repos", [])
+        for i, entry in enumerate(entries):
+            at = f"{where} [[repos]] #{i + 1}"
+            _check_keys(entry, REPO_KEYS, at)
+            if "url" not in entry:
+                raise Fail(f"{at}: url is missing", 2)
+            url = _typed(entry["url"], str, at, "url")
+            scheme, host, path = parse_url(url)
+            if host not in hosts:
+                hosts[host] = Host(host, KNOWN.get(host, ""), box_name, False)
+            kind = hosts[host].type
+            if kind and not PATHS[kind].fullmatch(path):
+                raise Fail(f"{at}: '{path}' is not {FORMS[kind]} on {host}", 2)
+            name = _typed(entry.get("name", path.rsplit("/", 1)[-1]), str, at, "name")
+            if not NAME.fullmatch(name):
+                raise Fail(f"{at}: name '{name}': letters, digits, _ . -", 2)
+            secret = _typed(entry.get("secret", ""), str, at, "secret")
+            if secret and not SECRET.fullmatch(secret):
+                raise Fail(f"{at}: secret '{secret}': letters, digits, _ . -", 2)
+            if secret and (scheme != "https" or not kind):
+                raise Fail(f"{at}: secret needs an https URL on GitHub or GitLab", 2)
+            repos.append(Repo(url, scheme, host, path, name, secret))
+        for kind, word in (("name", "directory"), ("url", "URL")):
+            seen = set()
+            for r in repos:
+                value = getattr(r, kind) if kind == "name" else (r.host, r.path)
+                if value in seen:
+                    raise Fail(f"{where}: two repositories with the {word} {value}", 2)
+                seen.add(value)
+        return cls(repos, hosts)
+
+    @classmethod
+    def load(cls, box_dir: Path, box_name: str, repo: str = "") -> "Repos":
+        """repos.toml, or the former box.toml `repo` and egress.toml."""
+        path = box_dir / FILE
+        if path.is_file():
+            if repo:
+                raise Fail(
+                    f"{box_dir / _settings.FILE}: repo: move it to {FILE} as a [[repos]] url",
+                    2,
+                )
+            if (box_dir / LEGACY).is_file():
+                raise Fail(
+                    f"{box_dir / LEGACY}: {FILE} replaces it; move its entries there",
+                    2,
+                )
+            return cls.parse(_read(path), box_name, str(path))
+        settings = legacy_settings(box_dir, box_name, repo)
+        repos = cls.parse(settings, box_name, str(box_dir / LEGACY))
+        repos.legacy = bool(repo) or (box_dir / LEGACY).is_file()
+        return repos
+
+    def https(self) -> list:
+        return [r for r in self.repos if r.scheme == "https"]
+
+
+def _read(path: Path) -> dict:
+    try:
+        return tomllib.loads(path.read_text())
+    except tomllib.TOMLDecodeError as e:
+        raise Fail(f"{path}: {e}", 2) from None
+
+
+def legacy_settings(box_dir: Path, box_name: str, repo: str) -> dict:
+    """repos.toml's settings from a former box: the egress proxy's
+    repositories as https URLs, and box.toml's repo first. An SSH repo the
+    proxy serves becomes its https URL: git took that way already, through
+    the proxy's insteadOf."""
+    egress = _read(box_dir / LEGACY) if (box_dir / LEGACY).is_file() else {}
+    tokens = egress.pop("tokens", box_name)
+    hosts, urls = {}, []
+    for kind in PATHS:
+        table = egress.pop(kind, None)
+        if table is None:
+            continue
+        where = f"{box_dir / LEGACY} [{kind}]"
+        if not isinstance(table, dict):
+            raise Fail(f"{where}: use a table", 2)
+        host = table.get("host", DEFAULT_HOST[kind])
+        if kind == "github" and "host" in table:
+            raise Fail(f"{where}: host: GitHub has none", 2)
+        entry = {}
+        if host not in KNOWN:
+            entry["type"] = kind
+        if tokens != box_name:
+            entry["secret"] = tokens
+        if table.get("api", False):
+            entry["api"] = table["api"]
+        hosts[host] = entry
+        repos = table.get("repos", [])
+        if not isinstance(repos, list) or not all(isinstance(r, str) for r in repos):
+            raise Fail(f'{where}: repos = ["{FORMS[kind]}", …]', 2)
+        urls += [f"https://{host}/{r}.git" for r in repos]
+    if egress:
+        raise Fail(f"{box_dir / LEGACY}: unknown {', '.join(sorted(egress))}", 2)
+    if repo:
+        _, host, path = parse_url(repo)
+        proxied = f"https://{host}/{path}.git"
+        if proxied in urls:
+            urls.remove(proxied)
+            urls.insert(0, proxied)
+        else:
+            urls.insert(0, repo)
+    return {"repos": [{"url": u} for u in urls], "hosts": hosts}
+
+
+def render(settings: dict) -> str:
+    """A repos.toml: the commented example, then these entries."""
+    lines = [EXAMPLE.read_text().rstrip("\n"), ""]
+    for entry in settings.get("repos", []):
+        lines.append("[[repos]]")
+        lines += [f"{k} = {_settings.toml_value(v)}" for k, v in entry.items()]
+        lines.append("")
+    for host, table in settings.get("hosts", {}).items():
+        lines.append(f"[hosts.{_settings.toml_value(host)}]")
+        lines += [f"{k} = {_settings.toml_value(v)}" for k, v in table.items()]
+        lines.append("")
+    return "\n".join(lines)
+
+
+def write(box_dir: Path, urls: list) -> None:
+    """A new box's repos.toml with these URLs."""
+    (box_dir / FILE).write_text(render({"repos": [{"url": u} for u in urls]}))
+
+
+def migrate(box_dir: Path, box_name: str, repo: str) -> bool:
+    """Writes repos.toml from a former box's repo (box.toml) and
+    egress.toml, then removes those; True if it did."""
+    if (box_dir / FILE).is_file() or not (repo or (box_dir / LEGACY).is_file()):
+        return False
+    text = render(legacy_settings(box_dir, box_name, repo))
+    Repos.parse(tomllib.loads(text), box_name, str(box_dir / FILE))  # still valid
+    (box_dir / FILE).write_text(text)
+    if (box_dir / LEGACY).is_file():
+        (box_dir / LEGACY).unlink()
+    if repo:
+        _settings.remove_key(box_dir, "repo")
+    return True

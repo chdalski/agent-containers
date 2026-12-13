@@ -1,20 +1,18 @@
 
-# GitHub. Git: the token only for the box's repositories; anything else on
-# github.com (public clones, release downloads) passes without it.
+# GitHub. Git: each of the box's repositories with its token (one handle
+# per token, rendered from repos.toml); anything else on github.com (public
+# clones, release downloads) passes without one.
 github.com {
 	import proxy_ca
-	@repo path ${REPO_PATHS}
-	handle @repo {
-		request_header Authorization "Basic {env.GITHUB_AUTH}"
-		import upstream github.com
-	}
+${REPO_HANDLES}
 	handle {
 		request_header -Authorization
 		import upstream github.com
 	}
 }
 
-# gh, the API and GitHub's MCP server. With api = true the token goes to
+# gh, the API and GitHub's MCP server. With api = true the host's default
+# token goes to
 # every request here, limited only by its own permissions: GraphQL names no
 # repository in its path. Otherwise none, and only public data answers
 # (release lookups, public repositories).

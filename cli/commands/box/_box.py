@@ -1,6 +1,7 @@
 """What several `box` subcommands share."""
 
 import json
+import os
 import re
 import subprocess
 import time
@@ -22,7 +23,7 @@ from ...common import (
 )
 from ...ssh import jump_options, local_endpoint
 from ..jump import _jump as jump_host
-from . import _egress, _gateway, _gvisor, _settings
+from . import _egress, _gateway, _gvisor, _repos, _settings
 
 PLATFORM = REPO_DIR / "platform" / "box"
 BASES = REPO_DIR / "platform" / "base"
@@ -218,7 +219,8 @@ class Box:
         self.outbound_unit = f"{prefix}-outbound.network"
         self.hostname = settings["hostname"]
         check_hostname_form(self.hostname, f"{self.settings_file}: ")
-        self.repo_url = settings["repo"]
+        self.legacy_repo = settings["repo"]  # moved to repos.toml by migrate
+        self.repos = _repos.Repos.load(self.dir, self.name, self.legacy_repo)
         self.autostart = settings["autostart"]
         # Sidecar name -> (its unit file name, its source file in the box).
         self.sidecars = {}
@@ -239,13 +241,14 @@ class Box:
             f"{prefix}-{_gateway.NAME}.container",
             _gateway.PLATFORM / f"{_gateway.NAME}.container",
         )
-        # The egress proxy is a sidecar from the platform, named by egress.toml.
-        self.egress = _egress.Egress.load(self.dir, self.name)
+        # The egress proxy is a sidecar from the platform, for the
+        # repositories and hosts of repos.toml that need a token.
+        self.egress = _egress.Egress.load(self.dir, self.name, self.repos)
         if self.egress:
             if _egress.NAME in self.sidecars:
                 raise Fail(
                     f"{self.settings_file}: sidecars names {_egress.NAME}, which "
-                    f"{_egress.FILE} now provides; remove it from sidecars and "
+                    f"{_repos.FILE} now provides; remove it from sidecars and "
                     f"delete {self.dir}/sidecars/{_egress.NAME}/",
                     2,
                 )
@@ -260,6 +263,13 @@ class Box:
         if _settings.migrate(self.dir):
             self.settings_file = self.dir / _settings.FILE
             info(f"Replaced {self.dir}/{_settings.LEGACY} with {self.settings_file}.")
+        if _repos.migrate(self.dir, self.name, self.legacy_repo):
+            self.legacy_repo = ""
+            self.repos.legacy = False
+            info(
+                f"Wrote {self.dir}/{_repos.FILE} from repo in {_settings.FILE} and "
+                f"{_repos.LEGACY}, and removed those."
+            )
 
     def sidecar_services(self) -> list:
         return [quadlet.service(unit) for unit, _ in self.sidecars.values()]
@@ -315,19 +325,29 @@ def write_runtime_wrapper(box: Box) -> None:
 
 
 def clone_workspace(box: Box) -> None:
-    """Clones repo (box.toml) once into workspace/<name>, with the host's
-    ssh-agent, before the coding agent ever had access. Never runs git
-    there again: from then on the clone is the coding agent's, and the host
-    executes nothing from it."""
+    """Clones each repository of repos.toml that is missing into
+    workspace/<name>, with the host's git and ssh-agent, before the coding
+    agent ever had access. Never runs git in a clone again: from then on it
+    is the coding agent's, and the host executes nothing from it. A private
+    https repository needs the host's own credentials, which git does not
+    ask for here; one that fails is left to clone in the box, through the
+    egress proxy, and the box starts anyway."""
     (box.dir / "workspace").mkdir(exist_ok=True)
-    if not box.repo_url:
-        return
-    name = box.repo_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
-    target = box.dir / "workspace" / name
-    if (target / ".git").is_dir():
-        return
-    info(f"Cloning {box.repo_url} into workspace/{name}")
-    run(["git", "clone", box.repo_url, str(target)])
+    for repo in box.repos.repos:
+        target = box.dir / "workspace" / repo.name
+        if target.exists():
+            continue
+        info(f"Cloning {repo.url} into workspace/{repo.name}")
+        result = subprocess.run(
+            ["git", "clone", "--quiet", repo.url, str(target)],
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            check=False,
+        )
+        if result.returncode != 0:
+            warn(
+                f"could not clone {repo.url} on the host; clone it in the box: "
+                f"git clone {repo.url} ~/workspace/{repo.name}"
+            )
 
 
 def bases(box: Box) -> list:

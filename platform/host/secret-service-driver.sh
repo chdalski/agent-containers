@@ -2,7 +2,7 @@
 # A Podman "shell" secret driver backed by the host's Secret Service. A
 # secret holds only the attributes of a Secret Service item; the value stays
 # there and is read at each container start. agent-containers creates the
-# secrets it needs (box up with egress.toml); by hand, with the attributes
+# secrets it needs (box up with tokens in repos.toml); by hand, with the attributes
 # on stdin:
 #
 #   D=$PWD/platform/host/secret-service-driver.sh

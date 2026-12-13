@@ -25,7 +25,7 @@ FROM localhost/agent-containers-base:ubuntu-26.04
 # chosen per project by rust-toolchain.toml. mold: the linker that
 # home-defaults/.cargo/config.toml selects.
 # gh and glab: the GitHub and GitLab CLIs; their tokens come from the box's
-# egress proxy (egress.toml), not from the sandbox.
+# egress proxy (repos.toml), not from the sandbox.
 # xvfb and the libraries after it: Electron apps run headless, e.g. VS Code
 # for the integration tests of VS Code extensions. System libraries need
 # root, so they belong here; a project's own tools come from its repository

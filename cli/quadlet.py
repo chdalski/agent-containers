@@ -120,7 +120,7 @@ def stop(services: list) -> None:
     # Only units systemd knows: one unknown unit fails the whole call and
     # stops none of the others. The list comes from the box's current
     # settings and may name a unit its last up did not write (e.g. after
-    # adding an egress.toml).
+    # adding a repository that needs a token).
     known = subprocess.run(
         ["systemctl", "--user", "list-units", "--all", "--plain", "--no-legend",
          "--full", *services],

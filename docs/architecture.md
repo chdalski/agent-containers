@@ -28,7 +28,7 @@ Host
 | `sandbox` | runsc (gVisor's own network stack) | sshd, Orca's server, coding agents, the clone. Named `hostname` (`box.toml`) on `ssh-access`. |
 | `init` | runsc | Prepares the home before each start of the sandbox, then exits. |
 | `gateway` | crun | The sandbox's and the init container's route to the internet; drops private ranges. |
-| `egress-proxy` | crun | With `egress.toml`: adds the tokens on the way to the hosters. |
+| `egress-proxy` | crun | With tokens in `repos.toml`: adds them on the way to the hosters. |
 | Sidecars | crun | Test services, only on `services`. |
 
 The sandbox publishes no port; the jump host reaches its sshd over
@@ -50,7 +50,7 @@ Each box is a directory of Quadlet units in
 | `agent-containers-<box>-sandbox.container` | `platform/box/sandbox.container` | The sandbox: gVisor, keep-id, mounts, networks |
 | `agent-containers-<box>-init-home.container` | `platform/box/init-home.container` | The init container init-home: a oneshot with the sandbox's image, as `box-user`, with the home volume |
 | `agent-containers-<box>-gateway.container` | `platform/gateway/gateway.container` | The gateway: `NET_ADMIN` in its own namespace, forwarding on |
-| `agent-containers-<box>-egress-proxy.container` | `platform/sidecars/egress-proxy/egress-proxy.container` | The egress proxy, with `egress.toml` only |
+| `agent-containers-<box>-egress-proxy.container` | `platform/sidecars/egress-proxy/egress-proxy.container` | The egress proxy, when `repos.toml` needs a token |
 | `agent-containers-<box>-<name>.container` | `<box>/sidecars/<name>/<name>.container` | A sidecar named in `sidecars` |
 | `agent-containers-<box>-outbound.network`, `-egress.network`, `-services.network` | `platform/box/*.network` | The box's networks |
 | `agent-containers-jump.container`, `agent-containers-jump-ssh-access.network` | `platform/jump/` | The jump host and the shared network |
@@ -99,14 +99,17 @@ Runs on the host as you, with your git and your ssh-agent:
    SHA-512 in that file.
 2. Writes `run/runsc-rootless` (runsc with `--ignore-cgroups`) and
    `run/authorized_keys` from `ssh-add -L`.
-3. Clones `repo` into `workspace/<name>` if the clone is missing, with
-   your SSH key. The host never runs git there again.
+3. Clones each repository of `repos.toml` into `workspace/<name>` if that
+   directory is missing, with your git and ssh-agent and without a
+   prompt; one that fails (a private https repository the host has no
+   credentials for) is a warning, and the box starts without it. The host
+   never runs git there again.
 4. Chooses the outbound subnet (once per network) and writes the
    gateway's rules from `gateway.toml` into `run/gateway/gateway.nft`.
-5. With `egress.toml`: writes the CA, the Caddyfile and the sandbox's
+5. With the egress proxy: writes the CA, the Caddyfile and the sandbox's
    environment; checks with `secret-tool lookup` that each token exists (a
    locked Secret Service asks to unlock); creates one Podman secret per
-   hoster with the attributes only; warns if `ForwardAgent` is on for the
+   token with the attributes only; warns if `ForwardAgent` is on for the
    box's hostname.
 6. Builds the base its `FROM` line names, the sandbox image and the
    gateway's image with `podman build` (output only on failure), and
@@ -118,7 +121,7 @@ Runs on the host as you, with your git and your ssh-agent:
 9. Restarts the box's services. systemd starts the networks, the gateway,
    the sidecars and the init container, then the sandbox; the restart
    returns once the sandbox is healthy.
-10. Deletes the Podman secrets of hosters `egress.toml` no longer names.
+10. Deletes the box's Podman secrets no token of `repos.toml` uses.
 11. Checks: the init container succeeded, the sandbox runs on runsc, its
     only default route is the gateway, keep-id is in effect, and a login
     through the jump host works the way a client logs in.
@@ -255,8 +258,10 @@ In the sandbox the hosters' names resolve to the proxy: they are aliases
 of the proxy on the `services` network. They resolve to the proxy inside
 the proxy too, so Caddy looks the real addresses up from `9.9.9.9` and
 `1.1.1.1`, IPv4 only (the box's networks have no IPv6). The proxy starts
-with the token as an environment variable; its entrypoint builds the
-Basic auth values for git from it.
+with each token as an environment variable (`TOKEN_<n>`); its entrypoint
+builds the Basic auth values for git from them (`AUTH_<n>`). Each token
+has its own path matcher in the Caddyfile with the paths of its
+repositories; the API gets the host's default token.
 
 ### A `git push` from the box
 
@@ -269,7 +274,7 @@ sequenceDiagram
   Note over git: remote git@github.com:owner/repo<br/>insteadOf turns it into https://github.com/…
   git->>proxy: HTTPS to github.com (resolves to the proxy)
   Note over git,proxy: TLS with the proxy's CA,<br/>valid only for the hosters' names
-  proxy->>proxy: path in repos? add the token
+  proxy->>proxy: whose path? add that token
   proxy->>hoster: request with token (IPv4)
   hoster-->>git: answer, through the proxy
 ```
@@ -298,9 +303,9 @@ with the host).
 | systemd + Quadlet | host, user session | turns units into services, starts them at login | units | secrets |
 | Secret Service | host, your session | hands out tokens by attributes | the tokens | — |
 | Podman secret | host, Podman | refers to the entry through the driver | `service … box … key …` | the value: nothing on disk |
-| egress-proxy | container, crun | adds the token per path, TLS with its own CA | the token in its environment, the CA key | your SSH key |
+| egress-proxy | container, crun | adds a token per path, TLS with its own CA | the tokens in its environment, the CA key | your SSH key |
 | sandbox | container, gVisor | sshd, coding agent, Orca's server, the clone | home, workspace, the CA's certificate | token, CA key, a container API; your SSH key unless forwarded |
-| init | container, gVisor | prepares the home, then exits | nothing | token |
+| init-home | container, gVisor | prepares the home, then exits | nothing | token |
 | gateway | container, crun | forwards, masquerades, drops private ranges | its rules | token, the content of TLS connections |
 | jump | container, crun | the host's only SSH port | its host key, `authorized_keys` | the content of connections |
 
