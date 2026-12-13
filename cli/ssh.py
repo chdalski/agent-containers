@@ -1,5 +1,6 @@
 """SSH helpers: the authorized key from the ssh-agent, client options."""
 
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -22,19 +23,29 @@ def write_authorized_keys(path: Path) -> None:
     path.chmod(0o644)
 
 
-def client_options(known_hosts: Path) -> list:
-    """Options for test logins: no prompts, a private known_hosts file
-    that accepts a new host key once."""
+def client_options(known_hosts: Path, strict: bool = False) -> list:
+    """Options without prompts and with a private known_hosts file. Test
+    logins accept a new host key once; strict ones take only the keys
+    already there."""
     return [
         "-o",
         "BatchMode=yes",
         "-o",
         "ConnectTimeout=3",
         "-o",
-        "StrictHostKeyChecking=accept-new",
+        f"StrictHostKeyChecking={'yes' if strict else 'accept-new'}",
         "-o",
         f"UserKnownHostsFile={known_hosts}",
     ]
+
+
+def jump_options(known_hosts: Path, published: str, strict: bool = False) -> list:
+    """client_options plus the way through the jump host at `published`
+    (podman port output), as ProxyJump does it."""
+    _, port, host = local_endpoint(published)
+    opts = client_options(known_hosts, strict)
+    proxy = shlex.join(["ssh", *opts, "-W", "%h:%p", "-p", port, f"jump@{host}"])
+    return [*opts, "-o", f"ProxyCommand={proxy}"]
 
 
 def local_endpoint(published: str) -> tuple[str, str, str]:

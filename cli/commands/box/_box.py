@@ -2,7 +2,6 @@
 
 import json
 import re
-import shlex
 import subprocess
 import time
 from pathlib import Path
@@ -21,7 +20,7 @@ from ...common import (
     succeeds,
     warn,
 )
-from ...ssh import client_options, local_endpoint
+from ...ssh import jump_options, local_endpoint
 from ..jump import _jump as jump_host
 from . import _egress, _gateway, _gvisor, _settings
 
@@ -509,18 +508,13 @@ def check_keep_id(box: Box) -> None:
 def login_works(box: Box, published: str, quiet: bool = False) -> bool:
     """One login through the jump host at `published` (podman port output),
     the way an SSH client does with ProxyJump."""
-    _, jport, jhost = local_endpoint(published)
-    opts = client_options(box.run / "known_hosts")
-    proxy = shlex.join(["ssh", *opts, "-W", "%h:%p", "-p", jport, f"jump@{jhost}"])
     output = subprocess.DEVNULL if quiet else None
     return (
         subprocess.run(
             [
                 "ssh",
                 "-n",
-                *opts,
-                "-o",
-                f"ProxyCommand={proxy}",
+                *jump_options(box.run / "known_hosts", published),
                 f"{BOX_USER}@{box.hostname}",
                 "dmesg | head -1; hostname",
             ],

@@ -13,6 +13,10 @@ with rootless Podman and systemd (Quadlet).
   box autostart on|off [BOX_DIR]
                        start the box at login or not
   box status [BOX_DIR] the state of one box: units, init-home, image, autostart
+  box file get PATH_IN_BOX LOCAL [BOX_DIR]
+  box file put LOCAL PATH_IN_BOX [BOX_DIR]
+                       copy files or folders from or to a running box (scp
+                       through the jump host; PATH_IN_BOX relative to the home)
   box list             the boxes of this host, one line each
 
 BOX_DIR defaults to the current directory. A box is a directory outside
@@ -38,7 +42,7 @@ init container get gVisor through --runtime; the sidecars run with the
 normal runtime (crun).
 """
 
-from . import autostart, down, new, remove, status, templates, up
+from . import autostart, down, file, new, remove, status, templates, up
 from . import list as list_
 
 
@@ -93,3 +97,17 @@ def register(commands) -> None:
     p.add_argument("state", choices=("on", "off"))
     p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
     p.set_defaults(func=autostart.set_autostart)
+    p = actions.add_parser(
+        "file", help="copy files or folders from or to a running box (scp)"
+    )
+    directions = p.add_subparsers(dest="direction", required=True, metavar="get|put")
+    d = directions.add_parser("get", help="from the box to the host")
+    d.add_argument("path", metavar="PATH_IN_BOX", help="relative to the home")
+    d.add_argument("local", metavar="LOCAL", help="a path on this host")
+    d.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
+    d.set_defaults(func=file.get)
+    d = directions.add_parser("put", help="from the host to the box")
+    d.add_argument("local", metavar="LOCAL", help="a path on this host")
+    d.add_argument("path", metavar="PATH_IN_BOX", help="relative to the home")
+    d.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
+    d.set_defaults(func=file.put)

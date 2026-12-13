@@ -80,6 +80,19 @@ box is its `hostname` from `box.toml`. Then `ssh myproject`.
 - Orca installs its server in the home volume; the pairing survives a
   new container. It reconnects on its own after the box restarts.
 
+## Exchange files
+
+```sh
+agent-containers box file put report.pdf inbox/ ~/boxes/myproject
+agent-containers box file get workspace/myproject/out ./out ~/boxes/myproject
+```
+
+Paths in the box are relative to its home. The box must run; `box file`
+goes through the jump host on this host. From another machine, or with a
+file manager, use the alias from `~/.ssh/config`: `scp`, `sftp` and SFTP
+clients work as they are (`scp myproject:notes.md .`). Links in the box
+resolve in the box ([security](security.md#ssh-access)).
+
 ## Git through the egress proxy
 
 The box gets git, `gh`, `glab` and the hosters' MCP servers without a

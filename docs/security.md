@@ -146,6 +146,17 @@ files they do not need.
   services (its sshd, ports Podman publishes) to the overlay. Protect the
   account with a second factor. A sandbox reaches no machine on the
   overlay: its gateway drops `100.64.0.0/10`.
+- **Files over SSH:** the sandbox's sshd offers SFTP (Ubuntu's
+  default), which `box file`, `scp`, `sftp` and file managers use; it
+  grants nothing a shell login does not. scp and sftp resolve links in
+  the box, so a link the coding agent planted reaches only files of the
+  box. sshfs differs: a mount lets programs on the host follow such a
+  link to a host file unless sshfs refuses it (`contain_symlinks`, the
+  default since sshfs 3.7.5) or the box resolves it (`-o
+  follow_symlinks`); with `no_contain_symlinks` a write through a link
+  overwrote a host file ([findings](findings.md#files-over-ssh-through-the-jump-host)).
+  Git on the host in a mounted repository runs the agent's
+  `core.fsmonitor` and hooks, as in the workspace.
 - **Forwarding in the sandbox:** its sshd allows agent and TCP forwarding,
   so `ForwardAgent yes` and port forwards work if the client asks for
   them.
