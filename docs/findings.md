@@ -339,6 +339,47 @@ the Compose setup did.
   the distribution's way to trust a CA (it also runs the hooks in
   `/etc/ca-certificates/update.d/`, e.g. for Java).
 
+### Files over SSH through the jump host
+
+`experiments/file-transfer.sh`: scp, sftp, rsync and sshfs from the host
+to a running box (gVisor) through the jump host, with the host's
+ssh-agent, as a workstation reaches it. The coding agent's part is played
+by links planted in the box: to a box file, to a host path, to
+`../host-only.txt` (a host file next to the mount point) and inside the
+folder.
+
+| Case | Result |
+|---|---|
+| SFTP subsystem | on: Ubuntu's `/etc/ssh/sshd_config` sets `Subsystem sftp /usr/lib/openssh/sftp-server`, `sshd.conf` leaves it |
+| sftp batch, scp (SFTP protocol and `-O`) | put and get work; `sftp` starts in `/home/box-user`, a relative `scp` path lands there |
+| 256 MiB with scp | 0.9 s put, 1.0 s get on the same host, same checksum |
+| put | owned by `box-user`; `-p` keeps mode and mtime |
+| get of a link in the box | the box's file (`/etc/hostname` gave the box's name); a link to a host path: "No such file" |
+| put onto a link | writes through the link, inside the box; the link stays |
+| `scp -r` of a folder with a link | the link arrives as a plain file with the box's content |
+| rsync | missing in the base image (needed on both ends) |
+| sshfs 3.7.6, default | mount, read, write work under SELinux enforcing; files show as the host user's; the relative link inside reads; absolute links and links with `..` give "Operation not permitted" (`contain_symlinks`, the default since sshfs 3.7.5) |
+| sshfs `-o ro` | writes refused |
+| sshfs `-o no_contain_symlinks` | the host resolves the links: `/etc/hostname` gave the host's name, the host path and `../host-only.txt` read the host file, and a write to `link-dotdot` overwrote it |
+| sshfs `-o follow_symlinks` | the box resolves the links: the box's `/etc/hostname`; host paths do not exist |
+
+- **SSH carries files without a mount:** scp and sftp work through the
+  jump host with nothing set up; whoever may log in could read and write
+  every file with a shell already.
+- **Links resolve in the box** for scp, sftp and `sshfs -o
+  follow_symlinks`: a planted link reaches only box files.
+- **sshfs without `contain_symlinks` lets the box point at host files:**
+  the host follows the link, so a program on the host that writes to a
+  file of the mount (an editor saving) writes the host file the link
+  names. The default of sshfs 3.7.5 and later refuses such links; older
+  sshfs, or `no_contain_symlinks`, does not. `follow_symlinks` is safe
+  against it as well.
+- **A mount brings the agent's files to host programs:** git in a mounted
+  repository runs what `.git/config` names (`core.fsmonitor`, hooks), as
+  with the bind mount; `-o ro` does not stop that.
+- Not tested: from another host over NetBird; Orca's own file transfer;
+  sshfs through a dropped connection (reconnect).
+
 ## Remote access
 
 A workstation reaching the jump host of another host.
