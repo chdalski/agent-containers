@@ -404,7 +404,7 @@ containers that still run a previous image. It takes some minutes per box.
 - Logs: `journalctl --user -u agent-containers-<box>-sandbox` (or
   `-init-home`, `-init-workspace`, `-gateway`, `-egress-proxy`).
 - **Logins hang:** once a login hangs for more than 5 minutes, the health
-  check fails, and after three failed checks (about 90 seconds) systemd
+  check fails, and after five failed checks (about 150 seconds) systemd
   restarts the sandbox. `podman healthcheck run agent-containers-<box>-sandbox` checks
   at once.
 - **"default route past the gateway":** a network created before the

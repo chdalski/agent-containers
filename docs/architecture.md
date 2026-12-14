@@ -69,7 +69,8 @@ section; it pulls in the rest.
 
 **Health checks:** Podman runs each check in the container. A startup
 check runs every 2 seconds until it passes once; after that the check
-runs every 30 seconds, and three failures kill the container, which
+runs every 30 seconds, and three failures in a row (the sandbox: five,
+each with up to 20 seconds) kill the container, which
 `Restart=on-failure` starts again. With `Notify=healthy` a start counts as
 done only once the startup check passes, so units after it, and `box up`,
 wait.

@@ -62,10 +62,15 @@ Network=agent-containers-ssh-access
 NetworkAlias=${SANDBOX_HOSTNAME}
 
 # Health: sshd listens and no login hangs before authentication
-# (platform/base/common/sshd/healthcheck). Unhealthy three times in a row:
+# (platform/base/common/sshd/healthcheck). Unhealthy five times in a row:
 # kill, and Restart= starts the sandbox again. Notify=healthy: the start
 # counts as done once the check passed, so box up and the units after this
 # one wait for a box that takes logins.
+# A check that runs out of HealthTimeout counts as unhealthy, and the kill
+# ends every session and build in the sandbox. So the timeout is long and
+# the retries are many: an exec into gVisor alone takes 0.5 to 1.5 s and
+# more while a build keeps all CPUs busy. Seen with 10 s and 3 retries: two
+# kills of a healthy sandbox in one day.
 HealthCmd=/usr/local/bin/agent-containers-healthcheck
 HealthInterval=30s
 # The startup check runs every 2 seconds until it passes once; without it
@@ -75,8 +80,8 @@ HealthStartupCmd=/usr/local/bin/agent-containers-healthcheck
 HealthStartupInterval=2s
 HealthStartupTimeout=10s
 HealthStartupSuccess=1
-HealthTimeout=10s
-HealthRetries=3
+HealthTimeout=20s
+HealthRetries=5
 HealthStartPeriod=60s
 HealthOnFailure=kill
 Notify=healthy

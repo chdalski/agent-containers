@@ -13,14 +13,32 @@
 #
 # Exit 0: healthy; 1: unhealthy, with the reason on stdout (podman
 # healthcheck run and podman inspect show it).
+#
+# Only bash builtins read /proc, and nothing is started per process: under
+# gVisor every fork and exec is slow, and the check has to finish within
+# HealthTimeout while a build keeps all CPUs busy. Seen: with head, tr and
+# cat per process the check took 4 s for 25 processes on an idle box and
+# over 10 s under load; three timeouts in a row killed a healthy sandbox.
 set -u
 
 # Older than LoginGraceTime (120 s) plus a margin: sshd should have ended it.
 STALE_AFTER=${STALE_AFTER:-300}
+# Where /proc is: the tests point it at a directory they wrote.
+PROC=${PROC:-/proc}
 
-# 1. A listening socket (state 0A) on port 22 (hex 0016).
-if ! awk '$4 == "0A" && $2 ~ /:0016$/ { found = 1 } END { exit !found }' \
-  /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
+# 1. A listening socket (state 0A) on port 22 (hex 0016). The fields:
+# slot, local address, remote address, state.
+listening=0
+for file in "$PROC/net/tcp" "$PROC/net/tcp6"; do
+  [ -r "$file" ] || continue
+  while read -r _ local _ state _; do
+    if [[ $state == 0A && $local == *:0016 ]]; then
+      listening=1
+      break 2
+    fi
+  done <"$file"
+done
+if [ "$listening" -eq 0 ]; then
   echo "sshd does not listen on port 22"
   exit 1
 fi
@@ -28,18 +46,22 @@ fi
 # 2. Pre-auth sessions by age: field 22 of /proc/<pid>/stat is the start in
 # clock ticks since boot (after the command in parentheses, field 2).
 ticks=$(getconf CLK_TCK)
-read -r uptime _ </proc/uptime
+read -r uptime _ <"$PROC/uptime"
 now=${uptime%.*}
 stale=0
-for dir in /proc/[0-9]*; do
+for dir in "$PROC"/[0-9]*; do
   # sshd sets the title over its arguments. Before the login it is
-  # "sshd-session: [accepted]", then "sshd-auth: <user> [net]".
-  title=$(head -c 64 "$dir/cmdline" 2>/dev/null | tr '\0' ' ') || continue
+  # "sshd-session: [accepted]", then "sshd-auth: <user> [net]". The title
+  # is one string, so reading up to the first NUL gets all of it. read
+  # fails at the end of the file and still sets the variable; a process
+  # that has ended leaves it empty.
+  title=
+  { IFS= read -r -d '' title <"$dir/cmdline"; } 2>/dev/null
   case $title in "sshd-auth:"* | "sshd-session: [accepted]"*) ;; *) continue ;; esac
-  stat=$(cat "$dir/stat" 2>/dev/null) || continue
+  { read -r stat <"$dir/stat"; } 2>/dev/null || continue
   # shellcheck disable=SC2086 # split the fields after "(comm) "
   set -- ${stat##*) }
-  age=$(( now - ${20} / ticks ))
+  age=$((now - ${20} / ticks))
   # The hanging sessions seen once had a start after "now" (ps showed an
   # elapsed time of millions of days), so a clearly negative age counts too.
   if [ "$age" -gt "$STALE_AFTER" ] || [ "$age" -lt -60 ]; then
