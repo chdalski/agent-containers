@@ -5,6 +5,7 @@ import time
 from ... import quadlet
 from ...common import BOX_USER, PROG, image_age_days, image_inspect, info
 from ..jump import _jump as jump_host
+from . import _gvisor
 from ._box import UPDATE_AFTER_DAYS, Box, health, init_result, sandbox_state
 
 
@@ -77,6 +78,11 @@ def box_status(args) -> None:
     age = image_age_days(box.image)
     if age is not None and age >= UPDATE_AFTER_DAYS:
         hints.append(f"image {age} days old; current packages: {PROG} update")
+    have = _gvisor.release_of(_gvisor.wrapper_runsc(box.runtime))
+    want = _gvisor.channel(box.gvisor)[0]
+    info(f"  gvisor     {have or '- (no box up yet)'} ({box.gvisor})")
+    if have and have != want:
+        hints.append(f"box up switches it to gVisor {want} ({box.gvisor})")
     unit_file = box.unit_dir / box.sandbox_unit
     if unit_file.is_file():
         autostart = "on" if quadlet.has_autostart(unit_file) else "off"

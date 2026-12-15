@@ -225,6 +225,15 @@ class Box:
         self.legacy_repo = settings["repo"]  # moved to repos.toml by migrate
         self.repos = _repos.Repos.load(self.dir, self.name, self.legacy_repo)
         self.autostart = settings["autostart"]
+        # The gVisor channel (platform/gvisor.toml): "pinned", or
+        # "candidate" to run the release under test.
+        self.gvisor = settings["gvisor"]
+        if self.gvisor not in _gvisor.CHANNELS:
+            raise Fail(
+                f"{self.settings_file}: gvisor = {self.gvisor!r}: use "
+                + " or ".join(f'"{c}"' for c in _gvisor.CHANNELS),
+                2,
+            )
         # Sidecar name -> (its unit file name, its source file in the box).
         self.sidecars = {}
         for name in settings["sidecars"]:
@@ -373,8 +382,10 @@ class Box:
         return units
 
 
-def write_runtime_wrapper(box: Box) -> None:
-    box.runtime.write_text(_gvisor.wrapper(_gvisor.BIN / "runsc"))
+def write_runtime_wrapper(box: Box, runsc: Path) -> None:
+    """run/runsc-rootless, the runtime of the box's gVisor containers: the
+    runsc of its channel's release, with the platform's flags."""
+    box.runtime.write_text(_gvisor.wrapper(runsc))
     box.runtime.chmod(0o755)
 
 
@@ -549,7 +560,8 @@ def check_runtime(box: Box) -> None:
     runtime = sandbox_runtime(box)
     if runtime != str(box.runtime):
         raise Fail(f"the sandbox runs on '{runtime}', not on gVisor ({box.runtime})")
-    ok("sandbox runs on gVisor (runsc)")
+    release = _gvisor.release_of(_gvisor.wrapper_runsc(box.runtime))
+    ok(f"sandbox runs on gVisor (runsc), release {release} ({box.gvisor})")
 
 
 def default_routes(box: Box) -> list:

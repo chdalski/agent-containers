@@ -82,6 +82,7 @@ def test_values_survive_writing_and_reading(tmp_path):
         "repo": 'https://example.com/a"b\\c ä',
         "sidecars": ["one", "two"],
         "autostart": True,
+        "gvisor": "candidate",
     }
     _settings.write(tmp_path, settings)
     assert _settings.read(tmp_path) == settings
@@ -203,3 +204,16 @@ def test_discover_reads_units_from_before_the_repos_volume(units, tmp_path):
         "[Container]\nVolume=/boxes/old/workspace:/home/box-user/workspace\n"
     )
     assert discover() == {"old": Path("/boxes/old")}
+
+
+def test_a_box_runs_the_pinned_gvisor_by_default(make_box):
+    assert Box(str(make_box())).gvisor == "pinned"
+
+
+def test_a_box_can_take_the_gvisor_candidate(make_box):
+    assert Box(str(make_box(gvisor="candidate"))).gvisor == "candidate"
+
+
+def test_an_unknown_gvisor_channel_is_refused(make_box):
+    with pytest.raises(Fail, match='gvisor = .beta.: use "pinned" or "candidate"'):
+        Box(str(make_box(gvisor="beta")))

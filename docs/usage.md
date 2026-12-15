@@ -391,10 +391,32 @@ containers that still run a previous image. It takes some minutes per box.
 | Other parts | How |
 |---|---|
 | agent-containers | `git pull` in the clone, then `jump up` and `box up` for each box: units and images change only then |
-| gVisor | Comes with agent-containers: `platform/gvisor.toml` pins a tested release, and `box up` installs it when `bin/` holds another. Running sandboxes switch at their next start. |
+| gVisor | Comes with agent-containers: `platform/gvisor.toml` pins a tested release, and `box up` installs it into `bin/gvisor/<release>/` and points the box there. Running sandboxes switch at their next start. A new release: see below. |
 | Claude Code in `claude-dev` | Updates itself in the home |
 
 `box up` restarts the box; coding agents in it lose their session.
+
+### A new gVisor release
+
+A release becomes the one every box runs in three steps:
+
+1. **Candidate:** add it to `platform/gvisor.toml` as `[candidate]` with
+   its SHA-512 for both architectures, from
+   `https://storage.googleapis.com/gvisor/releases/release/<release>/<arch>/gvisor.tar.zstd.sha512`.
+   No box changes: each stays on its channel.
+2. **Test:** `mise run conformance -- --release candidate` (needs the
+   jump host). It tests what the boxes need from gVisor and Podman, and
+   a throwaway box on the candidate through the jump host. Optionally run
+   a real box on it for a while: `gvisor = "candidate"` in its
+   `box.toml`, then `box up`; back with `"pinned"` and `box up`.
+3. **Pin:** make it the `release` with its sums, remove `[candidate]`,
+   update "Tested with" in `docs/findings.md`, commit. Each box switches
+   at its next `box up`; `box up` removes releases that no channel and no
+   box uses any more.
+
+An `XPASS` in the test summary means the release fixed something the
+platform works around (`conformance/test_upstream.py`): update
+`docs/findings.md`, then drop the workaround.
 
 ## Check and repair
 

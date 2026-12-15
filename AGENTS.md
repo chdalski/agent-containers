@@ -57,8 +57,10 @@ terminal); remove it with `./agent-containers box remove --yes <box>` and
 
 `conformance/` is the acceptance test of a gVisor release: what the
 boxes need from gVisor and rootless Podman, with real containers
-(`mise run conformance`, the pinned release; `-- --release <release>` a
-candidate, `-- --runsc <path>` an own build). Its `test_upstream.py`
+(`mise run conformance`, the pinned release; `-- --release candidate`
+the candidate of `platform/gvisor.toml`, also as a whole throwaway box
+through the jump host; `-- --release <release>` any release, `-- --runsc
+<path>` an own build, both without the box). Its `test_upstream.py`
 holds what we work around (xfail); an XPASS means a release fixed it:
 update `docs/findings.md`, then drop the workaround. A new requirement on
 gVisor or Podman gets a test there. It needs the base image (`box up`
@@ -92,10 +94,12 @@ A new setting of a box: add it to `KEYS` and the defaults in
   units), `config.py` (the host configuration), `autostart.py`,
   `common.py`, `ssh.py`
 - `platform/` — used directly by every box, never copied:
-  - `gvisor.toml` — the gVisor release and its SHA-512 per architecture
-    (`cli/commands/box/_gvisor.py`); a new release comes with a run of the
-    passing `mise run conformance` and the "Tested with" line in
-    `docs/findings.md`
+  - `gvisor.toml` — the gVisor releases (channels `pinned` and an optional
+    `candidate`, which a box picks with `gvisor` in `box.toml`) and their
+    SHA-512 per architecture (`cli/commands/box/_gvisor.py`); a new release
+    is a candidate first, and becomes the pinned one after passing
+    `mise run conformance -- --release candidate`, with the "Tested with"
+    line in `docs/findings.md`
   - `base/` — `common/` files and one folder per base distribution (`ubuntu/`)
   - `box/` — unit templates of a box (sandbox, init containers, networks)
   - `jump/` — jump host image and units (crun)

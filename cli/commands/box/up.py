@@ -1,6 +1,7 @@
 """agent-containers box up."""
 
 from ... import quadlet
+from ...common import info, warn
 from ...ssh import write_authorized_keys
 from . import _gvisor
 from ._box import (
@@ -23,6 +24,20 @@ from ._box import (
 from ._egress import check_forward_agent, remove_unused_secrets
 
 
+def install_gvisor(box: Box):
+    """The release of the box's channel, installed; returns its runsc."""
+    release, sha512 = _gvisor.channel(box.gvisor)
+    if box.gvisor == "candidate":
+        if "candidate" in _gvisor.channels():
+            info(f"box {box.name}: gVisor candidate {release} (gvisor in box.toml)")
+        else:
+            warn(
+                f'box {box.name}: gvisor = "candidate", but {_gvisor.PIN} names '
+                f"no candidate; the box runs the pinned release {release}"
+            )
+    return _gvisor.install(release, sha512)
+
+
 def up(args) -> None:
     quadlet.check_systemd()
     box = Box(args.box_dir)
@@ -30,9 +45,9 @@ def up(args) -> None:
     check_name_free(box.name, box.dir)
     check_hostname(box.name, box.hostname)
     box.migrate()
-    _gvisor.install()
+    runsc = install_gvisor(box)
     box.run.mkdir(exist_ok=True)
-    write_runtime_wrapper(box)
+    write_runtime_wrapper(box, runsc)
     write_authorized_keys(box.run / "authorized_keys")
     prepare_workspace(box)
     box.gateway.prepare()
@@ -49,6 +64,9 @@ def up(args) -> None:
     on = box.autostart
     quadlet.install(box.unit_dir, box.units(on))
     quadlet.restart(box.services())
+    # After the units: they name the wrappers that keep a release.
+    for removed in _gvisor.remove_unused():
+        info(f"Removed gVisor {removed}: no channel and no box uses it")
     remove_unused_secrets(box.name, box.secrets())
     check_init(box)
     check_runtime(box)

@@ -24,6 +24,7 @@ KEYS = {
     "repo": str,
     "sidecars": list,
     "autostart": bool,
+    "gvisor": str,
 }
 EXPECTED = {str: "a string", list: "a list of strings", bool: "true or false"}
 
@@ -64,6 +65,7 @@ def read(box_dir: Path) -> dict:
         "repo": "",
         "sidecars": [],
         "autostart": False,
+        "gvisor": "pinned",
     }
     for key, value in raw.items():
         kind = KEYS[key]

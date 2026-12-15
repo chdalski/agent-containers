@@ -2,7 +2,7 @@
 
 from ... import quadlet
 from ...common import PROG, Fail, image_age_days
-from ..box import _box
+from ..box import _box, _gvisor
 from ..jump import _jump as jump_host
 from ._report import ERROR, NOTE, OK, WARN, Report
 
@@ -35,6 +35,18 @@ def check_box(report: Report, name: str, directory, published: str, quick: bool)
     age = image_age_days(box.image)
     if age is not None and age >= _box.UPDATE_AFTER_DAYS:
         report.line(WARN, f"{name}: image {age} days old", f"{PROG} update")
+    gvisor = _gvisor.release_of(_gvisor.wrapper_runsc(box.runtime))
+    try:
+        wanted = _gvisor.channel(box.gvisor)[0]
+    except Fail as e:
+        report.line(ERROR, f"{name}: {e}")
+        wanted = gvisor
+    if gvisor and gvisor != wanted:
+        report.line(
+            WARN,
+            f"{name}: runs gVisor {gvisor}; its channel {box.gvisor} is {wanted}",
+            f"{PROG} box up {box.dir}",
+        )
     state = _box.sandbox_state(name)
     service = quadlet.service(box.sandbox_unit)
     if state == "down":
@@ -65,7 +77,7 @@ def check_box(report: Report, name: str, directory, published: str, quick: bool)
             f"{PROG} box up {box.dir}",
         )
         return box
-    parts = ["running", "gVisor", "keep-id"]
+    parts = ["running", f"gVisor {gvisor} ({box.gvisor})", "keep-id"]
     status, reason = _box.health(box.container)
     if status == "unhealthy":
         problems.append(f"unhealthy ({reason})" if reason else "unhealthy")

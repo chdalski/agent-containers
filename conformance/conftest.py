@@ -2,17 +2,22 @@
 real containers: the acceptance test for a gVisor release.
 
     mise run conformance                          # the pinned release
-    mise run conformance -- --release 20261207.4  # a candidate
+    mise run conformance -- --release candidate   # the candidate
+    mise run conformance -- --release 20261207.4  # any release
     mise run conformance -- --runsc ~/src/gvisor/bin/runsc  # an own build
 
-A candidate is downloaded into bin/conformance/<release>/ and checked
-against the SHA-512 gVisor's server publishes for it (the pinned release
-against platform/gvisor.toml); bin/runsc and the boxes are not touched.
+A channel's release (platform/gvisor.toml) is installed into
+bin/gvisor/<release>/ like box up does, against the sums there, and the
+whole-box test (test_box.py) runs a throwaway box on that channel. Any
+other release is downloaded into bin/conformance/<release>/ and checked
+against the SHA-512 gVisor's server publishes; the whole-box test needs it
+as the candidate first. Running boxes are not touched.
 
 Everything this suite creates is named agent-containers-conformance-… and
 removed by name at the end; it never prunes.
 """
 
+import dataclasses
 import os
 import platform
 import subprocess
@@ -31,14 +36,28 @@ from cli.commands.box import _gvisor
 
 PREFIX = "agent-containers-conformance"
 IMAGE = "localhost/agent-containers-base:ubuntu-26.04"
-CANDIDATES = _gvisor.BIN / "conformance"
+OTHER_RELEASES = _gvisor.BIN / "conformance"
+
+
+@dataclasses.dataclass
+class Target:
+    """What is under test: a runsc, its release (None for an own build)
+    and the channel that names it (None if none does)."""
+
+    runsc: Path
+    release: str | None
+    channel: str | None
+
+
+TARGET_KEY = pytest.StashKey[Target]()
 
 
 def pytest_addoption(parser):
     group = parser.getgroup("conformance")
     group.addoption(
         "--release",
-        help="gVisor release to test, e.g. 20261207.4 (default: the pinned one)",
+        help="a channel of platform/gvisor.toml (pinned, candidate) or a "
+        "release, e.g. 20261207.4 (default: pinned)",
     )
     group.addoption(
         "--runsc",
@@ -47,13 +66,11 @@ def pytest_addoption(parser):
 
 
 def pytest_report_header(config):
-    runsc = config.stash.get(RUNSC_KEY, None)
-    if runsc:
-        return [f"runsc: {runsc} ({version(runsc)})"]
-    return []
-
-
-RUNSC_KEY = pytest.StashKey[Path]()
+    target = config.stash.get(TARGET_KEY, None)
+    if target is None:
+        return []
+    where = f"channel {target.channel}" if target.channel else "no channel"
+    return [f"runsc: {target.runsc} ({version(target.runsc)}; {where})"]
 
 
 def version(runsc: Path) -> str:
@@ -69,35 +86,45 @@ def server_sha512(release: str) -> str:
         return response.read().decode().split()[0]
 
 
-def resolve_runsc(config) -> Path:
+def resolve(config) -> Target:
     if config.getoption("runsc"):
         runsc = Path(config.getoption("runsc")).expanduser().resolve()
         if not os.access(runsc, os.X_OK):
             raise pytest.UsageError(f"--runsc: {runsc} is not an executable")
-        return runsc
-    pinned, pinned_sum = _gvisor.pinned()
-    release = config.getoption("release") or pinned
-    target = CANDIDATES / release
+        return Target(runsc, None, None)
+    wanted = config.getoption("release") or "pinned"
+    channels = _gvisor.channels()
+    if wanted in _gvisor.CHANNELS:
+        channel = wanted
+    else:
+        # A release a channel names is that channel's, with its sums.
+        named = [c for c, r in channels.items() if r == wanted]
+        channel = named[0] if named else None
+    if channel is not None:
+        release, sha512 = _gvisor.channel(channel)
+        return Target(_gvisor.install(release, sha512), release, channel)
+    target = OTHER_RELEASES / wanted
     if not (target / "runsc").exists():
-        if release == pinned:
-            sha512, source = pinned_sum, str(_gvisor.PIN)
-        else:
-            sha512, source = server_sha512(release), "gVisor's server"
-        CANDIDATES.mkdir(parents=True, exist_ok=True)
-        _gvisor.fetch(release, sha512, target, source=source)
-    return target / "runsc"
+        OTHER_RELEASES.mkdir(parents=True, exist_ok=True)
+        _gvisor.fetch(wanted, server_sha512(wanted), target, source="gVisor's server")
+    return Target(target / "runsc", wanted, None)
 
 
 def pytest_configure(config):
     # Only when this suite runs, not for --help or collection elsewhere.
     if config.option.help or config.option.collectonly:
         return
-    config.stash[RUNSC_KEY] = resolve_runsc(config)
+    config.stash[TARGET_KEY] = resolve(config)
 
 
 @pytest.fixture(scope="session")
-def runsc(pytestconfig) -> Path:
-    return pytestconfig.stash[RUNSC_KEY]
+def target(pytestconfig) -> Target:
+    return pytestconfig.stash[TARGET_KEY]
+
+
+@pytest.fixture(scope="session")
+def runsc(target) -> Path:
+    return target.runsc
 
 
 @pytest.fixture(scope="session")

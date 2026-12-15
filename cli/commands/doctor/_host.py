@@ -47,23 +47,7 @@ def check_host(report: Report) -> None:
             f"no subuid/subgid range for {user}; rootless Podman cannot map users",
             f"sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 {user}",
         )
-    release, have = None, _gvisor.installed()
-    try:
-        release = _gvisor.pinned()[0]
-    except Fail as e:
-        report.line(ERROR, str(e))
-    if have is None:
-        report.line(
-            NOTE, f"gVisor not installed yet; box up installs it into {_gvisor.BIN}"
-        )
-    elif release is None or have == release:
-        report.line(OK, f"gVisor release {have}")
-    else:
-        report.line(
-            WARN,
-            f"gVisor release {have}; this repository pins {release}",
-            "box up installs it (running sandboxes keep theirs until restarted)",
-        )
+    check_gvisor(report)
     try:
         config.load()
         boxes = config.boxes_dir()
@@ -85,4 +69,37 @@ def check_host(report: Report) -> None:
             ERROR,
             "no keys in the ssh-agent; jump up, box up and the logins need one",
             "unlock your key store or ssh-add a key",
+        )
+
+
+def check_gvisor(report) -> None:
+    """The channels of platform/gvisor.toml and the releases in bin/gvisor/.
+    Which release each box runs: the box lines."""
+    try:
+        channels = _gvisor.channels()
+        for name in channels:
+            _gvisor.channel(name)  # a sum for this architecture
+    except Fail as e:
+        report.line(ERROR, str(e))
+        return
+    installed = _gvisor.installed()
+    listed = ", ".join(installed) or "none"
+    pinned = channels["pinned"]
+    text = f"gVisor pinned {pinned}"
+    if "candidate" in channels:
+        text += f", candidate {channels['candidate']}"
+    if pinned in installed:
+        report.line(OK, f"{text}; installed: {listed}")
+    else:
+        report.line(
+            NOTE,
+            f"{text}; installed: {listed}",
+            f"box up installs a box's release into {_gvisor.STORE}",
+        )
+    if (_gvisor.BIN / "runsc").exists():
+        report.line(
+            NOTE,
+            f"gVisor in {_gvisor.BIN}/runsc, from before the channels",
+            f"box up moves each box to {_gvisor.STORE}/ and removes it once "
+            "no box uses it",
         )

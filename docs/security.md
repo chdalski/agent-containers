@@ -294,13 +294,16 @@ e.g. OSC 52 into the clipboard. Nothing in agent-containers limits this.
   ([usage](usage.md#update)). Nothing runs it on a schedule: `box status`
   and `doctor` warn once a box's image is 7 days old. A box that runs for
   weeks without a restart keeps its old packages.
-- **gVisor:** a fixed release (`platform/gvisor.toml`), checked against
-  the SHA-512 in this repository, not against one from the download
-  server. A forged download fails. The sums are as trustworthy as the
-  moment they were taken from gVisor's server; there are no signatures
-  for these downloads. A new release is a commit after the conformance
-  tests (`conformance/`) passed with it; a candidate is checked there
-  against the sum on gVisor's server.
+- **gVisor:** fixed releases (`platform/gvisor.toml`: the pinned one and
+  an optional candidate), checked against the SHA-512 in this repository,
+  not against one from the download server. A forged download fails. The
+  sums are as trustworthy as the moment they were taken from gVisor's
+  server; there are no signatures for these downloads. A box runs a
+  candidate only with `gvisor = "candidate"` in its `box.toml`; a
+  candidate becomes the pinned release after the conformance tests
+  (`conformance/`) passed with it. Only the conformance tests download a
+  release without a channel, checked against the sum on gVisor's server,
+  and no box runs it.
 - **Install scripts:** `claude-dev` runs the install scripts of starship,
   mise and Claude Code (`curl … | sh`) without pinning a version.
 - **GitHub's SSH host keys** are fetched over TLS from GitHub's API at

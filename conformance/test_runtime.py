@@ -7,11 +7,10 @@ import time
 from conftest import sh, wait_for
 
 
-def test_runsc_reports_its_version(runsc, pytestconfig):
-    out = sh(runsc, "--version").stdout
-    release = pytestconfig.getoption("release")
-    if release:
-        assert f"release-{release}" in out
+def test_runsc_reports_its_version(target):
+    out = sh(target.runsc, "--version").stdout
+    if target.release:
+        assert f"release-{target.release}" in out
 
 
 def test_the_sandbox_runs_under_gvisor(podman, sandbox, runtimes):

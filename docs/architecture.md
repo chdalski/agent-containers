@@ -100,11 +100,13 @@ CLI, never from the environment of the sandbox.
 
 Runs on the host as you, with your ssh-agent:
 
-1. Installs the gVisor release `platform/gvisor.toml` pins into `bin/`,
-   if `bin/` holds another or none, and checks the download against the
-   SHA-512 in that file.
-2. Writes `run/runsc-rootless` (runsc with `--ignore-cgroups`) and
-   `run/authorized_keys` from `ssh-add -L`.
+1. Installs the gVisor release of the box's channel (`gvisor` in
+   `box.toml`; `platform/gvisor.toml` names the releases) into
+   `bin/gvisor/<release>/`, unless it is there, and checks the download
+   against the SHA-512 in that file. Releases sit side by side and are
+   never replaced in place.
+2. Writes `run/runsc-rootless` (that release's runsc with
+   `--ignore-cgroups`) and `run/authorized_keys` from `ssh-add -L`.
 3. Writes `run/repos`, the list init-workspace clones from ([how](#cloning-the-repositories)). The host runs no git.
 4. Chooses the outbound subnet (once per network) and writes the
    gateway's rules from `gateway.toml` into `run/gateway/gateway.nft`.

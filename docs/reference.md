@@ -42,7 +42,7 @@ defaults to the current directory.
 | `box file get PATH_IN_BOX LOCAL [BOX_DIR]`, `box file put LOCAL PATH_IN_BOX [BOX_DIR]` | Copies a file or folder from or to a running box with `scp -r`, through the local jump host. `PATH_IN_BOX` is relative to the home unless it starts with `/`. Takes only the host keys `box up` stored in `run/known_hosts`. |
 | `box repo add URL [BOX_DIR] [--name NAME] [--secret SECRET]` | Adds a `[[repos]]` entry to `repos.toml`, before its `[hosts.…]` tables, and names the way and the Secret Service entry it needs. Checks the whole file first: a duplicate URL or directory, or an invalid value, changes nothing. Clones nothing; the next `box up` does. |
 | `box repo list [BOX_DIR]` | One line per repository of `repos.toml`: directory, state (cloned, not cloned yet), way (`ssh`, `proxy`, `direct`), URL, secret; then the directories in the repos volume that are no longer in `repos.toml`. Reads the volume's names with `podman unshare`, also while the box is down. |
-| `box status [BOX_DIR]` | Reads the state of one box: units, health, init containers, image, autostart, next step. Suggests `update` once the image is 7 days old. |
+| `box status [BOX_DIR]` | Reads the state of one box: units, health, init containers, image, gVisor release and channel, autostart, next step. Suggests `update` once the image is 7 days old. |
 | `box list` | One line per box: BOX, STATE, AUTOSTART, INIT, HOSTNAME, DIRECTORY, then the jump host. Lists boxes with units, and with `[boxes] dir` also the boxes there without units. |
 | `doctor [BOX_DIR] [--quick]` | Reads and checks host, jump host and boxes from the bottom up, with the next step per problem. `BOX_DIR`: only that box (without the network and leftover sections). `--quick`: no login tests. Warns when a box's image is 7 days old. |
 
@@ -80,7 +80,7 @@ written, so it may not hold whitespace, control characters or `%` `$` `:`
 | `run/` file | Content |
 |---|---|
 | `authorized_keys` | The public keys of `ssh-add -L` at the last `box up` |
-| `runsc-rootless` | runsc with `--ignore-cgroups`; the runtime of sandbox and init containers |
+| `runsc-rootless` | The runsc of the box's gVisor release (`bin/gvisor/<release>/runsc`) with `--ignore-cgroups`; the runtime of sandbox and init containers |
 | `repos` | For init-workspace: `<name> <way> <url>` per repository of `repos.toml` |
 | `known_hosts` | The sandbox's host key, for the login test |
 | `gateway/gateway.nft` | The gateway's nftables rules |
@@ -107,6 +107,7 @@ the next `box up`. No secrets: values end up in unit files.
 | `hostname` | required; `box new` proposes `<box>-<host>` (the box name in hostname characters, and the [host's name](#host-configuration)) | The sandbox's hostname and its name on `agent-containers-ssh-access`, the `HostName` in `ssh_config`. Lowercase letters, digits and inner `-`, at most 63 characters (one DNS label). Unique per host: `box new`, `box up` and `box autostart` refuse a hostname the units of another box use. It should also be unique across hosts. |
 | `sidecars` | `[]` | Folder names in `sidecars/`. Not `gateway`; not `egress-proxy` while the box has the egress proxy. |
 | `autostart` | `false` | Set with `box autostart`. |
+| `gvisor` | `"pinned"` | The gVisor channel of `platform/gvisor.toml`: `"pinned"`, the release every box runs, or `"candidate"`, the next release under test there (the pinned one while there is none). `box status` and `doctor` show each box's release. |
 
 A box created before `box.toml` has an `.env` instead (`SANDBOX_HOSTNAME`,
 `REPO_URL`, `SIDECARS`, `AUTOSTART`; the box name is the directory's
@@ -260,7 +261,7 @@ and boxes do not collide:
 | `~/.config/containers/systemd/agent-containers/<box>/`, `…/jump/` | The generated units. Do not edit them; edit their templates. |
 | `~/.config/agent-containers/config.toml` | Host configuration |
 | `~/.local/share/agent-containers/` | The Secret Service driver and the attribute files of the Podman secrets (no values) |
-| `bin/` in this repository | gVisor (`runsc`), the release `platform/gvisor.toml` pins; under `bin/conformance/<release>/` the releases the conformance tests downloaded; gitignored |
+| `bin/` in this repository | gVisor: `bin/gvisor/<release>/` per release a channel of `platform/gvisor.toml` names or a box's units still use (`box up` removes the others); `bin/runsc` from before the channels until no box uses it; `bin/conformance/<release>/` releases the conformance tests downloaded without a channel; gitignored |
 | `platform/jump/.env`, `platform/jump/run/` | Jump host settings, its `authorized_keys` and `known_hosts`; gitignored |
 | `<box>/run/` | See [Box directory](#box-directory) |
 | In the home volume: `~/.local/state/agent-containers/home-setup/` | Checksums of the home setup scripts that ran |

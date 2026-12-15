@@ -26,3 +26,9 @@ sidecars = []
 # `agent-containers box autostart on|off`. SSH clients also need the jump
 # host on autostart.
 autostart = false
+
+# The gVisor release the sandbox runs: "pinned", the release
+# platform/gvisor.toml pins for every box, or "candidate", the next release
+# under test there (the pinned one while there is none). `box status` shows
+# the release a box runs.
+gvisor = "pinned"

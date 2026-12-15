@@ -12,16 +12,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 @pytest.fixture
 def make_box(tmp_path):
-    """make_box(name, egress=None, sidecars="", directory=None, repos=None)
-    -> the box directory (tmp_path/<directory or name>). egress: a former
-    box's egress.toml; repos: repos.toml."""
+    """make_box(name, egress=None, sidecars="", directory=None, repos=None,
+    gvisor=None) -> the box directory (tmp_path/<directory or name>).
+    egress: a former box's egress.toml; repos: repos.toml; gvisor: the
+    channel in box.toml (default: none, so "pinned")."""
 
-    def make(name="demo", egress=None, sidecars="", directory=None, repos=None):
+    def make(
+        name="demo", egress=None, sidecars="", directory=None, repos=None, gvisor=None
+    ):
         box = tmp_path / (directory or name)
         (box / "sandbox").mkdir(parents=True)
         listed = ", ".join(f'"{s}"' for s in sidecars.split())
         (box / "box.toml").write_text(
             f'name = "{name}"\nhostname = "{name}"\nsidecars = [{listed}]\n'
+            + (f'gvisor = "{gvisor}"\n' if gvisor else "")
         )
         (box / "gitconfig").write_text("")
         (box / "sandbox" / "Dockerfile").write_text(
