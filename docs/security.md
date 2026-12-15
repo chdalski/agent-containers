@@ -298,8 +298,9 @@ e.g. OSC 52 into the clipboard. Nothing in agent-containers limits this.
   the SHA-512 in this repository, not against one from the download
   server. A forged download fails. The sums are as trustworthy as the
   moment they were taken from gVisor's server; there are no signatures
-  for these downloads. A new release is a commit after the experiments
-  ran.
+  for these downloads. A new release is a commit after the conformance
+  tests (`conformance/`) passed with it; a candidate is checked there
+  against the sum on gVisor's server.
 - **Install scripts:** `claude-dev` runs the install scripts of starship,
   mise and Claude Code (`curl … | sh`) without pinning a version.
 - **GitHub's SSH host keys** are fetched over TLS from GitHub's API at

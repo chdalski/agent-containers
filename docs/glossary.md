@@ -62,4 +62,5 @@ together: [concepts.md](concepts.md).
 | **Platform** | What every box uses directly from this repository, never copied: base images, unit templates of the box and the jump host, rules for sidecars. A `git pull` reaches every box at its next `box up`. | `platform/` |
 | **Template** | The start of a new box, copied once by `box new`; the copy belongs to the box. `common/` plus one template folder. | `templates/box/<name>/`, `templates/box/common/` |
 | **Experiments** | Scripts that test the substrate (gVisor, Podman, networking), not this code; their results are the findings. | `experiments/` |
+| **Conformance tests** | What the boxes need from gVisor and rootless Podman, tested with real containers; the acceptance test of a gVisor release. | `conformance/` |
 | **Findings** | What was tested about the substrate and what the setup does because of it. | `docs/findings.md` |

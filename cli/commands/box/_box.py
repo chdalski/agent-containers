@@ -374,13 +374,7 @@ class Box:
 
 
 def write_runtime_wrapper(box: Box) -> None:
-    # Rootless, runsc cannot create cgroups: without --ignore-cgroups the
-    # start fails ("systemd error: Access denied"). Limits for the sandbox would
-    # have to come from systemd outside gVisor; see docs/findings.md,
-    # "Resource limits".
-    box.runtime.write_text(
-        f'#!/bin/sh\nexec "{_gvisor.BIN}/runsc" --ignore-cgroups "$@"\n'
-    )
+    box.runtime.write_text(_gvisor.wrapper(_gvisor.BIN / "runsc"))
     box.runtime.chmod(0o755)
 
 

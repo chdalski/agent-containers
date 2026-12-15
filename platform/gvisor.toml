@@ -5,8 +5,8 @@
 #
 # To change the release: take the sums from
 #   https://storage.googleapis.com/gvisor/releases/release/<release>/<arch>/gvisor.tar.zstd.sha512
-# run the experiments (experiments/), and update "Tested with" in
-# docs/findings.md in the same commit.
+# test it first (mise run conformance -- --release <release>), and update
+# "Tested with" in docs/findings.md in the same commit.
 release = "20261123.1"
 
 [sha512]

@@ -132,6 +132,7 @@ CLI or the shell scripts, install the development tools with [mise](https://mise
 mise install      # ruff, shellcheck, hk and pytest, pinned in mise.toml
 mise run lint     # ruff check, ruff format --check, shellcheck
 mise run test     # the CLI's tests (tests/), without containers
+mise run conformance  # gVisor and Podman against what the boxes need (real containers)
 mise run fix      # fix what ruff can, format
 ```
 

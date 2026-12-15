@@ -2,6 +2,8 @@
 #   mise install      install the tools below
 #   mise run lint     check: ruff check, ruff format --check, shellcheck
 #   mise run test     the CLI's tests (tests/, pytest)
+#   mise run conformance  gVisor and Podman against what the boxes need
+#                     (conformance/, real containers; -- --release R)
 #   mise run fix      fix what ruff can fix, format the CLI
 # Git hooks: see "Development" in README.md.
 
@@ -21,6 +23,10 @@ run = "hk check --all"
 [tasks.test]
 description = "Run the CLI's tests"
 run = "pytest -q tests"
+
+[tasks.conformance]
+description = "Test a gVisor release with real containers (-- --release R)"
+run = "pytest -q -rxXs conformance"
 
 [tasks.fix]
 description = "Fix and format the CLI"

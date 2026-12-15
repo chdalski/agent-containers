@@ -32,6 +32,7 @@ Terms are defined in `docs/glossary.md`; use them as written there.
 mise run lint     # ruff check + format check, shellcheck, via hk
 mise run fix      # apply ruff fixes and formatting
 mise run test     # tests/ (pytest), without containers
+mise run conformance  # conformance/: a gVisor release with real containers
 hk install --mise # once per clone: pre-push hook (or --global once per machine)
 ```
 
@@ -53,6 +54,16 @@ rendering mistake otherwise shows only in a real box. `up`, `down`,
 throwaway box comes from `./agent-containers box new` (defaults without a
 terminal); remove it with `./agent-containers box remove --yes <box>` and
 `rm -rf <box>`; `--hostkey --repos` deletes its other volumes too.
+
+`conformance/` is the acceptance test of a gVisor release: what the
+boxes need from gVisor and rootless Podman, with real containers
+(`mise run conformance`, the pinned release; `-- --release <release>` a
+candidate, `-- --runsc <path>` an own build). Its `test_upstream.py`
+holds what we work around (xfail); an XPASS means a release fixed it:
+update `docs/findings.md`, then drop the workaround. A new requirement on
+gVisor or Podman gets a test there. It needs the base image (`box up`
+builds it) and the internet; it writes one unit into
+`~/.config/containers/systemd/` and removes it.
 
 `experiments/` tests the substrate (gVisor, Podman, networking), not this
 code; the results are the evidence in `docs/findings.md`. Run them again
@@ -83,7 +94,8 @@ A new setting of a box: add it to `KEYS` and the defaults in
 - `platform/` — used directly by every box, never copied:
   - `gvisor.toml` — the gVisor release and its SHA-512 per architecture
     (`cli/commands/box/_gvisor.py`); a new release comes with a run of the
-    experiments and the "Tested with" line in `docs/findings.md`
+    passing `mise run conformance` and the "Tested with" line in
+    `docs/findings.md`
   - `base/` — `common/` files and one folder per base distribution (`ubuntu/`)
   - `box/` — unit templates of a box (sandbox, init containers, networks)
   - `jump/` — jump host image and units (crun)
@@ -97,7 +109,7 @@ A new setting of a box: add it to `KEYS` and the defaults in
     Secret Service
 - `templates/box/` — copied once by `box new`, then owned by the box:
   `common/` plus `minimal`, `postgres`, `claude-dev`
-- `tests/`, `experiments/` — see Development
+- `tests/`, `conformance/`, `experiments/` — see Development
 - `bin/`, `platform/jump/.env`, `platform/jump/run/` — generated or
   personal, gitignored
 

@@ -260,7 +260,7 @@ and boxes do not collide:
 | `~/.config/containers/systemd/agent-containers/<box>/`, `…/jump/` | The generated units. Do not edit them; edit their templates. |
 | `~/.config/agent-containers/config.toml` | Host configuration |
 | `~/.local/share/agent-containers/` | The Secret Service driver and the attribute files of the Podman secrets (no values) |
-| `bin/` in this repository | gVisor (`runsc`), the release `platform/gvisor.toml` pins; gitignored |
+| `bin/` in this repository | gVisor (`runsc`), the release `platform/gvisor.toml` pins; under `bin/conformance/<release>/` the releases the conformance tests downloaded; gitignored |
 | `platform/jump/.env`, `platform/jump/run/` | Jump host settings, its `authorized_keys` and `known_hosts`; gitignored |
 | `<box>/run/` | See [Box directory](#box-directory) |
 | In the home volume: `~/.local/state/agent-containers/home-setup/` | Checksums of the home setup scripts that ran |

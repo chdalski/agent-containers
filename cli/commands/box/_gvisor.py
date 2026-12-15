@@ -53,6 +53,39 @@ def download(url: str, target: Path) -> None:
         shutil.copyfileobj(response, f)
 
 
+# Rootless, runsc cannot create cgroups: without --ignore-cgroups the start
+# fails ("systemd error: Access denied"). Limits for the sandbox would have
+# to come from systemd outside gVisor; see docs/findings.md, "Resource
+# limits".
+FLAGS = ("--ignore-cgroups",)
+
+
+def wrapper(runsc: Path, flags: tuple[str, ...] = FLAGS) -> str:
+    """The runtime wrapper Podman calls: runsc with the platform's flags.
+    The conformance suite builds its wrappers with this too."""
+    command = " ".join([f'"{runsc}"', *flags, '"$@"'])
+    return f"#!/bin/sh\nexec {command}\n"
+
+
+def fetch(release: str, sha512: str, target: Path, source: str = "") -> None:
+    """Download release for this host's architecture, check it against
+    sha512 and unpack it into target, a new directory. source names where
+    the sum came from, for the error."""
+    target.mkdir(parents=True)
+    archive = target.parent / f".{target.name}.tar.zstd"
+    try:
+        download(URL.format(release=release, arch=platform.machine()), archive)
+        digest = hashlib.sha512(archive.read_bytes()).hexdigest()
+        if digest != sha512:
+            raise Fail(
+                f"gVisor {release}: the download's SHA-512 is not the one in "
+                f"{source or PIN}; nothing was installed"
+            )
+        run(["tar", "--zstd", "-xf", str(archive)], cwd=target)
+    finally:
+        archive.unlink(missing_ok=True)
+
+
 def install() -> None:
     release, sha512 = pinned()
     if installed() == release:
@@ -61,17 +94,8 @@ def install() -> None:
     info(f"Installing gVisor release {release} into {BIN}")
     with tempfile.TemporaryDirectory(dir=BIN, prefix=".gvisor-") as tmp:
         work = Path(tmp)
-        archive = work / "gvisor.tar.zstd"
-        download(URL.format(release=release, arch=platform.machine()), archive)
-        digest = hashlib.sha512(archive.read_bytes()).hexdigest()
-        if digest != sha512:
-            raise Fail(
-                f"gVisor {release}: the download's SHA-512 is not the one in {PIN}; "
-                "nothing was installed"
-            )
         unpacked = work / "unpacked"
-        unpacked.mkdir()
-        run(["tar", "--zstd", "-xf", str(archive)], cwd=unpacked)
+        fetch(release, sha512, unpacked)
         # rename() replaces a file in one step; a running sandbox keeps the
         # file it opened. A directory cannot be replaced that way: move the
         # old one aside first.

@@ -95,3 +95,24 @@ def test_a_new_pin_replaces_the_old_release(setup):
     sentry = _gvisor.BIN / "gvisor-bin" / "gvisor_sentry"
     assert sentry.read_text() == "20260201.0"
     assert [p.name for p in _gvisor.BIN.iterdir() if p.name.startswith(".")] == []
+
+
+def test_the_wrapper_adds_the_platform_flags(tmp_path):
+    script = _gvisor.wrapper(tmp_path / "runsc")
+    assert script == f'#!/bin/sh\nexec "{tmp_path}/runsc" --ignore-cgroups "$@"\n'
+
+
+def test_a_wrapper_without_flags(tmp_path):
+    assert _gvisor.wrapper(tmp_path / "runsc", ()).endswith(
+        f'exec "{tmp_path}/runsc" "$@"\n'
+    )
+
+
+def test_fetch_unpacks_into_a_new_directory(setup, tmp_path):
+    pin, _ = setup
+    pin("20260301.0")
+    release, sha512 = _gvisor.pinned()
+    target = tmp_path / "candidate"
+    _gvisor.fetch(release, sha512, target)
+    assert (target / "runsc").exists()
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".")) == []

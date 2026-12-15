@@ -12,6 +12,12 @@ Tested with Podman 6.2.0, crun 1.31, runsc release-20261123.1 (the release
 Compose 5.8 as Compose provider, OpenSSH 10.2 in the container, on Fedora 45
 (kernel 7.3, cgroup v2, SELinux enforcing), rootless.
 
+What the boxes rely on from these findings is tested again for every gVisor
+release by the conformance tests (`conformance/`, `mise run conformance`);
+the workarounds below that wait for upstream are there as expected
+failures. The experiments named in the sections are the original
+evidence.
+
 ## gVisor with rootless Podman
 
 - **Works, with two adjustments.** runsc runs rootless under Podman as an
