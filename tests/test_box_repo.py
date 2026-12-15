@@ -72,7 +72,7 @@ def test_add_names_the_entry_its_way_needs(make_box, capsys):
     out = capsys.readouterr().out
     assert "/workspace/repos/project" in out
     assert "SSH proxy" in out
-    assert "box p key ssh host gitlab.com" in out
+    assert "SSH key for gitlab.com (secret p)" in out
     repo.add(args(box, url="https://codeberg.org/someone/tool.git"))
     out = capsys.readouterr().out
     assert "direct, no token" in out and "needs" not in out
@@ -126,7 +126,7 @@ def test_list_writes_nothing(make_box, monkeypatch):
 
 def test_add_checks_the_file_it_writes(make_box):
     box = make_box(repos=REPOS)
-    r = _repos.add(box, "demo", {"url": "git@github.com:owner/tool.git"})
+    r = _repos.add(box, {"url": "git@github.com:owner/tool.git"})
     assert (r.name, r.scheme, r.host, r.path) == (
         "tool",
         "ssh",

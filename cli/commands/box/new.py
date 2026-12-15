@@ -11,7 +11,7 @@ from ...common import (
     interactive,
     run,
 )
-from . import _repos, _settings
+from . import _identity, _repos, _settings
 from ._box import (
     TEMPLATES,
     check_dir,
@@ -74,6 +74,9 @@ def new(args) -> None:
     )
     _settings.write(box, settings)
     (box / f"{_settings.FILE}.example").unlink()
+    box_id = _identity.new_id()
+    _identity.write(box, box_id)
+    _identity.save(box_id, box.absolute(), settings["name"])
     _repos.write(box, urls)
     (box / f"{_repos.FILE}.example").unlink()
     (box / "gitconfig.example").rename(box / "gitconfig")

@@ -35,13 +35,13 @@ SecurityLabelDisable=true
 UserNS=keep-id:uid=1000,gid=1000
 # keep-id starts the container as uid 1000; sshd needs root.
 User=0
-Volume=agent-containers-${BOX_NAME}-hostkeys:/etc/ssh/hostkeys
+Volume=agent-containers-${BOX_ID}-hostkeys:/etc/ssh/hostkeys
 # Home (Orca's server and worktrees, dotfiles, logins); it survives
 # restarts, not `podman volume prune`.
-Volume=agent-containers-${BOX_NAME}-home:/home/box-user
+Volume=agent-containers-${BOX_ID}-home:/home/box-user
 # The repositories, cloned by init-workspace; outside the home, which may
 # be reset. It survives restarts, not `podman volume prune`.
-Volume=agent-containers-${BOX_NAME}-repos:/workspace/repos
+Volume=agent-containers-${BOX_ID}-repos:/workspace/repos
 Volume=${BOX_DIR}/run/authorized_keys:/etc/ssh/authorized_keys/box-user:ro
 Volume=${BOX_DIR}/gitconfig:/etc/gitconfig:ro
 # With the egress proxy: its CA and settings, which the entrypoint adds to

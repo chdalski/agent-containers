@@ -22,7 +22,7 @@ from ...common import (
 )
 from ...ssh import jump_options, local_endpoint
 from ..jump import _jump as jump_host
-from . import _egress, _gateway, _gvisor, _repos, _settings, _ssh_proxy
+from . import _egress, _gateway, _gvisor, _identity, _repos, _settings, _ssh_proxy
 
 PLATFORM = REPO_DIR / "platform" / "box"
 BASES = REPO_DIR / "platform" / "base"
@@ -140,29 +140,36 @@ def check_name(name: str) -> None:
         raise Fail(f"box name '{name}' is the jump host's; choose another", 2)
 
 
-def check_name_free(name: str, directory: Path) -> None:
-    """Refuses a box name the units of a box in another directory use: both
-    would share units, containers, image, secrets and the home volume. A
-    former directory that is gone, or that names its box differently now,
-    means the box moved or was renamed: its units are this box's to
-    replace."""
-    unit = sandbox_unit_file(name)
-    other = unit_box_dir(unit)
-    if other is None or other == directory:
+def check_name_free(name: str, directory: Path, box_id: str | None = None) -> None:
+    """Refuses a box name another box on this host has: both would share
+    units, containers, networks, image and Podman secrets. Known from the
+    host's records (_identity), also after down, and from the units of a
+    box without a record. A former directory that is gone, or that names
+    its box differently now, means the box moved or was renamed: its name
+    is free."""
+    other = _identity.claimant(name, box_id)
+    if other is not None and other.dir != directory:
+        _name_taken(name, directory, other.dir)
+    unit_dir = unit_box_dir(sandbox_unit_file(name))
+    if unit_dir is None or unit_dir == directory or not _settings.exists(unit_dir):
         return
-    if not _settings.exists(other):
-        return
+    if box_id is not None and _identity.read_quietly(unit_dir) == box_id:
+        return  # this box's units, from before it moved here (a copy is refused)
     try:
-        claimed = _settings.read(other)["name"]
+        claimed = _settings.read(unit_dir)["name"]
     except Fail:
         claimed = name  # unreadable: count it as the other box's
     if claimed == name:
-        raise Fail(
-            f"box name '{name}' is used by the box in {other} already; choose "
-            f"another as name in {directory}/{_settings.FILE} (it must be unique "
-            "per host)",
-            2,
-        )
+        _name_taken(name, directory, unit_dir)
+
+
+def _name_taken(name: str, directory: Path, other: Path) -> None:
+    raise Fail(
+        f"box name '{name}' is used by the box in {other} already; choose "
+        f"another as name in {directory}/{_settings.FILE} (it must be unique "
+        "per host)",
+        2,
+    )
 
 
 class Box:
@@ -207,6 +214,8 @@ class Box:
         self.settings_file = _settings.file(self.dir)
         self.name = settings["name"]
         check_name(self.name)
+        # None before the first up (or box new): take_identity writes one.
+        self.id = _identity.read(self.dir)
         self.run = self.dir / "run"
         self.runtime = self.run / "runsc-rootless"
         prefix = f"{quadlet.PREFIX}{self.name}"
@@ -255,7 +264,7 @@ class Box:
         )
         # The egress proxy is a sidecar from the platform, for the
         # repositories and hosts of repos.toml that need a token.
-        self.egress = _egress.Egress.load(self.dir, self.name, self.repos)
+        self.egress = _egress.Egress.load(self.dir, self.name, self.id, self.repos)
         if self.egress:
             if _egress.NAME in self.sidecars:
                 raise Fail(
@@ -269,7 +278,9 @@ class Box:
                 _egress.PLATFORM / f"{_egress.NAME}.container",
             )
         # The SSH proxy likewise, for the SSH repositories of repos.toml.
-        self.ssh_proxy = _ssh_proxy.SshProxy.load(self.dir, self.name, self.repos)
+        self.ssh_proxy = _ssh_proxy.SshProxy.load(
+            self.dir, self.name, self.id, self.repos
+        )
         if self.ssh_proxy:
             if _ssh_proxy.NAME in self.sidecars:
                 raise Fail(
@@ -330,6 +341,7 @@ class Box:
     def units(self, on: bool) -> dict:
         values = {
             "BOX_NAME": self.name,
+            "BOX_ID": self.id or "",
             "BOX_DIR": str(self.dir),
             "SANDBOX_HOSTNAME": self.hostname,
             "RUNTIME": str(self.runtime),
@@ -676,41 +688,94 @@ def report_autostart(box: Box, on: bool) -> None:
 
 def stop(box: Box) -> None:
     """Stops the box and removes its units and networks."""
+    remove_units(box.name)
+
+
+def remove_units(name: str) -> None:
+    """Stops the units of a box name, removes them and its networks. The
+    units are those in its unit directory: what its last up wrote."""
+    unit_dir = quadlet.ROOT / name
     # The network units too: they stay "active (exited)" otherwise.
-    quadlet.stop(
-        box.services()
-        + [
-            quadlet.service(u)
-            for u in (
-                box.init_home_unit, box.init_workspace_unit, box.egress_unit,
-                box.services_unit, box.outbound_unit, box.git_ssh_unit,
-            )
-        ]
-    )  # fmt: skip
-    quadlet.uninstall(box.unit_dir)
+    if unit_dir.is_dir():
+        quadlet.stop([quadlet.service(u.name) for u in sorted(unit_dir.iterdir())])
+    quadlet.uninstall(unit_dir)
     for network in (
-        f"agent-containers-{box.name}-egress",
-        f"agent-containers-{box.name}-services",
-        f"agent-containers-{box.name}-git-ssh",
-        _gateway.outbound_network(box.name),
+        f"agent-containers-{name}-egress",
+        f"agent-containers-{name}-services",
+        f"agent-containers-{name}-git-ssh",
+        _gateway.outbound_network(name),
     ):
         succeeds(["podman", "network", "rm", network], env=host_env())
 
 
+def take_identity(box: Box) -> Box:
+    """For the commands that write units (up, autostart): the box's ID,
+    written if it has none, checked against the host's records (a copy is
+    refused, a moved box takes its record over) and recorded with its name
+    and directory. A former name of the box (renamed in box.toml) leaves:
+    its units, networks, image and Podman secrets. Returns the box, read
+    again if it got its ID just now."""
+    if box.id is None:
+        _identity.write(box.dir, _identity.new_id())
+        box = Box(str(box.dir))
+        # A new ID is a new host key volume: the key the login test kept
+        # belonged to the former one, and strict checking would refuse.
+        (box.run / "known_hosts").unlink(missing_ok=True)
+        info(
+            f"box {box.name}: a new box ID in {box.dir / _identity.FILE}; its "
+            "volumes and Secret Service entries are found by it"
+        )
+    _identity.check_not_a_copy(box.id, box.dir)
+    check_name_free(box.name, box.dir, box.id)
+    former = _identity.record(box.id)
+    _identity.save(box.id, box.dir, box.name)
+    if former is not None and former.name != box.name:
+        retire_name(former.name, box)
+    return box
+
+
+def retire_name(former: str, box: Box) -> None:
+    """Removes what a renamed box made under its former name, unless
+    another box has taken that name over since."""
+    if _identity.claimant(former, box.id) is not None:
+        return
+    if unit_box_dir(sandbox_unit_file(former)) not in (None, box.dir):
+        return
+    remove_units(former)
+    succeeds(
+        ["podman", "rmi", f"localhost/{quadlet.PREFIX}{former}-sandbox"],
+        env=host_env(),
+    )
+    _egress.remove_unused_secrets(former, set())
+    info(
+        f"box {box.name} was {former}: removed the units, networks, image and "
+        f"Podman secrets of {former}; its volumes stay with the box ID"
+    )
+
+
+def volume(box: Box, kind: str) -> str:
+    """A volume of the box, named by its ID; a box without one (before its
+    first up) has none."""
+    if box.id is None:
+        raise Fail(f"box {box.name} has no box ID yet, so no volumes", 2)
+    return f"{quadlet.PREFIX}{box.id}-{kind}"
+
+
 def hostkey_volume(box: Box) -> str:
-    return f"{quadlet.PREFIX}{box.name}-hostkeys"
+    return volume(box, "hostkeys")
 
 
 def repos_volume(box: Box) -> str:
-    return f"{quadlet.PREFIX}{box.name}-repos"
+    return volume(box, "repos")
 
 
 def volumes(box: Box) -> list:
     """The box's named volumes but the host key and the repositories: home
     and those its sidecars name (Volume=<name>:… without a path). Taken
-    from the units, never from a name pattern: agent-containers-rlsp-*
-    would also match the box rlsp-tuxedo."""
-    names = [f"{quadlet.PREFIX}{box.name}-home"]
+    from the units, never from a name pattern. None without a box ID."""
+    if box.id is None:
+        return []
+    names = [volume(box, "home")]
     kept = [hostkey_volume(box), repos_volume(box)]
     for unit, text in box.units(False).items():
         if unit.endswith(".container"):
@@ -835,24 +900,27 @@ def init_summary(name: str) -> str:
 
 def discover() -> dict:
     """Box name -> box directory (or None if unknown): every box with units
-    on this host, plus every directory with a box.toml under [boxes] dir of the
-    host configuration (boxes after down or before their first up), under
-    the name its settings give."""
+    on this host, every box the host's records name (also after down), and
+    every directory with a box.toml under [boxes] dir of the host
+    configuration (boxes before their first up), under the name its
+    settings give."""
     found = {}
     if quadlet.ROOT.is_dir():
         for unit_dir in sorted(quadlet.ROOT.iterdir()):
             if not unit_dir.is_dir() or unit_dir.name == "jump":
                 continue
             found[unit_dir.name] = unit_box_dir(sandbox_unit_file(unit_dir.name))
+    directories = [r.dir for r in _identity.records() if r.holds_id()]
     boxes = config.boxes_dir()
     if boxes is not None and boxes.is_dir():
-        for directory in sorted(boxes.iterdir()):
-            if directory.is_dir() and _settings.exists(directory):
-                try:
-                    name = _settings.read(directory)["name"]
-                except Fail:
-                    name = directory.name
-                found.setdefault(name, directory)
+        directories += sorted(boxes.iterdir())
+    for directory in directories:
+        if directory.is_dir() and _settings.exists(directory):
+            try:
+                name = _settings.read(directory)["name"]
+            except Fail:
+                name = directory.name
+            found.setdefault(name, directory)
     return found
 
 

@@ -244,8 +244,8 @@ or ssh picks another key. The sandbox holds no key and no agent for git.
 ## Secrets on the host
 
 The Podman secret of a box holds only the attributes of its Secret
-Service entry (`service agent-containers box <secret> key <hoster>`, or
-`key ssh host <host>` for an SSH key), in
+Service entry (`service agent-containers id <box ID> secret <secret> key
+<hoster|ssh> host <host>`), in
 `~/.local/share/agent-containers/secrets/`; a shell driver
 (`platform/host/secret-service-driver.sh`) looks the value up at each
 start. The sandbox has no access to the host's D-Bus.

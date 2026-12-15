@@ -5,10 +5,10 @@
 #
 # Changes take effect on the next `agent-containers box up`.
 
-# The box name: part of the names of its units, containers, networks,
-# volumes and image. Unique per host; the directory's name is only where
-# the box lives. A changed name is a new box with a fresh home: the units
-# and volumes of the old name stay behind. Letters, digits, '.', '_', '-'.
+# The box name: part of the names of its units, containers, networks and
+# image. Unique per host; the directory's name is only where the box
+# lives. A changed name keeps the home, repositories, host key and tokens:
+# they follow the box ID in .box-id. Letters, digits, '.', '_', '-'.
 name = "sandbox"
 
 # Hostname of the sandbox, shown in the prompt (box-user@<hostname>), and

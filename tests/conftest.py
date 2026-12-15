@@ -10,15 +10,26 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 
+# The box ID make_box writes unless told otherwise.
+ID = "0123456789ab"
+
+
 @pytest.fixture
 def make_box(tmp_path):
     """make_box(name, egress=None, sidecars="", directory=None, repos=None,
-    gvisor=None) -> the box directory (tmp_path/<directory or name>).
-    egress: a former box's egress.toml; repos: repos.toml; gvisor: the
-    channel in box.toml (default: none, so "pinned")."""
+    gvisor=None, box_id=ID) -> the box directory (tmp_path/<directory or
+    name>). egress: a former box's egress.toml; repos: repos.toml; gvisor:
+    the channel in box.toml (default: none, so "pinned"); box_id: its
+    .box-id (None: none, as before its first up)."""
 
     def make(
-        name="demo", egress=None, sidecars="", directory=None, repos=None, gvisor=None
+        name="demo",
+        egress=None,
+        sidecars="",
+        directory=None,
+        repos=None,
+        gvisor=None,
+        box_id=ID,
     ):
         box = tmp_path / (directory or name)
         (box / "sandbox").mkdir(parents=True)
@@ -35,6 +46,10 @@ def make_box(tmp_path):
             (box / "egress.toml").write_text(egress)
         if repos is not None:
             (box / "repos.toml").write_text(repos)
+        if box_id is not None:
+            from cli.commands.box import _identity
+
+            _identity.write(box, box_id)
         return box
 
     return make
@@ -57,3 +72,12 @@ def host_identity(monkeypatch, tmp_path):
 
     monkeypatch.setattr(config, "PATH", tmp_path / "no-config.toml")
     monkeypatch.setattr(config.socket, "gethostname", lambda: "TestHost.example.org")
+
+
+@pytest.fixture(autouse=True)
+def box_records(monkeypatch, tmp_path):
+    """The host's records of the boxes (_identity) in tmp_path, not in the
+    user's ~/.local/state."""
+    from cli.commands.box import _identity
+
+    monkeypatch.setattr(_identity, "RECORDS", tmp_path / "records")

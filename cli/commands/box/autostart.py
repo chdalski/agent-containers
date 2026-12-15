@@ -10,8 +10,8 @@ from ._box import (
     Box,
     check_dir,
     check_hostname,
-    check_name_free,
     report_autostart,
+    take_identity,
 )
 
 
@@ -32,7 +32,7 @@ def set_autostart(args) -> None:
     # A unit change takes effect without a restart: daemon-reload only
     # rewires what starts at login.
     check_dir(box.dir)
-    check_name_free(box.name, box.dir)
+    box = take_identity(box)
     check_hostname(box.name, box.hostname)
     quadlet.install(box.unit_dir, box.units(on))
     _settings.set_autostart(box.dir, on)

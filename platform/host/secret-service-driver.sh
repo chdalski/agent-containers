@@ -6,7 +6,7 @@
 # on stdin:
 #
 #   D=$PWD/platform/host/secret-service-driver.sh
-#   printf 'service agent-containers box BOX key github' |
+#   printf 'service agent-containers id ID secret default key github host github.com' |
 #     podman secret create --driver shell \
 #       --driver-opts "list=$D list,lookup=$D lookup,store=$D store,delete=$D delete" \
 #       agent-containers-BOX-github -

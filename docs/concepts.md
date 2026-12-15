@@ -103,6 +103,13 @@ Two places hold the box's data:
   dotfiles, tools it installed, Orca's server. It survives restarts and
   rebuilds.
 
+A box has two names. The **box name** (`name` in `box.toml`) names what
+is made again at every start: units, containers, image. The **box ID**
+(`.box-id`, written once) names what must last: the volumes and the
+box's entries in the Secret Service. A renamed box keeps its data; a copy
+of the directory is refused, `box copy` gives the copy its own ID
+([how](architecture.md#box-identity)).
+
 The sandbox's container itself is created anew at every start. What is
 not in the workspace, the home or the image is gone after a restart.
 

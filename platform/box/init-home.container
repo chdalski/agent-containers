@@ -23,7 +23,7 @@ SecurityLabelDisable=true
 UserNS=keep-id:uid=1000,gid=1000
 User=1000
 Environment=HOME=/home/box-user
-Volume=agent-containers-${BOX_NAME}-home:/home/box-user
+Volume=agent-containers-${BOX_ID}-home:/home/box-user
 # Installers need the internet, through the gateway like the sandbox; the
 # sidecars are not its business.
 Network=${OUTBOUND_NETWORK}

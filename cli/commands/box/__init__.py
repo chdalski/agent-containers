@@ -4,6 +4,9 @@ with rootless Podman and systemd (Quadlet).
   box new BOX_DIR [--template NAME]
                        create a box from templates/box/ (default: minimal), asking
                        for its settings
+  box copy SOURCE_DIR BOX_DIR
+                       a new box from another box's files: its own ID, name,
+                       hostname, volumes and Secret Service entries
   box templates        list the templates
   box up [BOX_DIR]     build, start (init-workspace clones), test the SSH login
   box down [BOX_DIR]   stop and remove its units (volumes stay)
@@ -36,9 +39,13 @@ this repository:
   gitconfig    the coding agent's Git identity, mounted as /etc/gitconfig
   sidecars/    one folder per sidecar with <name>.container, chosen by sidecars
   run/         generated files (created here)
+  .box-id      the box ID (written once; do not edit or copy it)
 The box name is name in box.toml (default: the directory's name), unique
-per host. Units, containers, images, volumes and networks are named
-agent-containers-<box>-..., so boxes do not collide.
+per host. Units, containers, images and networks are named
+agent-containers-<box>-...; volumes agent-containers-<box ID>-..., so a
+renamed box keeps them. The host records which directory holds which ID
+(~/.local/state/agent-containers/boxes/), so a copied directory is
+refused: use box copy.
 
 Each box is a set of Quadlet units in
 ~/.config/containers/systemd/agent-containers/<box>/, rendered from
@@ -48,7 +55,7 @@ sidecars. The sandbox and the init containers get gVisor through
 --runtime; the sidecars run with the normal runtime (crun).
 """
 
-from . import autostart, down, file, new, remove, repo, status, templates, up
+from . import autostart, copy, down, file, new, remove, repo, status, templates, up
 from . import list as list_
 
 
@@ -68,6 +75,12 @@ def register(commands) -> None:
         help="a folder in templates/box/ (default: minimal; see: box templates)",
     )
     new_parser.set_defaults(func=new.new)
+    p = actions.add_parser(
+        "copy", help="a new box from another box's files (its own ID, empty volumes)"
+    )
+    p.add_argument("source", metavar="SOURCE_DIR")
+    p.add_argument("box_dir", metavar="BOX_DIR")
+    p.set_defaults(func=copy.copy)
     actions.add_parser("templates", help="list the templates").set_defaults(
         func=templates.list_templates
     )

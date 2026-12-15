@@ -34,16 +34,17 @@ defaults to the current directory.
 | `jump autostart on\|off` | Starts the jump host at login, or not. Needs its units (one `jump up`). |
 | `update` | Builds every image of the host anew without the cache (bases once, every box, gateway, SSH proxy, jump host) and pulls the sidecar images. Restarts nothing; names the containers still on a previous image. Removes the previous images nothing uses. |
 | `box new BOX_DIR [--template NAME]` | Creates a box from `templates/box/` (default `minimal`). Asks for hostname, repository and Git identity; without a terminal it takes the defaults. Fails if `BOX_DIR` exists. |
+| `box copy SOURCE_DIR BOX_DIR` | Creates a box from the files of another box, without its `run/`, `.box-id` and a former `workspace/`: a new box ID, so empty volumes and its own Secret Service entries; asks for name and hostname (defaults: the directory's name, `<box>-<host>`) and writes them into `box.toml`. Fails if `BOX_DIR` exists. |
 | `box templates` | Lists the templates with the first comment line of their Dockerfile. |
 | `box up [BOX_DIR]` | Builds, writes the units, restarts the box (whose init-workspace clones missing repositories) and checks it ([steps](architecture.md#box-up)). |
 | `box down [BOX_DIR]` | Stops the box, removes its units and networks. Volumes, Podman secrets and `run/` stay. |
-| `box remove [BOX_DIR] [--yes] [--hostkey] [--repos]` | `down`, then deletes the home volume, every named volume in the box's sidecar units, the image, `run/`, and its Podman secrets. It asks before it starts. It asks whether to delete the host key and the repos volume (default: keep); `--hostkey` and `--repos` delete them without asking. A new box of the same name takes kept ones over. Last it asks whether to delete the box directory; without a terminal it never does. `--yes` asks nothing and keeps the host key, the repositories and the directory. |
+| `box remove [BOX_DIR] [--yes] [--hostkey] [--repos]` | `down`, then deletes the home volume, every named volume in the box's sidecar units, the image, `run/`, and its Podman secrets. It asks before it starts. It asks whether to delete the host key and the repos volume (default: keep); `--hostkey` and `--repos` delete them without asking. They belong to the box ID: the next `box up` of the same directory takes them back. Last it asks whether to delete the box directory; without a terminal it never does. Deleting it removes the box ID and the host's record of it, so kept volumes then belong to no box (it names them). A box that was never up has no volumes. `--yes` asks nothing and keeps the host key, the repositories and the directory. |
 | `box autostart on\|off [BOX_DIR]` | Starts the box at login, or not. Before the first `box up` it only writes `box.toml`; after it, it writes the units again from the current files. |
 | `box file get PATH_IN_BOX LOCAL [BOX_DIR]`, `box file put LOCAL PATH_IN_BOX [BOX_DIR]` | Copies a file or folder from or to a running box with `scp -r`, through the local jump host. `PATH_IN_BOX` is relative to the home unless it starts with `/`. Takes only the host keys `box up` stored in `run/known_hosts`. |
 | `box repo add URL [BOX_DIR] [--name NAME] [--secret SECRET]` | Adds a `[[repos]]` entry to `repos.toml`, before its `[hosts.…]` tables, and names the way and the Secret Service entry it needs. Checks the whole file first: a duplicate URL or directory, or an invalid value, changes nothing. Clones nothing; the next `box up` does. |
 | `box repo list [BOX_DIR]` | One line per repository of `repos.toml`: directory, state (cloned, not cloned yet), way (`ssh`, `proxy`, `direct`), URL, secret; then the directories in the repos volume that are no longer in `repos.toml`. Reads the volume's names with `podman unshare`, also while the box is down. |
 | `box status [BOX_DIR]` | Reads the state of one box: units, health, init containers, image, gVisor release and channel, autostart, next step. Suggests `update` once the image is 7 days old. |
-| `box list` | One line per box: BOX, STATE, AUTOSTART, INIT, HOSTNAME, DIRECTORY, then the jump host. Lists boxes with units, and with `[boxes] dir` also the boxes there without units. |
+| `box list` | One line per box: BOX, STATE, AUTOSTART, INIT, HOSTNAME, DIRECTORY, then the jump host. Lists boxes with units, the boxes the host's records name (also after `down`), and with `[boxes] dir` also the boxes there before their first `up`. |
 | `doctor [BOX_DIR] [--quick]` | Reads and checks host, jump host and boxes from the bottom up, with the next step per problem. `BOX_DIR`: only that box (without the network and leftover sections). `--quick`: no login tests. Warns when a box's image is 7 days old. |
 
 - **Exit codes:** 0 success; 1 a step failed (also `doctor` with a ✗
@@ -59,7 +60,8 @@ defaults to the current directory.
 ## Box directory
 
 The box name is `name` in [`box.toml`](#boxtoml); the directory is only
-where the box lives. The units carry the directory's full path as
+where the box lives. The box ID in `.box-id` names its volumes and finds
+its Secret Service entries ([how](architecture.md#box-identity)). The units carry the directory's full path as
 written, so it may not hold whitespace, control characters or `%` `$` `:`
 `'` `"` `\`; `box new`, `box up` and `box autostart` refuse such a path.
 
@@ -74,6 +76,7 @@ written, so it may not hold whitespace, control characters or `%` `$` `:`
 | `gateway.toml` | you, optional | [LAN exceptions](#gatewaytoml) |
 | `repos.toml` | you (`box new`) | [Repositories, tokens and keys](#repostoml) |
 | `ssh_known_hosts` | `box up`, you | The SSH host keys of the git hosts of SSH repositories, confirmed once ([how](architecture.md#box-up)); delete a host's lines to fetch them again |
+| `.box-id` | `box new`, `box copy`, or the first `box up` | The box ID: 12 hexadecimal digits after comment lines. Do not edit it; a copy of it in another directory is refused (use `box copy`). Deleted, the next `box up` writes a new one: a new box with empty volumes |
 | `defaults.toml` | template only | Values `box new` puts into `box.toml`; not read after that |
 | `run/` | `box up` | Generated; see below |
 
@@ -103,7 +106,7 @@ the next `box up`. No secrets: values end up in unit files.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `name` | the directory's name; `box new` writes it | The box name, part of the names of its units, containers, networks, volumes, image and Podman secrets, and the default `secret` in `repos.toml`. Letters, digits, `.`, `_` and `-`, starting with a letter or digit; not `jump`. Unique per host: `box new`, `box up` and `box autostart` refuse a name whose units belong to a box in another directory that still exists and still has that name (a box after `down` has no units, so it is not seen). A moved box takes its units over. A changed name is a new box: the units and volumes of the old name stay behind. |
+| `name` | the directory's name; `box new` writes it | The box name, part of the names of its units, containers, networks, image and Podman secrets; not of its volumes or Secret Service entries, which follow the box ID. Letters, digits, `.`, `_` and `-`, starting with a letter or digit; not `jump`. Unique per host: `box new`, `box copy`, `box up` and `box autostart` refuse a name another box has, known from the host's records (also after `down`) or from its units, as long as its directory still exists and still has that name. A changed name keeps the volumes and Secret Service entries: the next `box up` removes the units, networks, image and Podman secrets of the former name. |
 | `hostname` | required; `box new` proposes `<box>-<host>` (the box name in hostname characters, and the [host's name](#host-configuration)) | The sandbox's hostname and its name on `agent-containers-ssh-access`, the `HostName` in `ssh_config`. Lowercase letters, digits and inner `-`, at most 63 characters (one DNS label). Unique per host: `box new`, `box up` and `box autostart` refuse a hostname the units of another box use. It should also be unique across hosts. |
 | `sidecars` | `[]` | Folder names in `sidecars/`. Not `gateway`; not `egress-proxy` while the box has the egress proxy. |
 | `autostart` | `false` | Set with `box autostart`. |
@@ -143,7 +146,7 @@ secret = "owner"             # optional; default: the host's
 url = "git@gitlab.com:group/sub/project.git"
 
 [hosts."github.com"]         # only where the defaults do not fit
-secret = "myproject"         # optional; default: the box name
+secret = "myproject"         # optional; default: the box's
 api = true                   # optional, default false
 
 [hosts."git.example.org"]
@@ -162,17 +165,22 @@ top-level keys and unknown keys are errors.
 |---|---|
 | `url` | `https://host/path`, `git@host:path` or `ssh://git@host/path`; no user, port or query. GitHub: `owner/repo`; GitLab: `group(/subgroup)*/project`. https on a host with a type goes through the egress proxy with a token, on another host without one; SSH, on any host, through the SSH proxy with a key. |
 | `name` | The directory in `/workspace/repos`. Letters, digits, `.`, `_`, `-`; unique in the box, like the repositories. |
-| `secret` (repository) | Its own token or key instead of the host's default; for https on GitHub or GitLab, or SSH. |
-| `secret` (host) | The host's default token and key. Letters, digits, `.`, `_`, `-`. |
+| `secret` (repository) | Its own token or key instead of the host's default; for https on GitHub or GitLab, or SSH. A name within the box: no other box finds the entry. |
+| `secret` (host) | The host's default token and key, if not the box's. Letters, digits, `.`, `_`, `-`. |
 | `api` | `true` or `false`. `true`: every API request gets the host's default token (GitHub's REST, GraphQL and MCP server; GitLab's `/api/v4/` and `/api/graphql`). `false`: the sandbox's own token headers are removed. Needs a type. |
 | `type` | `gitlab` for a self-managed GitLab. `github.com` and `gitlab.com` have theirs; another host without one gets no token. GitHub Enterprise is not supported. |
 
 A token is the Secret Service entry with the attributes `service
-agent-containers box <secret> key <github|gitlab>`, plus `host <host>`
-for a self-managed GitLab ([how to store it](usage.md#git-through-the-egress-proxy)).
-An SSH key is the entry `service agent-containers box <secret> key ssh
-host <host>`, the private key in OpenSSH's format
-([how](usage.md#git-over-ssh)).
+agent-containers id <box ID> secret <secret> key <github|gitlab> host
+<host>` ([how to store it](usage.md#git-through-the-egress-proxy)); an SSH
+key the entry `service agent-containers id <box ID> secret <secret> key
+ssh host <host>`, the private key in OpenSSH's format
+([how](usage.md#git-over-ssh)). `<secret>` is the one `repos.toml` names,
+or `default`. Every entry has all these attributes: a lookup finds any
+entry with at least the attributes asked for, so without `secret
+default` the default key would also find a repository's own. Entries
+belong to one box: a renamed box keeps them, a copy needs its own. Their
+label, `agent-containers <box> …`, is for people; nothing looks it up.
 
 ### `defaults.toml`
 
@@ -235,6 +243,7 @@ reaches the unit unchanged.
 | Placeholder | Value |
 |---|---|
 | `${BOX_NAME}` | The box name |
+| `${BOX_ID}` | The box ID; name a sidecar's volume `agent-containers-${BOX_ID}-<name>`, so it stays with a renamed box |
 | `${BOX_DIR}` | The box directory; use it for files of the sidecar (relative paths would point into the unit directory) |
 | `${SERVICES_NETWORK}` | The box's internal network, for `Network=` |
 | `${EGRESS_NETWORK}` | The box's network to the internet; only for a sidecar that must leave the box ([why](security.md#sidecars)) |
@@ -250,7 +259,7 @@ and boxes do not collide:
 
 | Of | Names |
 |---|---|
-| A box | Units and containers `-<box>-sandbox`, `-<box>-init-home`, `-<box>-init-workspace`, `-<box>-gateway`, `-<box>-egress-proxy`, `-<box>-ssh-proxy`, `-<box>-<sidecar>`; networks `-<box>-outbound`, `-<box>-egress`, `-<box>-services`, `-<box>-git-ssh`; image `-<box>-sandbox`; volumes `-<box>-home`, `-<box>-repos`, `-<box>-hostkeys`, `-<box>-ssh-proxy-hostkeys`; Podman secrets `-<box>-github`, `-<box>-gitlab` (a host's default token), `-<box>-<github\|gitlab>[-<host>][-<secret>]` (another host or token), `-<box>-ssh-<host>[-<secret>]` (an SSH key), labelled `agent-containers.box=<box>` |
+| A box | Units and containers `-<box>-sandbox`, `-<box>-init-home`, `-<box>-init-workspace`, `-<box>-gateway`, `-<box>-egress-proxy`, `-<box>-ssh-proxy`, `-<box>-<sidecar>`; networks `-<box>-outbound`, `-<box>-egress`, `-<box>-services`, `-<box>-git-ssh`; image `-<box>-sandbox`; volumes `-<box ID>-home`, `-<box ID>-repos`, `-<box ID>-hostkeys`, `-<box ID>-ssh-proxy-hostkeys`; Podman secrets `-<box>-github`, `-<box>-gitlab` (a host's default token), `-<box>-<github\|gitlab>[-<host>][-<secret>]` (another host or token), `-<box>-ssh-<host>[-<secret>]` (an SSH key), labelled `agent-containers.box=<box>` |
 | The jump host | Unit and container `agent-containers-jump`, volume `agent-containers-jump-hostkeys`, image `agent-containers-jump` |
 | Shared | Network `agent-containers-ssh-access`; images `agent-containers-base:<tag>`, `agent-containers-gateway`, `agent-containers-ssh-proxy` |
 
@@ -260,6 +269,7 @@ and boxes do not collide:
 |---|---|
 | `~/.config/containers/systemd/agent-containers/<box>/`, `…/jump/` | The generated units. Do not edit them; edit their templates. |
 | `~/.config/agent-containers/config.toml` | Host configuration |
+| `~/.local/state/agent-containers/boxes/<box ID>` | The host's record of a box: its directory and name at its last `box new`, `box copy`, `up` or `autostart` (JSON); a cache, checked against the directory at every use ([how](architecture.md#box-identity)) |
 | `~/.local/share/agent-containers/` | The Secret Service driver and the attribute files of the Podman secrets (no values) |
 | `bin/` in this repository | gVisor: `bin/gvisor/<release>/` per release a channel of `platform/gvisor.toml` names or a box's units still use (`box up` removes the others); `bin/runsc` from before the channels until no box uses it; `bin/conformance/<release>/` releases the conformance tests downloaded without a channel; gitignored |
 | `platform/jump/.env`, `platform/jump/run/` | Jump host settings, its `authorized_keys` and `known_hosts`; gitignored |

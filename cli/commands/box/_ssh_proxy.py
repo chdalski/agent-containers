@@ -3,8 +3,9 @@
 A box gets one when its repos.toml (_repos.py) has an SSH repository
 (git@host:path, ssh://git@host/path). Each host has a default key, and a
 repository may name its own (`secret`), as with tokens. A key lives in the
-host's Secret Service under the attributes `service agent-containers box
-<secret> key ssh host <host>`. The sandbox's ssh_config sends the git hosts
+host's Secret Service under the attributes `service agent-containers id
+<box ID> secret <secret> key ssh host <host>`, <secret> as for tokens
+(_egress.secret_attributes). The sandbox's ssh_config sends the git hosts
 to the proxy, one port per host; the proxy allows git's commands for the
 repositories of repos.toml only and runs them at the host with the
 repository's key (platform/sidecars/ssh-proxy/git-route). The git hosts'
@@ -20,7 +21,7 @@ from pathlib import Path
 
 from ... import quadlet
 from ...common import REPO_DIR, Fail, host_env, info, run
-from ._egress import check_secret, create_secret
+from ._egress import check_secret, create_secret, secret_attributes
 from ._repos import Repos
 
 PLATFORM = REPO_DIR / "platform" / "sidecars" / "ssh-proxy"
@@ -44,13 +45,15 @@ class Key:
     """One key the proxy holds: a Secret Service entry, its Podman secret
     and the variable it becomes in the proxy (KEY_<n>)."""
 
-    def __init__(self, box_name: str, host, secret: str, paths: list, index: int):
+    def __init__(
+        self, box_name: str, box_id: str | None, host, secret: str, paths: list,
+        index: int,
+    ):  # fmt: skip
         self.host = host.name
         self.secret = secret
         self.paths = paths
         self.index = index
-        self.attributes = ["service", "agent-containers", "box", secret,
-                           "key", "ssh", "host", host.name]  # fmt: skip
+        self.attributes = secret_attributes(box_id, secret, "ssh", host.name)
         parts = [f"{quadlet.PREFIX}{box_name}", "ssh", host.name]
         if secret != host.secret:
             parts.append(secret)
@@ -64,9 +67,10 @@ class Key:
 class SshProxy:
     """The SSH proxy settings of one box, from its repos.toml."""
 
-    def __init__(self, box_dir: Path, box_name: str, repos: Repos):
+    def __init__(self, box_dir: Path, box_name: str, box_id: str | None, repos: Repos):
         self.box_dir = box_dir
         self.box_name = box_name
+        self.box_id = box_id
         self.dir = box_dir / "run" / NAME
         ssh = [r for r in repos.repos if r.scheme == "ssh"]
         self.hosts = list(dict.fromkeys(r.host for r in ssh))
@@ -76,16 +80,18 @@ class SshProxy:
             secret = r.secret or repos.hosts[r.host].secret
             groups.setdefault((r.host, secret), []).append(r.path)
         self.keys = [
-            Key(box_name, repos.hosts[host], secret, paths, i)
+            Key(box_name, box_id, repos.hosts[host], secret, paths, i)
             for i, ((host, secret), paths) in enumerate(groups.items())
         ]
 
     @classmethod
-    def load(cls, box_dir: Path, box_name: str, repos: Repos) -> "SshProxy | None":
+    def load(
+        cls, box_dir: Path, box_name: str, box_id: str | None, repos: Repos
+    ) -> "SshProxy | None":
         """A proxy when repos.toml has an SSH repository; None if not."""
         if not any(r.scheme == "ssh" for r in repos.repos):
             return None
-        return cls(box_dir, box_name, repos)
+        return cls(box_dir, box_name, box_id, repos)
 
     @property
     def network(self) -> str:
@@ -159,7 +165,7 @@ class SshProxy:
             check_secret(
                 self.box_name,
                 k.attributes,
-                f"SSH key '{k.secret}' for {k.host}",
+                "SSH key" + (f" '{k.secret}'" if k.secret else "") + f" for {k.host}",
                 ", ".join(k.paths),
                 "< PRIVATE_KEY_FILE",
             )
@@ -169,7 +175,7 @@ class SshProxy:
         """The proxy's host key for the sandbox's known_hosts: made on the
         proxy's volume by its image, once, and read here before the units
         start, so the sandbox trusts it from its first login."""
-        volume = f"{quadlet.PREFIX}{self.box_name}-{NAME}-hostkeys"
+        volume = f"{quadlet.PREFIX}{self.box_id}-{NAME}-hostkeys"
         shown = run(
             ["podman", "run", "--rm", "-v", f"{volume}:/var/lib/sshd",
              IMAGE, "hostkey"],

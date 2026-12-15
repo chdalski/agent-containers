@@ -1,6 +1,7 @@
 """The egress proxy: what repos.toml gives it, and what box up renders."""
 
 import pytest
+from conftest import ID
 
 from cli import quadlet
 from cli.commands.box import _egress, _repos
@@ -17,7 +18,7 @@ BOTH = (
 
 def load(make_box, text, name="demo"):
     box = make_box(name, repos=text)
-    return _egress.Egress.load(box, name, _repos.Repos.load(box, name))
+    return _egress.Egress.load(box, name, ID, _repos.Repos.load(box, name))
 
 
 def leftovers(text):
@@ -49,8 +50,10 @@ def test_github_alone(make_box):
         False,
     )
     [token] = github.tokens
+    # Found by the box ID, not the name: a renamed box keeps its tokens.
     assert token.attributes == [
-        "service", "agent-containers", "box", "demo", "key", "github",
+        "service", "agent-containers", "id", ID, "secret", "default",
+        "key", "github", "host", "github.com",
     ]  # fmt: skip
     assert (token.podman, token.env, token.auth) == (
         "agent-containers-demo-github",
@@ -70,8 +73,11 @@ def test_a_repository_with_its_own_token(make_box):
         ["org/tool"],
         "agent-containers-demo-github-org",
     )
-    assert own.attributes[3] == "org"
-    assert (default.secret, default.paths) == ("demo", ["owner/repo"])
+    assert own.attributes == [
+        "service", "agent-containers", "id", ID, "secret", "org",
+        "key", "github", "host", "github.com",
+    ]  # fmt: skip
+    assert (default.secret, default.paths) == ("", ["owner/repo"])
 
 
 def test_api_alone_needs_the_default_token(make_box):
@@ -82,18 +88,18 @@ def test_api_alone_needs_the_default_token(make_box):
     [github] = load(make_box, text).hosters
     assert [(t.secret, t.paths) for t in github.tokens] == [
         ("org", ["org/tool"]),
-        ("demo", []),
+        ("", []),
     ]
     [github] = load(make_box, '[hosts."github.com"]\napi = true\n', "api").hosters
-    assert [t.secret for t in github.tokens] == ["api"]
+    assert [t.secret for t in github.tokens] == [""]
 
 
-def test_the_host_default_can_be_named_for_boxes_on_several_hosts(make_box):
+def test_the_host_default_can_be_named_within_the_box(make_box):
     text = GITHUB + '[hosts."github.com"]\nsecret = "project"\n'
     [github] = load(make_box, text, "project-laptop").hosters
     [token] = github.tokens
-    assert token.attributes[3] == "project"
-    # The Podman secret stays the box's own.
+    # Still the box's own entry: the box ID first, the secret apart.
+    assert token.attributes[2:6] == ["id", ID, "secret", "project"]
     assert token.podman == "agent-containers-project-laptop-github"
 
 
@@ -249,7 +255,7 @@ def test_the_ca_is_made_once_and_again_when_the_names_change(make_box):
 
     box = egress.dir.parent.parent
     (box / "repos.toml").write_text(BOTH)
-    egress = _egress.Egress.load(box, "demo", _repos.Repos.load(box, "demo"))
+    egress = _egress.Egress.load(box, "demo", ID, _repos.Repos.load(box, "demo"))
     egress.write_ca()
     assert key.read_bytes() != first
     shown = subprocess.run(

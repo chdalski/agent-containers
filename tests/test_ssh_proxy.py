@@ -5,6 +5,7 @@ import os
 import subprocess
 
 import pytest
+from conftest import ID
 
 from cli import quadlet
 from cli.commands.box import _ssh_proxy
@@ -38,12 +39,19 @@ def test_no_ssh_repository_no_proxy(make_box):
 def test_a_key_per_host_and_secret(make_box):
     keys = proxy(make_box).keys
     assert [(k.host, k.secret, k.paths, k.env) for k in keys] == [
-        ("github.com", "demo", ["o/r"], "KEY_0"),
+        ("github.com", "", ["o/r"], "KEY_0"),
         ("github.com", "own", ["o/own"], "KEY_1"),
-        ("gitlab.com", "demo", ["g/sub/p"], "KEY_2"),
+        ("gitlab.com", "", ["g/sub/p"], "KEY_2"),
     ]
+    # Every attribute, also for the default: a lookup takes any entry with
+    # at least these, and must not find the key "own".
+    assert keys[0].attributes == [
+        "service", "agent-containers", "id", ID, "secret", "default",
+        "key", "ssh", "host", "github.com",
+    ]  # fmt: skip
     assert keys[1].attributes == [
-        "service", "agent-containers", "box", "own", "key", "ssh", "host", "github.com",
+        "service", "agent-containers", "id", ID, "secret", "own",
+        "key", "ssh", "host", "github.com",
     ]  # fmt: skip
     assert [k.podman for k in keys] == [
         "agent-containers-demo-ssh-github.com",

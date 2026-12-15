@@ -12,12 +12,12 @@ from ._box import (
     check_hostname,
     check_init,
     check_keep_id,
-    check_name_free,
     check_runtime,
     check_ssh_access,
     prepare_workspace,
     pull_sidecar_images,
     report_autostart,
+    take_identity,
     test_login,
     write_runtime_wrapper,
 )
@@ -42,7 +42,7 @@ def up(args) -> None:
     quadlet.check_systemd()
     box = Box(args.box_dir)
     check_dir(box.dir)
-    check_name_free(box.name, box.dir)
+    box = take_identity(box)
     check_hostname(box.name, box.hostname)
     box.migrate()
     runsc = install_gvisor(box)

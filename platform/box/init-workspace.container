@@ -26,7 +26,7 @@ UserNS=keep-id:uid=1000,gid=1000
 User=1000
 Environment=HOME=/home/box-user GIT_TERMINAL_PROMPT=0
 # The repos volume only; the home stays the sandbox's and init-home's.
-Volume=agent-containers-${BOX_NAME}-repos:/workspace/repos
+Volume=agent-containers-${BOX_ID}-repos:/workspace/repos
 # What to clone: <name> <way> <url> per line, written by box up.
 Volume=${BOX_DIR}/run/repos:/etc/agent-containers/repos:ro
 # With the egress proxy: its CA for git only (GIT_SSL_CAINFO); nothing

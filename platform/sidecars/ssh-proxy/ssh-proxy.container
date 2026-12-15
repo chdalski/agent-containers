@@ -21,7 +21,7 @@ ContainerName=agent-containers-${BOX_NAME}-ssh-proxy
 Network=${GIT_SSH_NETWORK}:alias=ssh-proxy
 Network=${EGRESS_NETWORK}
 # The host key, made once: the sandbox's known_hosts holds it.
-Volume=agent-containers-${BOX_NAME}-ssh-proxy-hostkeys:/var/lib/sshd
+Volume=agent-containers-${BOX_ID}-ssh-proxy-hostkeys:/var/lib/sshd
 Volume=${BOX_DIR}/run/ssh-proxy/routes:/etc/ssh-proxy:ro,z
 # One secret per key (KEY_<n>): a reference into the host's Secret
 # Service, read at each start (platform/host/secret-service-driver.sh).

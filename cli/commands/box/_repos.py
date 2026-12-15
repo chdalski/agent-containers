@@ -6,7 +6,7 @@
   secret = "other"      # optional: its own token or key instead of the host's
 
   [hosts."github.com"]  # only where the defaults do not fit
-  secret = "project"    # the host's default token and key (default: the box name)
+  secret = "project"    # the host's default token and key (default: the box's)
   api = true            # the API and MCP get the default token
   [hosts."git.example.org"]
   type = "gitlab"       # a self-managed GitLab
@@ -65,7 +65,7 @@ class Repo:
 class Host:
     name: str
     type: str  # github, gitlab, or empty: no token
-    secret: str  # the default token
+    secret: str  # the default token; empty: the box's
     api: bool
 
 
@@ -114,7 +114,7 @@ class Repos:
         self.legacy = legacy  # read from box.toml and egress.toml
 
     @classmethod
-    def parse(cls, settings: dict, box_name: str, where: str) -> "Repos":
+    def parse(cls, settings: dict, where: str) -> "Repos":
         _check_keys(settings, {"repos": list, "hosts": dict}, where)
         if not isinstance(settings.get("repos", []), list):
             raise Fail(f"{where}: repos: use [[repos]] entries", 2)
@@ -133,8 +133,8 @@ class Repos:
                 raise Fail(f"{at}: {host} is {KNOWN[host]}", 2)
             if kind == "github" and host != "github.com":
                 raise Fail(f"{at}: GitHub Enterprise is not supported", 2)
-            secret = _typed(table.get("secret", box_name), str, at, "secret")
-            if not SECRET.fullmatch(secret):
+            secret = _typed(table.get("secret", ""), str, at, "secret")
+            if secret and not SECRET.fullmatch(secret):
                 raise Fail(f"{at}: secret '{secret}': letters, digits, _ . -", 2)
             api = _typed(table.get("api", False), bool, at, "api")
             if api and not kind:
@@ -150,7 +150,7 @@ class Repos:
             url = _typed(entry["url"], str, at, "url")
             scheme, host, path = parse_url(url)
             if host not in hosts:
-                hosts[host] = Host(host, KNOWN.get(host, ""), box_name, False)
+                hosts[host] = Host(host, KNOWN.get(host, ""), "", False)
             kind = hosts[host].type
             if kind and not PATHS[kind].fullmatch(path):
                 raise Fail(f"{at}: '{path}' is not {FORMS[kind]} on {host}", 2)
@@ -191,9 +191,9 @@ class Repos:
                     f"{box_dir / LEGACY}: {FILE} replaces it; move its entries there",
                     2,
                 )
-            return cls.parse(_read(path), box_name, str(path))
+            return cls.parse(_read(path), str(path))
         settings = legacy_settings(box_dir, box_name, repo)
-        repos = cls.parse(settings, box_name, str(box_dir / LEGACY))
+        repos = cls.parse(settings, str(box_dir / LEGACY))
         repos.legacy = bool(repo) or (box_dir / LEGACY).is_file()
         return repos
 
@@ -273,7 +273,7 @@ def render(settings: dict) -> str:
     return "\n".join(lines)
 
 
-def add(box_dir: Path, box_name: str, entry: dict) -> Repo:
+def add(box_dir: Path, entry: dict) -> Repo:
     """Adds a [[repos]] entry to repos.toml, before its first [hosts.…]
     table, and keeps the rest as written. Checks the whole file first, so
     a duplicate or an invalid entry changes nothing."""
@@ -293,7 +293,7 @@ def add(box_dir: Path, box_name: str, entry: dict) -> Repo:
         settings = tomllib.loads(new)
     except tomllib.TOMLDecodeError as e:
         raise Fail(f"{path}: {e}", 2) from None
-    repos = Repos.parse(settings, box_name, str(path))
+    repos = Repos.parse(settings, str(path))
     path.write_text(new)
     return next(r for r in repos.repos if r.url == entry["url"])
 
@@ -309,7 +309,7 @@ def migrate(box_dir: Path, box_name: str, repo: str) -> bool:
     if (box_dir / FILE).is_file() or not (repo or (box_dir / LEGACY).is_file()):
         return False
     text = render(legacy_settings(box_dir, box_name, repo))
-    Repos.parse(tomllib.loads(text), box_name, str(box_dir / FILE))  # still valid
+    Repos.parse(tomllib.loads(text), str(box_dir / FILE))  # still valid
     (box_dir / FILE).write_text(text)
     if (box_dir / LEGACY).is_file():
         (box_dir / LEGACY).unlink()

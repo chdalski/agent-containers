@@ -128,18 +128,19 @@ token in the sandbox ([how](architecture.md#egress-proxy)).
    - GitLab: a project access token, role Developer, scopes
      `read_repository` and `write_repository`, and `api` for `glab`. A
      personal access token works too, but holds for all your projects.
-2. **Store it** in the host's Secret Service. `NAME` is the box name, or
-   the `secret` in `repos.toml`; `KEY` is `github` or `gitlab` (`box up`
-   names the command for a missing one):
+2. **Store it** in the host's Secret Service with the command `box up`
+   names for a missing one. It finds the entry by the box ID (`ID`, in
+   `<box>/.box-id`); `SECRET` is `default`, or the `secret` in
+   `repos.toml`; `KEY` is `github` or `gitlab`, `HOST` the host
+   (`github.com`, `gitlab.com` …); the label is for you:
 
    ```sh
-   secret-tool store --label="agent-containers NAME KEY" \
-     service agent-containers box NAME key KEY
+   secret-tool store --label="agent-containers BOX KEY HOST" \
+     service agent-containers id ID secret SECRET key KEY host HOST
    ```
 
-   With a host's `secret`, the boxes of one project on several hosts use
-   the same entry, e.g. from a KeePassXC database both hosts open. Each
-   host needs it in its own Secret Service.
+   Each entry belongs to one box: a copy of the box (`box copy`) needs
+   its own, a renamed box keeps them.
 3. **List the repositories in `<box>/repos.toml`**
    ([keys](reference.md#repostoml)), with https URLs, by hand or with
    `box repo add`:
@@ -199,14 +200,16 @@ the keys and picks one per repository
 
 1. **Make a key** per repository, as a deploy key: it opens that
    repository only (a key of your account would open all of them). The
-   private key goes straight into the host's Secret Service; `NAME` is
-   the box name, or the `secret` in `repos.toml`, `HOST` the git host:
+   private key goes straight into the host's Secret Service; `ID` is the
+   box ID (in `<box>/.box-id`), `SECRET` is `default` or the
+   repository's `secret` in `repos.toml`, `HOST` the git host, `BOX` the
+   box name for the label (`box up` names the command for a missing one):
 
    ```sh
    d=$(mktemp -d)
-   ssh-keygen -q -t ed25519 -N '' -C NAME -f "$d/key"
-   secret-tool store --label="agent-containers NAME ssh host HOST" \
-     service agent-containers box NAME key ssh host HOST < "$d/key"
+   ssh-keygen -q -t ed25519 -N '' -C BOX -f "$d/key"
+   secret-tool store --label="agent-containers BOX ssh HOST" \
+     service agent-containers id ID secret SECRET key ssh host HOST < "$d/key"
    cat "$d/key.pub"; rm -rf "$d"
    ```
 
@@ -454,7 +457,7 @@ platform works around (`conformance/test_upstream.py`): update
   systemctl --user daemon-reload
   systemctl --user reset-failed
   podman network rm agent-containers-$box-outbound agent-containers-$box-egress agent-containers-$box-services
-  podman volume rm agent-containers-$box-home agent-containers-$box-hostkeys   # plus sidecar volumes from the grep
+  podman volume rm agent-containers-$id-home agent-containers-$id-hostkeys   # $id: the box ID; plus sidecar volumes from the grep
   podman rmi localhost/agent-containers-$box-sandbox
   podman secret rm agent-containers-$box-github agent-containers-$box-gitlab   # those that exist
   ```
@@ -475,7 +478,7 @@ platform works around (`conformance/test_upstream.py`): update
   whenever a box is not running, no container uses its volumes, and prune
   deletes its repositories, its home (Orca's server and worktrees) and its
   host key. Remove volumes by name; to keep a copy of the repositories,
-  `podman volume export agent-containers-<box>-repos -o repos.tar`.
+  `podman volume export agent-containers-<box ID>-repos -o repos.tar`.
 
 ## Remove
 

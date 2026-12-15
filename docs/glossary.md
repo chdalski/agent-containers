@@ -9,7 +9,9 @@ together: [concepts.md](concepts.md).
 | Term | Meaning | Where |
 |---|---|---|
 | **Box** | One project's environment: a sandbox, its init containers, its sidecars and networks, defined by a box directory. Created with `box new`, started with `box up`. | `agent-containers box …` |
-| **Box directory** | The directory that defines a box, outside this repository: `box.toml`, `repos.toml`, `gitconfig`, optionally `gateway.toml`, `sandbox/`, `sidecars/`, `run/`. Only where the box lives: the box name is `name` in `box.toml`. | e.g. `~/boxes/<box>/` |
+| **Box directory** | The directory that defines a box, outside this repository: `box.toml`, `repos.toml`, `gitconfig`, `.box-id`, optionally `gateway.toml`, `sandbox/`, `sidecars/`, `run/`. Only where the box lives: the box name is `name` in `box.toml`. | e.g. `~/boxes/<box>/` |
+| **Box name** | `name` in `box.toml`, unique per host. Names what `box up` makes again: units, containers, networks, image, Podman secrets. | `agent-containers-<box>-…` |
+| **Box ID** | 12 random hexadecimal digits in `.box-id` of the box directory, written once. Names what outlives a rename: the volumes and the Secret Service entries. The host records which directory holds it. | `<box>/.box-id`, `agent-containers-<box ID>-…`, `~/.local/state/agent-containers/boxes/` |
 | **Sandbox** | The box's main container, under gVisor: sshd, Orca's server, coding agents, the repositories. Where the agent works. | unit and container `agent-containers-<box>-sandbox`, template `platform/box/sandbox.container` |
 | **Sidecar** | A further container of a box for a test service, e.g. a database. Runs without gVisor (crun) and is reached by the sandbox only over the network. | `<box>/sidecars/<name>/<name>.container`, unit `agent-containers-<box>-<name>` |
 | **Gateway** | A sidecar from the platform in every box: the route of the sandbox and the init containers to the internet (the egress proxy is the other way out). Forwards to the internet, drops private ranges (LAN, host, other container networks) except what the box's `gateway.toml` allows. | unit `agent-containers-<box>-gateway`, image `agent-containers-gateway`, `platform/gateway/` |
@@ -17,11 +19,11 @@ together: [concepts.md](concepts.md).
 | **SSH proxy** | A sidecar from the platform that holds the box's SSH keys and runs git's commands at the git host with the key of the repository, so the sandbox needs none. Runs when the box's `repos.toml` has an SSH repository. | unit `agent-containers-<box>-ssh-proxy`, image `agent-containers-ssh-proxy`, `platform/sidecars/ssh-proxy/` |
 | **Init container** | A short-lived container that runs before each start of the sandbox, then exits (a systemd oneshot). Same image and runtime as the sandbox, runs as the box user. `init-home` prepares the home; `init-workspace` clones the missing repositories of `repos.toml`. | units `agent-containers-<box>-init-home`, `-init-workspace`; templates `platform/box/init-home.container`, `init-workspace.container` |
 | **Box user** | The user everything in a sandbox runs as: `box-user`, uid 1000 on every base; the host user maps to it (keep-id). | `/home/box-user` |
-| **Home** | The box user's home, a volume. Survives restarts and rebuilds; holds Orca's server, dotfiles, logins, tools from mise and rustup. | volume `agent-containers-<box>-home`, `/home/box-user` |
+| **Home** | The box user's home, a volume. Survives restarts and rebuilds; holds Orca's server, dotfiles, logins, tools from mise and rustup. | volume `agent-containers-<box ID>-home`, `/home/box-user` |
 | **Home defaults** | Files copied into the home by init-home when missing there. | `/etc/agent-containers/home-defaults/` in the image, `sandbox/home-defaults/` in a template or box |
 | **Home setup scripts** | Scripts init-home runs as the box user when they are new or changed for a home, e.g. an installer. | `/etc/agent-containers/home-setup.d/` in the image, `sandbox/home-setup.d/` in a template or box |
-| **Workspace** | The clones of the box's repositories, in the box's repos volume at `/workspace/repos/<name>`. init-workspace clones them in the box; the host never runs git there. | volume `agent-containers-<box>-repos`, `/workspace/repos/<name>` |
-| **Host key** | The sandbox's SSH host key, its identity for SSH clients. Kept by `box remove` unless asked to delete it. | volume `agent-containers-<box>-hostkeys` |
+| **Workspace** | The clones of the box's repositories, in the box's repos volume at `/workspace/repos/<name>`. init-workspace clones them in the box; the host never runs git there. | volume `agent-containers-<box ID>-repos`, `/workspace/repos/<name>` |
+| **Host key** | The sandbox's SSH host key, its identity for SSH clients. Kept by `box remove` unless asked to delete it. | volume `agent-containers-<box ID>-hostkeys` |
 | **Sandbox hostname** | The sandbox's name on the jump host's network and in `ssh_config` (`HostName`); unique per host. | `hostname` in `box.toml` |
 | **Autostart** | Whether systemd starts a box or the jump host at login. | `autostart` in `box.toml`, `AUTOSTART` in the jump host's `.env`; `box/jump autostart on\|off` |
 

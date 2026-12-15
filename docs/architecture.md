@@ -98,7 +98,10 @@ CLI, never from the environment of the sandbox.
 
 ## `box up`
 
-Runs on the host as you, with your ssh-agent:
+Runs on the host as you, with your ssh-agent. First it checks the box's
+[identity](#box-identity): writes `.box-id` if there is none, refuses a
+copied directory or a name another box has, records the box, and after a
+rename removes what the former name left. Then:
 
 1. Installs the gVisor release of the box's channel (`gvisor` in
    `box.toml`; `platform/gvisor.toml` names the releases) into
@@ -243,14 +246,44 @@ inside.
 
 | Volume | Content |
 |---|---|
-| `agent-containers-<box>-home` | `/home/box-user`: Orca's server and worktrees, dotfiles, logins, tools from mise and rustup |
-| `agent-containers-<box>-repos` | `/workspace/repos`: the repositories of `repos.toml`, cloned by init-workspace, and what the coding agent does in them |
-| `agent-containers-<box>-hostkeys` | sshd's host key and the sandbox's machine id (written to `/etc/machine-id` at every start, so it outlives image builds), created by the entrypoint once |
+| `agent-containers-<box ID>-home` | `/home/box-user`: Orca's server and worktrees, dotfiles, logins, tools from mise and rustup |
+| `agent-containers-<box ID>-repos` | `/workspace/repos`: the repositories of `repos.toml`, cloned by init-workspace, and what the coding agent does in them |
+| `agent-containers-<box ID>-hostkeys` | sshd's host key and the sandbox's machine id (written to `/etc/machine-id` at every start, so it outlives image builds), created by the entrypoint once |
 
 Volumes survive `down` and every restart, not `podman volume prune` while
 the box is not running. `box remove` deletes the home and asks about the
-host key and the repositories (default: keep); a new box of the same name
-takes kept ones over.
+host key and the repositories (default: keep); the next `box up` of the
+same directory takes kept ones back.
+
+## Box identity
+
+A box has a name (`name` in `box.toml`) and a box ID (`.box-id`, 12
+random hexadecimal digits). The name names what `box up` makes again
+each time: units, containers, networks, image, Podman secrets. The ID
+names what must outlive that: the volumes, and the box's entries in the
+Secret Service. So a box can be renamed and keeps its home, repositories,
+host key and tokens.
+
+The ID lives in the box directory and travels with it, also into a copy
+made with `cp -r`, which would then share the volumes. So the host keeps
+a record per ID, `~/.local/state/agent-containers/boxes/<box ID>`: the
+directory and the name of its last `box up`. `box up` and `box autostart`
+check the box against the records first:
+
+| The record of the box's ID names | Then |
+|---|---|
+| this directory | the box; a different name in it is a rename |
+| another directory that still holds the ID | this one is a copy: refused, pointing to `box copy`, which gives a new ID |
+| another directory that no longer holds it | the box moved: the record follows it |
+| nothing | a new box, or one from before the records: recorded |
+
+A name is taken while a record or a box's units name it and its directory
+still exists and still has that name; so the name of a box after `down`
+stays taken. After a rename, `box up` removes the units, networks, image
+and Podman secrets of the former name, unless another box has taken it
+since. The record is only a cache: lost, the next `box up` writes it
+again; without `.box-id`, `box up` writes a new ID, and the box starts
+with empty volumes (the former ones stay, and `doctor` names them).
 
 `<box>/gitconfig` is mounted read-only as `/etc/gitconfig`. A `git config
 --global` in the sandbox writes `~/.gitconfig` in the home volume and wins
@@ -358,7 +391,7 @@ alone. So the SSH proxy ends SSH itself and picks the key by the path
 | `run/ssh-proxy/routes/known_hosts` | The git hosts' keys, from the box's `ssh_known_hosts` |
 | `run/ssh-proxy/ssh_config`, `known_hosts` | For the sandbox and init-workspace: each git host is `ssh-proxy` on its port, user `git`, no identity, no agent, checked against the proxy's host key (`HostKeyAlias ssh-proxy`) |
 | Podman secrets `agent-containers-<box>-ssh-<host>[-<secret>]` | As for tokens: the attributes of the Secret Service entry |
-| Volume `agent-containers-<box>-ssh-proxy-hostkeys` | The proxy's host key, made once |
+| Volume `agent-containers-<box ID>-ssh-proxy-hostkeys` | The proxy's host key, made once |
 
 The sandbox mounts its two files into `/etc/ssh/ssh_config.d/` and
 `/etc/agent-containers/`, read-only; the base image stays as it is.

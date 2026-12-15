@@ -5,12 +5,12 @@ A box gets one when its repos.toml (_repos.py) has an https repository on
 GitHub or GitLab, or a host with api = true. Each host has a default
 token, and a repository may name its own (`secret`); the proxy picks the
 token by the repository's path. A token lives in the host's Secret
-Service under the attributes `service agent-containers box <secret> key
-<github|gitlab>` (plus `host <host>` for a self-managed GitLab); <secret>
-is the box's name unless repos.toml names it, so boxes of one project on
-several hosts can share one entry (e.g. in a synced KeePassXC database).
-box up then renders the proxy's unit from platform/sidecars/egress-proxy/,
-writes its Caddyfile, a CA and the sandbox's settings into
+Service under the attributes `service agent-containers id <box ID>
+secret <secret> key <github|gitlab> host <host>`, where <secret> is the
+one repos.toml names or "default" (secret_attributes). The box ID
+(_identity.py) keeps the entries with the box when it is renamed, and
+apart from every other box. box up then renders the proxy's unit from
+platform/sidecars/egress-proxy/, writes its Caddyfile, a CA and the sandbox's settings into
 run/egress-proxy/, and creates one Podman secret per token that refers to
 it. See platform/sidecars/egress-proxy/README.md.
 """
@@ -45,6 +45,31 @@ SANDBOX_CA = "/usr/local/share/ca-certificates/agent-containers-egress-proxy.crt
 INIT_CA = "/etc/agent-containers/egress-proxy-ca.crt"
 
 
+# The secret of a box's default token or key.
+DEFAULT_SECRET = "default"
+
+
+def secret_attributes(box_id: str | None, secret: str, key: str, host: str) -> list:
+    """The Secret Service attributes of a box's token or key: its box ID,
+    the secret repos.toml names (none: "default"), the kind of key and the
+    host. Always all of them: a lookup finds every entry that has at least
+    the attributes asked for, so the default key of github.com would
+    otherwise also find a repository's own key there."""
+    return [
+        "service", "agent-containers", "id", box_id or "-",
+        "secret", secret or DEFAULT_SECRET, "key", key, "host", host,
+    ]  # fmt: skip
+
+
+def secret_label(box_name: str, attributes: list) -> str:
+    """The entry's label, which the Secret Service shows: the box name, for
+    people; nothing looks it up by it."""
+    values = dict(zip(attributes[::2], attributes[1::2]))
+    secret = values["secret"] if values["secret"] != DEFAULT_SECRET else ""
+    parts = [secret, values["key"], values["host"]]
+    return " ".join(["agent-containers", box_name, *[p for p in parts if p]])
+
+
 class Token:
     """One token the proxy holds: a Secret Service entry, its Podman secret
     and the variables it becomes in the proxy (TOKEN_<n>, AUTH_<n>)."""
@@ -53,11 +78,12 @@ class Token:
         self.secret = secret
         self.paths = paths
         self.label = hoster.label
-        self.attributes = ["service", "agent-containers", "box", secret,
-                           "key", hoster.key]  # fmt: skip
+        own_host = hoster.host != DEFAULT_HOST[hoster.key]
+        self.attributes = secret_attributes(
+            hoster.box_id, secret, hoster.key, hoster.host
+        )
         parts = [f"{quadlet.PREFIX}{hoster.box_name}", hoster.key]
-        if hoster.host != DEFAULT_HOST[hoster.key]:
-            self.attributes += ["host", hoster.host]
+        if own_host:
             parts.append(hoster.host)
         if secret != hoster.default_secret:
             parts.append(secret)
@@ -83,8 +109,9 @@ class Hoster:
     label = ""
     user = ""  # git's user name with a token (Basic auth)
 
-    def __init__(self, box_name: str, host, repos: list):
+    def __init__(self, box_name: str, box_id: str | None, host, repos: list):
         self.box_name = box_name
+        self.box_id = box_id
         self.host = host.name
         self.api = host.api
         self.default_secret = host.secret
@@ -193,7 +220,9 @@ class Egress:
             t.index = i
 
     @classmethod
-    def load(cls, box_dir: Path, box_name: str, repos: Repos) -> "Egress | None":
+    def load(
+        cls, box_dir: Path, box_name: str, box_id: str | None, repos: Repos
+    ) -> "Egress | None":
         """A proxy for every host with a type and https repositories or
         api; None if there is none."""
         hosters = []
@@ -202,7 +231,7 @@ class Egress:
                 continue
             on_host = [r for r in repos.https() if r.host == host.name]
             if on_host or host.api:
-                hosters.append(HOSTERS[host.type](box_name, host, on_host))
+                hosters.append(HOSTERS[host.type](box_name, box_id, host, on_host))
         return cls(box_dir, box_name, hosters) if hosters else None
 
     def tokens(self) -> list:
@@ -260,7 +289,7 @@ class Egress:
             check_secret(
                 self.box_name,
                 t.attributes,
-                f"{t.label} token '{t.secret}'",
+                f"{t.label} token" + (f" '{t.secret}'" if t.secret else ""),
                 ", ".join(t.paths) or "the API",
             )
             create_secret(self.box_name, t.podman, t.attributes)
@@ -314,8 +343,8 @@ def check_secret(box_name: str, attributes: list, what: str, use: str,
     if not found.strip():
         raise Fail(
             f"no {what} for box {box_name} in the Secret Service; store one for "
-            f"{use} with: secret-tool store --label='agent-containers "
-            f"{attributes[3]} {' '.join(attributes[5:])}' "
+            f"{use} with: secret-tool store "
+            f"--label='{secret_label(box_name, attributes)}' "
             + " ".join(attributes)
             + (f" {source}" if source else ""),
             2,

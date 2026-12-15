@@ -24,14 +24,15 @@
 # Hosts need a table only where the defaults do not fit:
 #
 # [hosts."github.com"]
-# secret = "project"     # the host's default token and key (default: the box name)
+# secret = "project"     # the host's default token and key (default: the box's)
 # api = true             # gh, the API and MCP get the default token
 #                        # (default: false, git only)
 # [hosts."git.example.org"]
 # type = "gitlab"        # a self-managed GitLab; github.com and gitlab.com
 #                        # are known, other hosts get no token without it
 #
-# A token is the Secret Service entry `service agent-containers box
-# <secret> key <github|gitlab>` (plus `host <host>` for a self-managed
-# GitLab), an SSH key the entry `service agent-containers box <secret> key
-# ssh host <host>`; box up names the command that stores a missing one.
+# A token is the Secret Service entry `service agent-containers id <box ID>
+# secret <secret> key <github|gitlab> host <host>`, an SSH key the entry
+# `service agent-containers id <box ID> secret <secret> key ssh host
+# <host>`; <secret> is `default` unless a `secret` here names it. The box
+# ID is in .box-id; box up names the command that stores a missing one.

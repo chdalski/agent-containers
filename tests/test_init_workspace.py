@@ -53,7 +53,7 @@ def test_it_runs_like_the_sandbox_and_trusts_the_ca_for_git_only(make_box):
     assert "User=1000\n" in unit
     assert "Network=agent-containers-demo-outbound.network\n" in unit
     assert "Network=agent-containers-demo-services.network\n" in unit
-    assert "Volume=agent-containers-demo-repos:/workspace/repos\n" in unit
+    assert "Volume=agent-containers-0123456789ab-repos:/workspace/repos\n" in unit
     assert "/run/repos:/etc/agent-containers/repos:ro\n" in unit
     assert f"root.crt:{_egress.INIT_CA}:ro\n" in unit
     assert f"Environment=GIT_SSL_CAINFO={_egress.INIT_CA}\n" in unit
@@ -192,11 +192,14 @@ def test_the_repositories_are_a_volume_that_box_remove_keeps(make_box):
     box = Box(str(make_box(repos=REPOS)))
     units = box.units(False)
     for name in (SANDBOX, UNIT):
-        assert "Volume=agent-containers-demo-repos:/workspace/repos\n" in units[name]
+        assert (
+            "Volume=agent-containers-0123456789ab-repos:/workspace/repos\n"
+            in units[name]
+        )
         assert "/workspace:" not in units[name].replace("-repos:/workspace", "")
-    assert _box.repos_volume(box) == "agent-containers-demo-repos"
+    assert _box.repos_volume(box) == "agent-containers-0123456789ab-repos"
     # Deleted only on request (box remove --repos), like the host key.
     assert _box.volumes(box) == [
-        "agent-containers-demo-home",
-        "agent-containers-demo-ssh-proxy-hostkeys",  # REPOS has an SSH URL
+        "agent-containers-0123456789ab-home",
+        "agent-containers-0123456789ab-ssh-proxy-hostkeys",  # REPOS has an SSH URL
     ]

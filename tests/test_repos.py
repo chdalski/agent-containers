@@ -52,7 +52,7 @@ def test_defaults(make_box):
     [repo] = repos.repos
     assert (repo.name, repo.secret, repo.scheme) == ("r", "", "https")
     host = repos.hosts["github.com"]
-    assert (host.type, host.secret, host.api) == ("github", "demo", False)
+    assert (host.type, host.secret, host.api) == ("github", "", False)
 
 
 def test_hosts_and_own_names(make_box):

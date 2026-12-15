@@ -25,6 +25,8 @@ def cloned_names(box: Box) -> set | None:
     """The directories in the repos volume: an empty set without the
     volume, None if they cannot be read. Read through podman unshare (the
     volume's files belong to the box's user namespace), by name only."""
+    if box.id is None:
+        return set()  # never up: no volume yet
     volume = repos_volume(box)
     mountpoint = subprocess.run(
         ["podman", "volume", "inspect", volume, "--format", "{{.Mountpoint}}"],
@@ -52,9 +54,9 @@ def _secret(repos: _repos.Repos, repo: _repos.Repo) -> str:
     way = repos.way(repo)
     if way == "direct":
         return ""
-    kind = "ssh host" if way == "ssh" else "token host"
+    kind = "SSH key" if way == "ssh" else "token"
     name = repo.secret or repos.hosts[repo.host].secret
-    return f"box {name} key {kind} {repo.host}"
+    return f"{kind} for {repo.host}" + (f" (secret {name})" if name else "")
 
 
 def add(args) -> None:
@@ -65,13 +67,13 @@ def add(args) -> None:
         entry["name"] = args.name
     if args.secret:
         entry["secret"] = args.secret
-    repo = _repos.add(box.dir, box.name, entry)
+    repo = _repos.add(box.dir, entry)
     repos = _repos.Repos.load(box.dir, box.name)
     info(f"Added {repo.url} to {box.dir}/{_repos.FILE}: {REPOS}/{repo.name}")
     info(f"  way      {WAYS[repos.way(repo)]}")
     secret = _secret(repos, repo)
     if secret:
-        info(f"  needs    the Secret Service entry {secret} (box up checks it)")
+        info(f"  needs    a Secret Service entry: {secret} (box up checks it)")
     info(f"Clone it: {PROG} box up {box.dir}")
 
 

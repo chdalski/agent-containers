@@ -1,27 +1,32 @@
 """Leftovers: volumes, images and build containers no known box uses."""
 
 from ... import quadlet
-from ..box import _box, _gateway, _ssh_proxy
+from ..box import _box, _gateway, _identity, _ssh_proxy
 from ..jump import _jump as jump_host
 from ._report import NOTE, OK, WARN, Report, names
 
 
 def check_leftovers(report: Report, boxes: list, others: list) -> None:
     """Volumes and images with the prefix that no known box uses. Boxes
-    after down are known only through [boxes] dir, so name that too.
-    `others` are boxes with units but no usable directory: their volumes
-    are not reported, as their names cannot be read from their units."""
+    after down are known through the host's records (box up writes them)
+    and [boxes] dir. `others` are boxes with units but no usable
+    directory: their volumes are not reported, as their names cannot be
+    read from their units; those of their recorded box ID neither."""
     report.section("Leftovers")
     known_volumes = {jump_host.HOSTKEYS}
     # The gateway's and the SSH proxy's images are shared by the boxes,
     # like the bases.
     known_images = {jump_host.IMAGE, _gateway.IMAGE, _ssh_proxy.IMAGE}
     for box in boxes:
-        known_volumes.update(
-            _box.volumes(box) + [_box.hostkey_volume(box), _box.repos_volume(box)]
-        )
+        if box.id is not None:
+            known_volumes.update(
+                _box.volumes(box) + [_box.hostkey_volume(box), _box.repos_volume(box)]
+            )
         known_images.add(box.image)
-    prefixes = tuple(f"{quadlet.PREFIX}{name}-" for name in others)
+    prefixes = tuple(
+        [f"{quadlet.PREFIX}{name}-" for name in others]
+        + [f"{quadlet.PREFIX}{r.id}-" for r in _identity.records() if r.name in others]
+    )
     volumes = [
         v
         for v in names(["podman", "volume", "ls", "--format", "{{.Name}}"])
@@ -48,8 +53,8 @@ def check_leftovers(report: Report, boxes: list, others: list) -> None:
         report.line(
             WARN,
             f"volumes of no known box: {', '.join(volumes)}",
-            "a box after down is known only with [boxes] dir in the host configuration; "
-            "if its box is gone: podman volume rm NAME (deletes its data)",
+            "volumes are named by the box ID in .box-id of their box directory; "
+            "if that box is gone: podman volume rm NAME (deletes its data)",
         )
     if images:
         report.line(
