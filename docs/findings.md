@@ -7,7 +7,7 @@ Entries about Compose, `security_opt` and Compose projects describe the
 setup before the boxes became Quadlet units; they stay as the reason for
 that change.
 
-Tested with Podman 6.2.0, crun 1.31, runsc release-20261123.1 (the release
+Tested with Podman 6.2.0, crun 1.31, runsc release-20261207.4 (the release
 `platform/gvisor.toml` pins), Docker
 Compose 5.8 as Compose provider, OpenSSH 10.2 in the container, on Fedora 45
 (kernel 7.3, cgroup v2, SELinux enforcing), rootless.
@@ -141,7 +141,7 @@ Container with `--memory 512m --cpus 2`, then 900 MB allocated inside:
 - runsc talks to the system's systemd instead of the user's, or enables
   controllers at the root of `/sys/fs/cgroup`; crun uses the subtree
   systemd delegates to the user (`cpu memory pids`). Retested with
-  release-20261123.1: without `--ignore-cgroups` the start still fails.
+  release-20261207.4: without `--ignore-cgroups` the start still fails.
 - gVisor's own kernel makes up `/proc` and `/sys/fs/cgroup`; with
   `--ignore-cgroups` it knows no limit. The same limits under crun:
   `nproc` 2, `cpu.max` and `memory.max` visible.
