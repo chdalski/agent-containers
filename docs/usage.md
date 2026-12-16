@@ -80,6 +80,17 @@ box is its `hostname` from `box.toml`. Then `ssh myproject`.
 - Orca installs its server in the home volume; the pairing survives a
   new container. It reconnects on its own after the box restarts.
 
+## A shell on this host
+
+```sh
+agent-containers box shell ~/boxes/myproject           # login shell as box-user
+agent-containers box shell ~/boxes/myproject -c fish   # or a command, e.g. fish
+```
+
+It goes over SSH through the jump host on this host, like a client, so
+the box must run. Not `podman exec`: that runs as root and without the
+egress proxy's CA ([Podman by hand](#podman-by-hand)).
+
 ## Exchange files
 
 ```sh
@@ -187,7 +198,7 @@ retry every 30 seconds.
   `origin` back to the URL in `repos.toml`. Change the URL there, or use
   another remote name for a fork.
 - **Certificate errors with `podman exec`:** the CA's environment reaches
-  SSH sessions only (pam_env). Test over SSH.
+  SSH sessions only (pam_env). Test over SSH (`box shell`).
 - **The proxy's log:** `journalctl --user -u
   agent-containers-<box>-egress-proxy` shows every request and whether the
   proxy started (a locked or absent Secret Service).
@@ -467,7 +478,9 @@ platform works around (`conformance/test_upstream.py`): update
 - Start and stop boxes with agent-containers or `systemctl --user`, not
   `podman start/stop`: systemd owns the containers.
 - `podman exec`, `inspect` and `logs` on `agent-containers-<box>-sandbox`
-  work. `podman exec` runs as root unless you add `--user box-user`.
+  work. `podman exec` runs as root unless you add `--user box-user`, and
+  without the egress proxy's CA and variables (they reach SSH sessions
+  only); for work in the box use `box shell`.
 - `podman cp` into the sandbox does not work (its file system is inside
   gVisor); use `podman exec -i … sh -c 'cat > …'`.
 - `podman update` on the sandbox stores its change and then fails with

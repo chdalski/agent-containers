@@ -10,10 +10,10 @@ with scp and sftp.
 
 import subprocess
 
-from ...common import BOX_USER, PROG, Fail
+from ...common import BOX_USER, Fail
 from ...ssh import jump_options
-from ..jump import _jump as jump_host
-from ._box import Box, sandbox_state
+from ._box import Box
+from .shell import reachable
 
 
 def local_path(path: str) -> str:
@@ -42,17 +42,8 @@ def remote(box: Box, path: str) -> str:
 
 
 def _run(box: Box, source: str, target: str) -> None:
-    state = sandbox_state(box.name)
-    if state != "running":
-        raise Fail(f"box {box.name} is {state}; start it: {PROG} box up {box.dir}")
-    published = jump_host.published_port()
-    if not published:
-        raise Fail(f"jump host not running ({PROG} jump up)")
-    if not (box.run / "known_hosts").is_file():
-        raise Fail(
-            f"no host keys in {box.run}/known_hosts; {PROG} box up {box.dir} stores them"
-        )
-    result = subprocess.run(scp_command(box, published, source, target), check=False)
+    command = scp_command(box, reachable(box), source, target)
+    result = subprocess.run(command, check=False)
     if result.returncode != 0:
         raise Fail("scp failed (see above)")
 

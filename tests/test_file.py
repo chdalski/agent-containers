@@ -29,3 +29,20 @@ def test_a_local_path_with_a_colon_stays_local():
     assert file.local_path("dir/a:b") == "dir/a:b"
     assert file.local_path("/tmp/a:b") == "/tmp/a:b"
     assert file.local_path("-x") == "-x"  # after --, still a path
+
+
+def test_shell_logs_in_as_box_user_through_the_jump_host(make_box):
+    from cli.commands.box import shell
+
+    box = Box(str(make_box()))
+    command = shell.ssh_command(box, "127.0.0.1:2222")
+    assert command[:2] == ["ssh", "-t"]
+    assert "StrictHostKeyChecking=yes" in command
+    assert f"UserKnownHostsFile={box.run / 'known_hosts'}" in command
+    proxy = next(o for o in command if o.startswith("ProxyCommand="))
+    assert "-p 2222 jump@127.0.0.1" in proxy
+    assert command[-1] == "box-user@demo"
+    assert shell.ssh_command(box, "127.0.0.1:2222", "fish")[-2:] == [
+        "box-user@demo",
+        "fish",
+    ]

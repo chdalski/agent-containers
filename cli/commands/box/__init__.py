@@ -21,6 +21,9 @@ with rootless Podman and systemd (Quadlet).
   box file put LOCAL PATH_IN_BOX [BOX_DIR]
                        copy files or folders from or to a running box (scp
                        through the jump host; PATH_IN_BOX relative to the home)
+  box shell [BOX_DIR] [-c COMMAND]
+                       a login shell as box-user in a running box (ssh through
+                       the jump host, like a client), or COMMAND in it
   box repo add URL [BOX_DIR] [--name NAME] [--secret SECRET]
                        add a repository to repos.toml (box up clones it)
   box repo list [BOX_DIR]
@@ -55,7 +58,19 @@ sidecars. The sandbox and the init containers get gVisor through
 --runtime; the sidecars run with the normal runtime (crun).
 """
 
-from . import autostart, copy, down, file, new, remove, repo, status, templates, up
+from . import (
+    autostart,
+    copy,
+    down,
+    file,
+    new,
+    remove,
+    repo,
+    shell,
+    status,
+    templates,
+    up,
+)
 from . import list as list_
 
 
@@ -135,6 +150,18 @@ def register(commands) -> None:
     d.add_argument("path", metavar="PATH_IN_BOX", help="relative to the home")
     d.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
     d.set_defaults(func=file.put)
+    p = actions.add_parser(
+        "shell", help="a login shell as box-user in a running box (ssh)"
+    )
+    p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
+    p.add_argument(
+        "-c",
+        "--command",
+        default="",
+        metavar="COMMAND",
+        help="run COMMAND in the box user's login shell instead, e.g. fish",
+    )
+    p.set_defaults(func=shell.shell)
     p = actions.add_parser("repo", help="add or list the box's repositories")
     verbs = p.add_subparsers(dest="verb", required=True, metavar="add|list")
     v = verbs.add_parser("add", help="add a repository to repos.toml")
