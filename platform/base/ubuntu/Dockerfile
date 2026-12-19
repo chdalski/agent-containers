@@ -27,7 +27,7 @@ RUN if [ -n "$APT_MIRROR" ]; then \
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
-       openssh-server git curl ca-certificates tar gzip jq \
+       openssh-server git curl ca-certificates tar gzip jq tmux \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /etc/ssh/ssh_host_*
 

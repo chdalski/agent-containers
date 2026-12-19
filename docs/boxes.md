@@ -34,7 +34,8 @@ From the platform, whatever the template:
   or whose logins hang ([details](architecture.md#units)).
 - **Base image** `agent-containers-base:<distribution>-<version>`:
   - `openssh-server`, `git`, `curl`, `ca-certificates`, `tar`, `gzip`,
-    `jq`;
+    `jq`, `tmux` (a coding agent in tmux keeps working after the client
+    disconnects);
   - GitHub's SSH host keys in `/etc/ssh/ssh_known_hosts`, fetched at
     build time, so a clone over SSH needs no fingerprint prompt;
   - `box-user` with bash; `/workspace` (root's) with `/workspace/repos`

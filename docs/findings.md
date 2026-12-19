@@ -349,6 +349,15 @@ the Compose setup did.
   behind and refuse connections, so a file test (`-S`) is not enough. →
   `ssh-agent-relink` tests with `ssh-add -l`.
 - **OpenSSH 10** places forwarded ssh-agent sockets in `~/.ssh/agent/`.
+- **Processes outlive the SSH connection** (tmux 3.6, runsc
+  release-20261207.4, a throwaway minimal box through the jump host): a
+  detached tmux session, a tmux session whose `ssh -tt` client was killed
+  with SIGKILL, a `nohup` loop and a plain `&` loop all kept running after
+  the connection ended; a new login listed both tmux sessions, attached
+  to one (`xterm-256color`), and `tmux detach-client` ended that login
+  cleanly. Not tested: a sandbox restart (it ends all of them). The
+  conformance tests check this for every release a channel names
+  (`conformance/test_box.py`).
 - **Logins hanging before authentication** (seen once, after about four
   hours): the sandbox's sshd accepted the key and then never answered.
   Each login stayed as an `sshd-auth: box-user [net]` process after the
@@ -492,6 +501,24 @@ A workstation reaching the jump host of another host.
   orcad, and only its sandbox mounts the home.
 - Orca creates worktrees under `workspaceDir` (default `~/orca/workspaces`),
   not next to the main repository.
+- Orca runs no tmux: its server (orcad) owns the terminals, and agents in
+  them keep running when the desktop app disconnects or closes. It starts
+  orcad with `nohup` (`src/main/managed-server/install/orcad-remote-launch.ts`);
+  in the sandbox orcad runs with parent PID 1. Tested with Orca 1.4.311 and
+  a box (runsc release-20261207.4), a terminal counting once a second,
+  driven through Orca's CLI (`orca-ide terminal create/read`): after
+  killing Orca's `ssh` to the box, Orca connected again within 5 s; with
+  the jump host stopped for 90 s, at once after it came back. Both times
+  the same terminal went on, with no gap in the count. During the 90 s
+  `orca-ide host list` still showed the box as `connected`. Each connect
+  left one `ssh -W` (the ProxyJump part) running under `systemd --user`
+  with an open session on the jump host; who starts it is not clear yet.
+  Not tested: quitting the desktop app itself. tmux inside Orca's terminal
+  has open issues in Orca (flicker with Claude Code, #18607; scrolling,
+  #22365; agents in tmux not detected, #7797), and Orca's login-shell
+  probe leaves tmux servers behind when a shell rc file starts tmux
+  (#40489). So tmux is for plain `ssh` and VS Code Remote-SSH, not for
+  Orca's terminals.
 
 ## A box as Quadlet units
 
