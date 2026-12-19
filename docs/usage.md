@@ -94,6 +94,18 @@ It goes over SSH through the jump host on this host, like a client, so
 the box must run. Not `podman exec`: that runs as root and without the
 egress proxy's CA ([Podman by hand](#podman-by-hand)).
 
+A coding agent that should go on after the terminal closes runs in tmux:
+
+```sh
+agent-containers box attach ~/boxes/myproject          # session "main"
+agent-containers box attach ~/boxes/myproject -s review
+```
+
+It attaches to the session or creates it. `Ctrl-b d` detaches; closing
+the terminal or a dropped connection does the same. The next `box
+attach` finds the session again; a restart of the sandbox ends it. Orca
+needs no tmux: its server keeps its terminals ([findings](findings.md#orca)).
+
 ## Exchange files
 
 ```sh

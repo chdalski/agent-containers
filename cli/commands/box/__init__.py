@@ -24,6 +24,10 @@ with rootless Podman and systemd (Quadlet).
   box shell [BOX_DIR] [-c COMMAND]
                        a login shell as box-user in a running box (ssh through
                        the jump host, like a client), or COMMAND in it
+  box attach [BOX_DIR] [-s SESSION]
+                       a tmux session in a running box (default: main),
+                       created if missing; it keeps running when the terminal
+                       closes
   box repo add URL [BOX_DIR] [--name NAME] [--secret SECRET]
                        add a repository to repos.toml (box up clones it)
   box repo list [BOX_DIR]
@@ -59,6 +63,7 @@ sidecars. The sandbox and the init containers get gVisor through
 """
 
 from . import (
+    attach,
     autostart,
     copy,
     down,
@@ -162,6 +167,18 @@ def register(commands) -> None:
         help="run COMMAND in the box user's login shell instead, e.g. fish",
     )
     p.set_defaults(func=shell.shell)
+    p = actions.add_parser(
+        "attach", help="a tmux session in a running box, created if missing (ssh)"
+    )
+    p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
+    p.add_argument(
+        "-s",
+        "--session",
+        default=attach.SESSION,
+        metavar="SESSION",
+        help=f"the tmux session's name (default: {attach.SESSION})",
+    )
+    p.set_defaults(func=attach.attach)
     p = actions.add_parser("repo", help="add or list the box's repositories")
     verbs = p.add_subparsers(dest="verb", required=True, metavar="add|list")
     v = verbs.add_parser("add", help="add a repository to repos.toml")

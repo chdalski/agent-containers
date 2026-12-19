@@ -46,3 +46,18 @@ def test_shell_logs_in_as_box_user_through_the_jump_host(make_box):
         "box-user@demo",
         "fish",
     ]
+
+
+def test_attach_creates_or_attaches_a_tmux_session(make_box):
+    from cli.commands.box import attach, shell
+
+    box = Box(str(make_box()))
+    command = shell.ssh_command(box, "127.0.0.1:2222", attach.tmux_command("main"))
+    assert command[:2] == ["ssh", "-t"]
+    assert command[-1] == "tmux new-session -A -s main"
+
+
+def test_attach_quotes_the_session_name():
+    from cli.commands.box import attach
+
+    assert attach.tmux_command("a b;x") == "tmux new-session -A -s 'a b;x'"
