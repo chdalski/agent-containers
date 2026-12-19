@@ -1,0 +1,39 @@
+#!/bin/sh
+# Removes what the last Orca server (orcad) left in the home: its instance
+# lock, its runtime file and the marks of its launch. The entrypoint runs
+# this at every start of the sandbox, before sshd.
+#
+# Workaround: after a restart of the sandbox Orca never starts its server
+# again. The old orcad ended with the old container, but its lock stays on
+# the home volume. Orca's launch guard sees the new boot ID, yet breaks the
+# lock only on a filesystem it knows as local (ext4, btrfs, tmpfs, overlay,
+# ...): any other could be a home shared with another machine that runs
+# orcad. Under gVisor every volume is a 9p mount (the gofer), so the guard
+# aborts every launch with ORCAD_LAUNCH_BLOCKED, and the desktop shows
+# "Orca couldn't confirm that its server ... is answering". Reported as
+# stablyai/orca#73771; related: #32177 (the same lock, a host without a
+# machine ID) and #71608 (the guard's fix, for WSL only). Seen with Orca
+# 1.4.313, orcad 0.1.0+585f4d07383d.
+#
+# Safe here, where Orca cannot know it: the container is new at every start,
+# so no orcad runs yet, and only this sandbox mounts its home volume.
+# Pairing, keys, databases and the installed server stay.
+set -eu
+
+# Where the home is: the tests point it at a directory they wrote.
+home=${HOME_DIR:-/home/box-user}
+
+for file in \
+  "$home/.orca/orcad.lock" \
+  "$home/.orca/orca-runtime.json" \
+  "$home"/.orca-remote/orcad-*/.orcad-readiness \
+  "$home"/.orca-remote/orcad-*/.orcad-pid \
+  "$home"/.orca-remote/orcad-*/.orcad-pid-boot \
+  "$home"/.orca-remote/orcad-*/.orcad-pid-machine; do
+  # A glob without a match stays as written; -f skips it, and a link (or a
+  # directory) under one of these names is none of orcad's files.
+  if [ -f "$file" ] && [ ! -L "$file" ]; then
+    rm -f -- "$file"
+    echo "removed the last Orca server's ${file#"$home"/}"
+  fi
+done

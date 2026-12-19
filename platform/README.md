@@ -14,8 +14,10 @@ Dockerfile may add anything, but must not undo them:
 - sshd on port 22, login by key only, only for the user `box-user` (uid 1000)
 - the entrypoint (`common/sshd/entrypoint.sh`): creates the host key and
   the machine id on their volume and writes the id to `/etc/machine-id`, trusts the egress proxy's CA (`update-ca-certificates`), adds
-  `/etc/agent-containers/environment.d/*` to `/etc/environment`, starts
-  sshd; keep `ENTRYPOINT`
+  `/etc/agent-containers/environment.d/*` to `/etc/environment`, removes
+  the last Orca server's lock from the home
+  (`/usr/local/bin/agent-containers-orca-stale-lock`, see
+  `common/sshd/orca-stale-lock`), starts sshd; keep `ENTRYPOINT`
 - `ssh-agent-relink`, `/etc/ssh/sshrc`, `/etc/profile.d/ssh-agent-sock.sh` and
   its fish version in `/etc/fish/conf.d/`: a forwarded ssh-agent that
   survives reconnects

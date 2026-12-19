@@ -472,6 +472,24 @@ A workstation reaching the jump host of another host.
   `orcad_identity_mismatch` ("Remote Orca runtime returned an unexpected
   E2EE handshake frame"), although the host key had not changed. The
   entrypoint therefore keeps the machine id on the `hostkeys` volume.
+- After a restart of the sandbox (a rebuild, a host reboot), Orca never
+  started its server again: the desktop showed "Orca couldn't confirm that
+  its server on <box> is answering" and retried for hours, and orcad's log
+  stayed silent. The old orcad's files stayed in the home volume
+  (`~/.orca/orcad.lock`, `~/.orca/orca-runtime.json`, `.orcad-readiness`
+  and `.orcad-pid*` in `~/.orca-remote/orcad-<version>/`). Orca's launch
+  guard sees the new boot ID, but breaks a lock only on a filesystem in its
+  list of local ones (ext4, btrfs, tmpfs, overlay, ...), as another machine
+  might share the home. In the sandbox every volume is `9p` (gVisor's
+  gofer), so every launch ended in `ORCAD_LAUNCH_BLOCKED`. Deleting the
+  files let the next connect start orcad. Seen twice with Orca 1.4.313
+  (orcad 0.1.0+585f4d07383d, runsc release-20261207.4); the guard read
+  from the launch script, not run under crun. Reported as
+  stablyai/orca#73771; related: #32177 (the same lock on a host without a
+  machine ID, fixed in orcad) and #71608 (the guard's fix, WSL only). → The
+  entrypoint deletes these files at every start
+  (`platform/base/common/sshd/orca-stale-lock`); a new container runs no
+  orcad, and only its sandbox mounts the home.
 - Orca creates worktrees under `workspaceDir` (default `~/orca/workspaces`),
   not next to the main repository.
 

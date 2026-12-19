@@ -32,5 +32,8 @@ fi
 for f in /etc/agent-containers/environment.d/*; do
   if [ -f "$f" ]; then cat "$f" >> /etc/environment; fi
 done
+# The lock of the last Orca server would block every new one (see the
+# script for why).
+/usr/local/bin/agent-containers-orca-stale-lock
 mkdir -p /run/sshd
 exec /usr/sbin/sshd -D -e

@@ -55,6 +55,7 @@ COPY --chmod=755 common/sshd/ssh-agent-relink /usr/local/bin/ssh-agent-relink
 COPY common/sshd/sshrc /etc/ssh/sshrc
 # The sandbox unit's health check (HealthCmd=): sshd listens, no login hangs.
 COPY --chmod=755 common/sshd/healthcheck /usr/local/bin/agent-containers-healthcheck
+COPY --chmod=755 common/sshd/orca-stale-lock /usr/local/bin/agent-containers-orca-stale-lock
 COPY common/profile.d/ssh-agent-sock.sh /etc/profile.d/ssh-agent-sock.sh
 COPY common/fish/ssh-agent-sock.fish /etc/fish/conf.d/agent-containers-ssh-agent.fish
 # init-home's script and the places templates and boxes fill with

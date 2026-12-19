@@ -78,7 +78,10 @@ box is its `hostname` from `box.toml`. Then `ssh myproject`.
 - A target removed in Orca is not imported again under the same alias:
   use **Restore removed hosts…** or a new alias.
 - Orca installs its server in the home volume; the pairing survives a
-  new container. It reconnects on its own after the box restarts.
+  new container. It reconnects on its own after the box restarts; the
+  terminals of the old server end with it. The sandbox removes the old
+  server's lock at its start, which Orca does not do under gVisor
+  ([findings](findings.md#orca)).
 
 ## A shell on this host
 
