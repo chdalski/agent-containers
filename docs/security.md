@@ -175,8 +175,9 @@ only the sandbox trusts it. The proxy adds the token:
 
 - for git, only on the paths of the box's repositories, with the host's
   one token; public clones and downloads pass without one;
-- for the APIs and MCP servers only with `api = true`; otherwise it
-  removes the sandbox's own token headers;
+- for the APIs (on GitHub with `uploads.github.com`) and MCP servers
+  only with `api = true`; otherwise it removes the sandbox's own token
+  headers;
 - for `api.githubcopilot.com`, only on `/mcp`; everything else there
   gets 403.
 

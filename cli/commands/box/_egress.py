@@ -164,7 +164,12 @@ class GitHub(Hoster):
     user = "x-access-token"
 
     def aliases(self) -> list:
-        return ["github.com", "api.github.com", "api.githubcopilot.com"]
+        return [
+            "github.com",
+            "api.github.com",
+            "uploads.github.com",
+            "api.githubcopilot.com",
+        ]
 
     def ca_names(self) -> list:
         return ["github.com", "api.githubcopilot.com"]

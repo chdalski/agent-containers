@@ -117,14 +117,24 @@ def test_all_repositories_of_a_host_share_its_token(make_box):
 def test_without_api_no_token_reaches_the_api(make_box):
     caddyfile = load(make_box, GITHUB).caddyfile()
     assert "Bearer" not in caddyfile
-    api_site = caddyfile[caddyfile.index("api.github.com {") :]
-    assert "request_header -Authorization" in api_site
+    for site in ("api.github.com {", "uploads.github.com {"):
+        api_site = caddyfile[caddyfile.index(site) :]
+        assert "request_header -Authorization" in api_site.split("\n}")[0]
 
 
 def test_with_api_the_api_gets_the_token(make_box):
     caddyfile = load(make_box, BOTH).caddyfile()
     assert 'request_header Authorization "Bearer {env.TOKEN_0}"' in caddyfile
     assert 'request_header Authorization "Bearer {env.TOKEN_1}"' in caddyfile
+
+
+def test_release_uploads_go_through_the_proxy_with_the_api_token(make_box):
+    egress = load(make_box, BOTH)
+    assert "alias=uploads.github.com" in egress.unit_values()["EGRESS_ALIASES"]
+    site = egress.caddyfile()
+    site = site[site.index("uploads.github.com {") :].split("\n}")[0]
+    assert 'request_header Authorization "Bearer {env.TOKEN_' in site
+    assert "import upstream uploads.github.com" in site
 
 
 def test_only_the_configured_hosters_get_a_site(make_box):

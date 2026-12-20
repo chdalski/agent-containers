@@ -21,6 +21,13 @@ api.github.com {
 	import upstream api.github.com
 }
 
+# Release assets (gh release upload): part of the API, the same token.
+uploads.github.com {
+	import proxy_ca
+	${API_AUTHORIZATION}
+	import upstream uploads.github.com
+}
+
 api.githubcopilot.com {
 	import proxy_ca
 	@mcp path /mcp /mcp/*

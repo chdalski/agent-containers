@@ -639,10 +639,13 @@ with TLS under GitHub's own names.
   path gets the proxy's `403`. `label_write` creates a label on A and
   fails on B ("Failed to find repository"). A read-only tool set is no
   limit: REST wrote with the same token.
-- **Hosts outside the proxy:** `uploads.github.com` (release assets) and
-  `codeload.github.com` answer with GitHub's own certificates: they are
-  no aliases of the proxy, so a request reaches GitHub with the
-  sandbox's placeholder instead of the token. A private file over
+- **Release assets:** `uploads.github.com` is an alias of the proxy, with
+  the API's token: `gh release create`, `upload`, `download` and `delete`
+  work on A (certificate from the proxy's CA). Before it was one, the
+  request reached GitHub with the sandbox's placeholder instead of the
+  token.
+- **Hosts outside the proxy:** `codeload.github.com` answers with
+  GitHub's own certificate. A private file over
   `raw.githubusercontent.com` gets `404`; the same file over the API's
   contents endpoint `200`.
 - **No token in the sandbox:** not in `env`, `/proc/*/environ`, the home
