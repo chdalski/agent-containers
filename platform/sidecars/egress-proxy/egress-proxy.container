@@ -26,9 +26,11 @@ Volume=${BOX_DIR}/run/egress-proxy/ca:/etc/caddy/ca:ro,z
 # One secret per token (TOKEN_<n>): a reference into the host's Secret
 # Service, read at each start (platform/host/secret-service-driver.sh).
 ${EGRESS_SECRETS}
-# GitHub and GitLab take a token for git only as Basic auth (users
-# x-access-token and oauth2), for the API as Bearer; the Caddyfile cannot
-# encode base64 itself, so Exec makes AUTH_<n> from each TOKEN_<n>.
+# Exec writes the Authorization values from each TOKEN_<n> into this
+# tmpfs (memory only, only this container mounts it) and unsets the
+# variables before Caddy starts; Caddy reads the files at each request, so
+# a token can be replaced while it runs.
+Tmpfs=/run/egress-tokens:mode=0700
 Entrypoint=/bin/sh
 # Health: Caddy listens on 443. Unhealthy three times in a row: kill, and
 # Restart= starts it again; Notify=healthy: started once Caddy listens.

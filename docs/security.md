@@ -182,7 +182,8 @@ only the sandbox trusts it. The proxy adds the token:
   gets 403.
 
 The token comes from the host's Secret Service at each start of the
-proxy. `box up` checks that it exists; nothing writes it to disk.
+proxy and stays in its memory: a tmpfs only the proxy mounts, not its
+environment. `box up` checks that it exists; nothing writes it to disk.
 
 **Protects against:** the token leaving the box. The sandbox can use the
 token's permissions while the box runs, but cannot take the token away.

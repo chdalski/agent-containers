@@ -644,6 +644,33 @@ with TLS under GitHub's own names.
   work on A (certificate from the proxy's CA). Before it was one, the
   request reached GitHub with the sandbox's placeholder instead of the
   token.
+- **A token from a file, replaced while the proxy runs**
+  (`experiments/token-file-reload.sh`, Caddy v2.11.9): `request_header
+  Authorization "{file./run/tokens/x}"` reads the file at each request
+  and drops a trailing newline. A file replaced by rename reaches the
+  next request on the same client connection; against `api.github.com`
+  a wrong token gave `401`, the right one `200` on the same connection,
+  without a restart or reload. Replaced by rename 4000 times during 6000
+  requests: none torn; overwritten in place: 10 % torn or empty. A
+  missing or empty file sends an empty header (Caddy logs the path, not
+  the content). About 5,500 requests/s from a file against 6,600 from
+  the environment. No token value in Caddy's log.
+  In the box's proxy: the files in `/run/egress-tokens/` (mode 600, the
+  tmpfs 700), no `TOKEN_<n>` in Caddy's environment; a wrong
+  `bearer-0`, put in by rename, failed `gh api` at once while git went
+  on, and the right one, put back, worked again, without a restart.
+- **A token through Caddy's admin API** (`experiments/token-admin-reload.sh`,
+  Caddy v2.11.9): a `PATCH` of the header's value on the admin socket
+  takes 1.4 ms, and the next request carries it; against
+  `api.github.com` a wrong token gave `401`, the right one `200`. Every
+  change reloads the server: it closes kept client connections, and
+  requests that arrive at that moment fail. During 200 changes 20 ms
+  apart: none with a wrong value, but 22 of 6,500 requests on new
+  connections failed (`RemoteDisconnected`) and 1 of 16,100 with curl
+  (`000`). A 50 MiB download running through a change finished intact.
+  `GET /config` returns the token; by default Caddy writes the changed
+  configuration, the token with it, to `/config/caddy/autosave.json` in
+  the container; `"persist": false` keeps it off the disk.
 - **Hosts outside the proxy:** `codeload.github.com` answers with
   GitHub's own certificate. A private file over
   `raw.githubusercontent.com` gets `404`; the same file over the API's

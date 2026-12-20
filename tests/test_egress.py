@@ -56,10 +56,11 @@ def test_github_alone(make_box):
     assert token.attributes == [
         "service", "agent-containers", "id", ID, "key", "github", "host", "github.com",
     ]  # fmt: skip
-    assert (token.podman, token.env, token.auth) == (
+    assert (token.podman, token.env, token.basic, token.bearer) == (
         "agent-containers-demo-github",
         "TOKEN_0",
-        "AUTH_0",
+        "/run/egress-tokens/basic-0",
+        "/run/egress-tokens/bearer-0",
     )
 
 
@@ -102,8 +103,14 @@ def test_git_paths_get_the_token_and_nothing_is_left_unfilled(make_box):
         in caddyfile
     )
     assert "@repo_1 path /group/sub/project.git " in caddyfile
-    assert 'request_header Authorization "Basic {env.AUTH_0}"' in caddyfile
-    assert 'request_header Authorization "Basic {env.AUTH_1}"' in caddyfile
+    # Read from a file at each request, so a token can be replaced.
+    assert (
+        'request_header Authorization "{file./run/egress-tokens/basic-0}"' in caddyfile
+    )
+    assert (
+        'request_header Authorization "{file./run/egress-tokens/basic-1}"' in caddyfile
+    )
+    assert "{env." not in caddyfile
 
 
 def test_all_repositories_of_a_host_share_its_token(make_box):
@@ -116,7 +123,7 @@ def test_all_repositories_of_a_host_share_its_token(make_box):
 
 def test_without_api_no_token_reaches_the_api(make_box):
     caddyfile = load(make_box, GITHUB).caddyfile()
-    assert "Bearer" not in caddyfile
+    assert "bearer-" not in caddyfile
     for site in ("api.github.com {", "uploads.github.com {"):
         api_site = caddyfile[caddyfile.index(site) :]
         assert "request_header -Authorization" in api_site.split("\n}")[0]
@@ -124,8 +131,12 @@ def test_without_api_no_token_reaches_the_api(make_box):
 
 def test_with_api_the_api_gets_the_token(make_box):
     caddyfile = load(make_box, BOTH).caddyfile()
-    assert 'request_header Authorization "Bearer {env.TOKEN_0}"' in caddyfile
-    assert 'request_header Authorization "Bearer {env.TOKEN_1}"' in caddyfile
+    assert (
+        'request_header Authorization "{file./run/egress-tokens/bearer-0}"' in caddyfile
+    )
+    assert (
+        'request_header Authorization "{file./run/egress-tokens/bearer-1}"' in caddyfile
+    )
 
 
 def test_release_uploads_go_through_the_proxy_with_the_api_token(make_box):
@@ -133,7 +144,7 @@ def test_release_uploads_go_through_the_proxy_with_the_api_token(make_box):
     assert "alias=uploads.github.com" in egress.unit_values()["EGRESS_ALIASES"]
     site = egress.caddyfile()
     site = site[site.index("uploads.github.com {") :].split("\n}")[0]
-    assert 'request_header Authorization "Bearer {env.TOKEN_' in site
+    assert 'request_header Authorization "{file./run/egress-tokens/bearer-' in site
     assert "import upstream uploads.github.com" in site
 
 
@@ -182,6 +193,14 @@ def test_a_box_without_egress_gets_nothing_of_it(make_box):
         assert "egress-proxy" not in text
 
 
+def test_without_api_the_proxy_writes_no_bearer_file(make_box):
+    proxy = Box(str(make_box(repos=GITHUB))).units(False)[
+        "agent-containers-demo-egress-proxy.container"
+    ]
+    assert ">/run/egress-tokens/basic-0; " in proxy
+    assert "bearer-0" not in proxy
+
+
 def test_a_box_with_egress_gets_the_proxy_and_the_mounts(make_box):
     box = Box(str(make_box(repos=BOTH)))
     units = box.units(False)
@@ -192,10 +211,17 @@ def test_a_box_with_egress_gets_the_proxy_and_the_mounts(make_box):
     assert "alias=github.com" in proxy and "alias=gitlab.com" in proxy
     assert "Secret=agent-containers-demo-github,type=env,target=TOKEN_0" in proxy
     assert "Secret=agent-containers-demo-gitlab,type=env,target=TOKEN_1" in proxy
+    assert "Tmpfs=/run/egress-tokens:mode=0700" in proxy
     assert (
-        'export AUTH_0="$(printf "x-access-token:%%s" "$TOKEN_0" | base64 -w0)"; '
-        'export AUTH_1="$(printf "oauth2:%%s" "$TOKEN_1" | base64 -w0)"; '
-        "exec caddy run" in proxy
+        "umask 077; "
+        'printf "Basic %%s" "$(printf "x-access-token:%%s" "$TOKEN_0" | base64 -w0)" '
+        ">/run/egress-tokens/basic-0; "
+        'printf "Bearer %%s" "$TOKEN_0" >/run/egress-tokens/bearer-0; '
+        'printf "Basic %%s" "$(printf "oauth2:%%s" "$TOKEN_1" | base64 -w0)" '
+        ">/run/egress-tokens/basic-1; "
+        'printf "Bearer %%s" "$TOKEN_1" >/run/egress-tokens/bearer-1; '
+        # Caddy starts without the tokens in its environment.
+        "unset TOKEN_0 TOKEN_1; exec caddy run" in proxy
     )
     # Aliases per network: NetworkAlias= would replace them.
     assert "\nNetworkAlias=" not in proxy

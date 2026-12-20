@@ -43,6 +43,8 @@ LABEL = "agent-containers.box"
 SANDBOX_CA = "/usr/local/share/ca-certificates/agent-containers-egress-proxy.crt"
 # Where init-workspace sees it: for git only (GIT_SSL_CAINFO).
 INIT_CA = "/etc/agent-containers/egress-proxy-ca.crt"
+# The proxy's tmpfs with the Authorization values (egress-proxy.container).
+TOKENS = "/run/egress-tokens"
 
 
 # The kind of a repository's own SSH key (repos.toml: deploy_key).
@@ -73,8 +75,8 @@ def secret_label(box_name: str, attributes: list) -> str:
 
 class Token:
     """The token the proxy holds for a host: a Secret Service entry, its
-    Podman secret and the variables it becomes in the proxy (TOKEN_<n>,
-    AUTH_<n>)."""
+    Podman secret, the variable it arrives in (TOKEN_<n>) and the files in
+    the proxy's tmpfs that Caddy reads the Authorization values from."""
 
     def __init__(self, hoster: "Hoster", paths: list):
         self.paths = paths
@@ -87,6 +89,7 @@ class Token:
             parts.append(hoster.host)
         self.podman = "-".join(parts)
         self.user = hoster.user
+        self.api = hoster.api
         self.index = 0  # set by Egress: unique in the proxy
 
     @property
@@ -94,8 +97,14 @@ class Token:
         return f"TOKEN_{self.index}"
 
     @property
-    def auth(self) -> str:
-        return f"AUTH_{self.index}"
+    def basic(self) -> str:
+        """The file with "Basic <base64 of user:token>", for git."""
+        return f"{TOKENS}/basic-{self.index}"
+
+    @property
+    def bearer(self) -> str:
+        """The file with "Bearer <token>", for the API."""
+        return f"{TOKENS}/bearer-{self.index}"
 
 
 class Hoster:
@@ -134,7 +143,7 @@ class Hoster:
             handles += (
                 f"\t@repo_{t.index} path {paths}\n"
                 f"\thandle @repo_{t.index} {{\n"
-                f'\t\trequest_header Authorization "Basic {{env.{t.auth}}}"\n'
+                f'\t\trequest_header Authorization "{{file.{t.basic}}}"\n'
                 f"\t\timport upstream {self.host}\n"
                 "\t}\n"
             )
@@ -144,7 +153,7 @@ class Hoster:
             "REPO_HANDLES": handles.rstrip("\n"),
             # Without api the sandbox's own header goes too: nothing it sends
             # passes as a login.
-            "API_AUTHORIZATION": f'request_header Authorization "Bearer {{env.{token.env}}}"'
+            "API_AUTHORIZATION": f'request_header Authorization "{{file.{token.bearer}}}"'
             if self.api
             else "request_header -Authorization",
         }
@@ -234,13 +243,20 @@ class Egress:
             "EGRESS_SECRETS": "\n".join(
                 f"Secret={t.podman},type=env,target={t.env}" for t in self.tokens()
             ),
-            # git sends a token as Basic auth with the hoster's user name;
-            # Caddy has no base64, so the shell makes it at the start. %% is
-            # systemd's escape for %.
-            "EGRESS_AUTH": "".join(
-                f'export {t.auth}="$(printf "{t.user}:%%s" "${t.env}" | base64 -w0)"; '
+            # The Authorization values go into files in the proxy's tmpfs,
+            # which Caddy reads at each request ({file.*}): a writer can
+            # replace one while the proxy runs, by rename (an overwrite in
+            # place lets a request read it half written). git sends the
+            # token as Basic auth with the hoster's user name, the API as
+            # Bearer; Caddy has no base64, so the shell makes it. The
+            # variables go before Caddy starts. %% is systemd's escape for %.
+            "EGRESS_AUTH": "umask 077; "
+            + "".join(
+                f'printf "Basic %%s" "$(printf "{t.user}:%%s" "${t.env}" | base64 -w0)" >{t.basic}; '
+                + (f'printf "Bearer %%s" "${t.env}" >{t.bearer}; ' if t.api else "")
                 for t in self.tokens()
-            ),
+            )
+            + f"unset {' '.join(t.env for t in self.tokens())}; ",
             "EGRESS_INIT": (
                 f"Volume={self.ca}/root.crt:{INIT_CA}:ro\n"
                 f"Environment=GIT_SSL_CAINFO={INIT_CA}"

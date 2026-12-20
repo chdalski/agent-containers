@@ -349,8 +349,14 @@ In the sandbox the hosters' names resolve to the proxy: they are aliases
 of the proxy on the `services` network. They resolve to the proxy inside
 the proxy too, so Caddy looks the real addresses up from `9.9.9.9` and
 `1.1.1.1`, IPv4 only (the box's networks have no IPv6). The proxy starts
-with each host's token as an environment variable (`TOKEN_<n>`); its
-entrypoint builds the Basic auth values for git from them (`AUTH_<n>`).
+with each host's token as an environment variable (`TOKEN_<n>`). Its
+entrypoint writes the `Authorization` values into a tmpfs that only the
+proxy mounts (`/run/egress-tokens/`: `basic-<n>` for git, `bearer-<n>` for
+the API with `api = true`) and unsets the variables before Caddy starts.
+Caddy reads the files at each request (`{file.*}`), so a token can be
+replaced while the proxy runs: by rename, as an overwrite in place lets a
+request read it half written
+([findings](findings.md#secrets-through-an-egress-proxy)).
 One path matcher per host in the Caddyfile holds the paths of its https
 repositories; the API gets the same token.
 
