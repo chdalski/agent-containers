@@ -173,9 +173,8 @@ resolve to the proxy, which answers with certificates of a CA of its own.
 The CA is valid only for the hosters' names (X.509 name constraints), and
 only the sandbox trusts it. The proxy adds the token:
 
-- for git, only on the paths of the box's repositories, each with its
-  token (the host's default, or its own `secret`); public clones and
-  downloads pass without one;
+- for git, only on the paths of the box's repositories, with the host's
+  one token; public clones and downloads pass without one;
 - for the APIs and MCP servers only with `api = true`; otherwise it
   removes the sandbox's own token headers;
 - for `api.githubcopilot.com`, only on `/mcp`; everything else there
@@ -189,13 +188,21 @@ token's permissions while the box runs, but cannot take the token away.
 
 **Leaves open:**
 
-- **Use within scope:** with `api = true`, GraphQL and the MCP servers
-  name no repository in their path; there the token's own permissions
-  are the only limit. Give each token only what the box needs
+- **Use within scope:** with `api = true`, the token's own permissions
+  are the only limit, on every repository it reaches, also outside
+  `repos.toml`: GraphQL and the MCP servers name no repository in their
+  path, and the MCP server's tool sets (`/mcp/readonly`, `/mcp/x/all`,
+  `X-MCP-Toolsets`, `X-MCP-Readonly`) are the sandbox's to choose; a
+  read-only tool set stops nothing that REST does with the same token
+  ([findings](findings.md#secrets-through-an-egress-proxy)). Hence one
+  token per host and box: permissions per repository would hold for git
+  only. Give the token only what the box needs
   ([which permissions](usage.md#git-through-the-egress-proxy)).
-- **A token per repository only where you name one:** repositories
-  without `secret` share their host's default token, and GraphQL and the
-  MCP servers always get the default.
+- **A deploy key next to the token:** an SSH repository with its own
+  deploy key that the token reaches as well acts with the key's
+  permissions for git and with the token's for the API: a read-only
+  deploy key protects git only. Nothing checks which repositories a
+  token reaches.
 - **The CA key** lies unencrypted in `<box>/run/egress-proxy/ca/root.key`
   (mode 600), valid for 10 years; it is made again only when the names
   change. Whoever reads it can make certificates for the hosters' names
@@ -213,8 +220,8 @@ token's permissions while the box runs, but cannot take the token away.
 sandbox and init-workspace, ssh sends each git host of an SSH repository
 to the proxy, on a port per host. The proxy allows git's three commands
 (`git-upload-pack`, `git-receive-pack`, `git-upload-archive`) for the
-paths of `repos.toml` only, each with its key (the host's default, or its
-own `secret`), and runs them at the git host itself. No shell, no TTY, no
+paths of `repos.toml` only, each with its key (the host's, or with
+`deploy_key` the repository's own), and runs them at the git host itself. No shell, no TTY, no
 forwarding; a path that is not in `repos.toml`, or one with `..` or other
 characters, is refused before anything reaches the host. The git hosts'
 keys are confirmed once and kept in `<box>/ssh_known_hosts`; GitHub's
@@ -228,9 +235,11 @@ or ssh picks another key. The sandbox holds no key and no agent for git.
 **Leaves open:**
 
 - **Use within scope:** the sandbox can fetch and push with each key
-  while the box runs. Use deploy keys, one repository each; a key of your
-  account would open every repository it reaches, for the paths of
-  `repos.toml`. Read-only is the key's own setting at the host.
+  while the box runs. Use deploy keys (`deploy_key = true`), one
+  repository each; the host's key, if it is a key of your account, opens
+  every repository it reaches, for the paths of `repos.toml`. Read-only
+  is the key's own setting at the host. SSH has no API: a key per
+  repository changes what git may do, and nothing else.
 - **Login without a key:** the proxy lets anyone on `git-ssh` in as `git`
   (an empty password); only the sandbox and init-workspace are on that
   network.
@@ -244,8 +253,9 @@ or ssh picks another key. The sandbox holds no key and no agent for git.
 ## Secrets on the host
 
 The Podman secret of a box holds only the attributes of its Secret
-Service entry (`service agent-containers id <box ID> secret <secret> key
-<hoster|ssh> host <host>`), in
+Service entry (`service agent-containers id <box ID> key
+<github|gitlab|ssh|deploy_key> host <host>`, a deploy key with `repo
+<path>`), in
 `~/.local/share/agent-containers/secrets/`; a shell driver
 (`platform/host/secret-service-driver.sh`) looks the value up at each
 start. The sandbox has no access to the host's D-Bus.

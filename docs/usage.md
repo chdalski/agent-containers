@@ -124,7 +124,7 @@ resolve in the box ([security](security.md#ssh-access)).
 
 ```sh
 agent-containers box repo add git@github.com:owner/tool.git ~/boxes/myproject
-agent-containers box repo add https://github.com/some-org/lib.git --secret some-org
+agent-containers box repo add git@github.com:owner/lib.git --deploy-key
 agent-containers box up ~/boxes/myproject     # clones what is missing
 agent-containers box repo list ~/boxes/myproject
 ```
@@ -145,24 +145,29 @@ proxies no longer let it through.
 The box gets git, `gh`, `glab` and the hosters' MCP servers without a
 token in the sandbox ([how](architecture.md#egress-proxy)).
 
-1. **Create a token** per hoster, and one more for each repository that
-   needs other rights or another owner:
+1. **Create a token** per hoster. It is the box's one token for that
+   host: git on every https repository there and, with `api`, `gh`,
+   `glab`, the API and MCP act with its permissions, on whatever
+   repositories it reaches ([why one](security.md#egress-proxy)). Give it
+   only the box's repositories:
    - GitHub: a fine-grained personal access token for the box's
      repositories: Contents read and write, Metadata read; more for
-     `gh pr`, issues and so on. It holds for the repositories of one
-     owner (a user or an organisation).
+     `gh pr`, issues and so on. Its permissions hold for all its
+     repositories alike, and it reaches those of one owner (a user or an
+     organisation). A repository that needs other permissions or has
+     another owner needs its own box, or SSH with a deploy key
+     ([Git over SSH](#git-over-ssh)).
    - GitLab: a project access token, role Developer, scopes
      `read_repository` and `write_repository`, and `api` for `glab`. A
      personal access token works too, but holds for all your projects.
 2. **Store it** in the host's Secret Service with the command `box up`
    names for a missing one. It finds the entry by the box ID (`ID`, in
-   `<box>/.box-id`); `SECRET` is `default`, or the `secret` in
-   `repos.toml`; `KEY` is `github` or `gitlab`, `HOST` the host
+   `<box>/.box-id`); `KEY` is `github` or `gitlab`, `HOST` the host
    (`github.com`, `gitlab.com` …); the label is for you:
 
    ```sh
    secret-tool store --label="agent-containers BOX KEY HOST" \
-     service agent-containers id ID secret SECRET key KEY host HOST
+     service agent-containers id ID key KEY host HOST
    ```
 
    Each entry belongs to one box: a copy of the box (`box copy`) needs
@@ -176,8 +181,7 @@ token in the sandbox ([how](architecture.md#egress-proxy)).
    url = "https://github.com/owner/repo.git"
 
    [[repos]]
-   url = "https://github.com/some-org/tool.git"
-   secret = "some-org"        # its own token
+   url = "https://github.com/owner/tool.git"
 
    [hosts."github.com"]
    api = true
@@ -224,36 +228,46 @@ SSH remotes work without a key in the sandbox: the box's SSH proxy holds
 the keys and picks one per repository
 ([how](architecture.md#ssh-proxy)).
 
-1. **Make a key** per repository, as a deploy key: it opens that
-   repository only (a key of your account would open all of them). The
-   private key goes straight into the host's Secret Service; `ID` is the
-   box ID (in `<box>/.box-id`), `SECRET` is `default` or the
-   repository's `secret` in `repos.toml`, `HOST` the git host, `BOX` the
-   box name for the label (`box up` names the command for a missing one):
+1. **Make a key** per repository, as a deploy key (`deploy_key = true`
+   in `repos.toml`): it opens that repository only, read-only or with
+   write access, as you register it. Without `deploy_key` a repository
+   uses the host's key, which must then open all of them: a key of your
+   account opens every repository it reaches, limited by the proxy to
+   those of `repos.toml`. The private key goes straight into the host's
+   Secret Service; `ID` is the box ID (in `<box>/.box-id`), `HOST` the
+   git host, `PATH` the repository's path (`owner/repo`), `BOX` the box
+   name for the label (`box up` names the command for a missing one):
 
    ```sh
    d=$(mktemp -d)
    ssh-keygen -q -t ed25519 -N '' -C BOX -f "$d/key"
-   secret-tool store --label="agent-containers BOX ssh HOST" \
-     service agent-containers id ID secret SECRET key ssh host HOST < "$d/key"
+   secret-tool store --label="agent-containers BOX deploy_key PATH HOST" \
+     service agent-containers id ID key deploy_key host HOST repo PATH < "$d/key"
    cat "$d/key.pub"; rm -rf "$d"
    ```
 
+   The host's key instead: `key ssh host HOST`, without `repo`.
 2. **Register the public key** at the host as the repository's deploy
    key: on GitHub under Settings → Deploy keys, on GitLab under Settings →
    Repository → Deploy keys; allow write access for pushes.
 3. **List the repositories in `<box>/repos.toml`** with SSH URLs, by
-   hand or with `box repo add`; a repository without `secret` uses the
-   host's default key:
+   hand or with `box repo add` (`--deploy-key`):
 
    ```toml
    [[repos]]
    url = "git@github.com:owner/repo.git"
+   deploy_key = true          # its own key
 
    [[repos]]
    url = "git@github.com:owner/tool.git"
-   secret = "tool"            # its own key
+   deploy_key = true
    ```
+
+   A repository with a deploy key that the host's token reaches as well
+   (`api = true`) acts with the key's permissions for git and the
+   token's for `gh`, the API and MCP. A read-only deploy key protects git
+   only: take the repository out of the token if the API may not write
+   there either.
 
 4. `agent-containers box up`, in a terminal the first time for a host
    other than GitHub: it shows the host's key fingerprints from

@@ -28,7 +28,7 @@ with rootless Podman and systemd (Quadlet).
                        a tmux session in a running box (default: main),
                        created if missing; it keeps running when the terminal
                        closes
-  box repo add URL [BOX_DIR] [--name NAME] [--secret SECRET]
+  box repo add URL [BOX_DIR] [--name NAME] [--deploy-key]
                        add a repository to repos.toml (box up clones it)
   box repo list [BOX_DIR]
                        the repositories of repos.toml and of the repos
@@ -192,9 +192,9 @@ def register(commands) -> None:
         help="its directory in /workspace/repos (default: from the URL)",
     )
     v.add_argument(
-        "--secret",
-        default="",
-        help="its own token or key instead of the host's default",
+        "--deploy-key",
+        action="store_true",
+        help="SSH only: its own key (a deploy key) instead of the host's",
     )
     v.set_defaults(func=repo.add)
     v = verbs.add_parser("list", help="the repositories and their state (read-only)")

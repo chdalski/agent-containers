@@ -186,11 +186,11 @@ def test_box_copy_refuses_an_existing_directory(make_box):
 
 
 def test_the_label_names_the_box_for_people():
-    attributes = _egress.secret_attributes(ID, "own", "ssh", "github.com")
+    attributes = _egress.secret_attributes(ID, "deploy_key", "github.com", "o/r")
     assert _egress.secret_label("foo", attributes) == (
-        "agent-containers foo own ssh github.com"
+        "agent-containers foo deploy_key o/r github.com"
     )
-    default = _egress.secret_attributes(ID, "", "github", "github.com")
+    default = _egress.secret_attributes(ID, "github", "github.com")
     assert (
         _egress.secret_label("foo", default) == "agent-containers foo github github.com"
     )

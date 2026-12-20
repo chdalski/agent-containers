@@ -115,9 +115,10 @@ rename removes what the former name left. Then:
    gateway's rules from `gateway.toml` into `run/gateway/gateway.nft`.
 5. With the egress proxy: writes the CA, the Caddyfile and the sandbox's
    environment; checks with `secret-tool lookup` that each token exists (a
-   locked Secret Service asks to unlock); creates one Podman secret per
-   token with the attributes only; warns if `ForwardAgent` is on for the
-   box's hostname.
+   locked Secret Service asks to unlock) and with `secret-tool search`
+   that exactly one entry matches; creates one Podman secret per token
+   with the attributes only; warns if `ForwardAgent` is on for the box's
+   hostname.
 6. With the SSH proxy: writes its routes and the sandbox's ssh settings;
    adds a git host missing in `ssh_known_hosts` (GitHub's keys from its
    API, any other's by `ssh-keyscan` once you confirmed the fingerprints);
@@ -348,10 +349,10 @@ In the sandbox the hosters' names resolve to the proxy: they are aliases
 of the proxy on the `services` network. They resolve to the proxy inside
 the proxy too, so Caddy looks the real addresses up from `9.9.9.9` and
 `1.1.1.1`, IPv4 only (the box's networks have no IPv6). The proxy starts
-with each token as an environment variable (`TOKEN_<n>`); its entrypoint
-builds the Basic auth values for git from them (`AUTH_<n>`). Each token
-has its own path matcher in the Caddyfile with the paths of its
-repositories; the API gets the host's default token.
+with each host's token as an environment variable (`TOKEN_<n>`); its
+entrypoint builds the Basic auth values for git from them (`AUTH_<n>`).
+One path matcher per host in the Caddyfile holds the paths of its https
+repositories; the API gets the same token.
 
 ### A `git push` from the box
 
@@ -390,7 +391,7 @@ alone. So the SSH proxy ends SSH itself and picks the key by the path
 | `run/ssh-proxy/routes/repos` | `<host> <path> <key>`: each SSH repository of `repos.toml` and its key's number |
 | `run/ssh-proxy/routes/known_hosts` | The git hosts' keys, from the box's `ssh_known_hosts` |
 | `run/ssh-proxy/ssh_config`, `known_hosts` | For the sandbox and init-workspace: each git host is `ssh-proxy` on its port, user `git`, no identity, no agent, checked against the proxy's host key (`HostKeyAlias ssh-proxy`) |
-| Podman secrets `agent-containers-<box>-ssh-<host>[-<secret>]` | As for tokens: the attributes of the Secret Service entry |
+| Podman secrets `agent-containers-<box>-ssh-<host>[-<name>]` | As for tokens: the attributes of the Secret Service entry; `<name>`, the repository's directory, for a deploy key |
 | Volume `agent-containers-<box ID>-ssh-proxy-hostkeys` | The proxy's host key, made once |
 
 The sandbox mounts its two files into `/etc/ssh/ssh_config.d/` and

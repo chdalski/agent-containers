@@ -2,12 +2,12 @@
 sandbox.
 
 A box gets one when its repos.toml (_repos.py) has an https repository on
-GitHub or GitLab, or a host with api = true. Each host has a default
-token, and a repository may name its own (`secret`); the proxy picks the
-token by the repository's path. A token lives in the host's Secret
-Service under the attributes `service agent-containers id <box ID>
-secret <secret> key <github|gitlab> host <host>`, where <secret> is the
-one repos.toml names or "default" (secret_attributes). The box ID
+GitHub or GitLab, or a host with api = true. Each host has one token per
+box, for git on the box's repositories and, with api, for the API and MCP:
+the token's own permissions are the limit on every way, so a repository
+can have no other. A token lives in the host's Secret Service under the
+attributes `service agent-containers id <box ID> key <github|gitlab> host
+<host>` (secret_attributes). The box ID
 (_identity.py) keeps the entries with the box when it is renamed, and
 apart from every other box. box up then renders the proxy's unit from
 platform/sidecars/egress-proxy/, writes its Caddyfile, a CA and the sandbox's settings into
@@ -45,48 +45,46 @@ SANDBOX_CA = "/usr/local/share/ca-certificates/agent-containers-egress-proxy.crt
 INIT_CA = "/etc/agent-containers/egress-proxy-ca.crt"
 
 
-# The secret of a box's default token or key.
-DEFAULT_SECRET = "default"
+# The kind of a repository's own SSH key (repos.toml: deploy_key).
+DEPLOY_KEY = "deploy_key"
 
 
-def secret_attributes(box_id: str | None, secret: str, key: str, host: str) -> list:
+def secret_attributes(box_id: str | None, key: str, host: str, repo: str = "") -> list:
     """The Secret Service attributes of a box's token or key: its box ID,
-    the secret repos.toml names (none: "default"), the kind of key and the
-    host. Always all of them: a lookup finds every entry that has at least
-    the attributes asked for, so the default key of github.com would
-    otherwise also find a repository's own key there."""
-    return [
+    the kind of key (github, gitlab, ssh, deploy_key), the host, and for a
+    deploy key the repository's path. A lookup finds every entry that has
+    at least the attributes asked for; the kinds differ, so the host's key
+    does not find a deploy key. Entries of earlier versions carry `secret
+    <name>` too and are still found; check_secret refuses more than one."""
+    found = [
         "service", "agent-containers", "id", box_id or "-",
-        "secret", secret or DEFAULT_SECRET, "key", key, "host", host,
+        "key", key, "host", host,
     ]  # fmt: skip
+    return found + (["repo", repo] if repo else [])
 
 
 def secret_label(box_name: str, attributes: list) -> str:
     """The entry's label, which the Secret Service shows: the box name, for
     people; nothing looks it up by it."""
     values = dict(zip(attributes[::2], attributes[1::2]))
-    secret = values["secret"] if values["secret"] != DEFAULT_SECRET else ""
-    parts = [secret, values["key"], values["host"]]
+    parts = [values["key"], values.get("repo", ""), values["host"]]
     return " ".join(["agent-containers", box_name, *[p for p in parts if p]])
 
 
 class Token:
-    """One token the proxy holds: a Secret Service entry, its Podman secret
-    and the variables it becomes in the proxy (TOKEN_<n>, AUTH_<n>)."""
+    """The token the proxy holds for a host: a Secret Service entry, its
+    Podman secret and the variables it becomes in the proxy (TOKEN_<n>,
+    AUTH_<n>)."""
 
-    def __init__(self, hoster: "Hoster", secret: str, paths: list):
-        self.secret = secret
+    def __init__(self, hoster: "Hoster", paths: list):
         self.paths = paths
         self.label = hoster.label
-        own_host = hoster.host != DEFAULT_HOST[hoster.key]
-        self.attributes = secret_attributes(
-            hoster.box_id, secret, hoster.key, hoster.host
-        )
+        self.host = hoster.host
+        self.key = hoster.key
+        self.attributes = secret_attributes(hoster.box_id, hoster.key, hoster.host)
         parts = [f"{quadlet.PREFIX}{hoster.box_name}", hoster.key]
-        if own_host:
+        if hoster.host != DEFAULT_HOST[hoster.key]:
             parts.append(hoster.host)
-        if secret != hoster.default_secret:
-            parts.append(secret)
         self.podman = "-".join(parts)
         self.user = hoster.user
         self.index = 0  # set by Egress: unique in the proxy
@@ -114,23 +112,9 @@ class Hoster:
         self.box_id = box_id
         self.host = host.name
         self.api = host.api
-        self.default_secret = host.secret
         self.repos = [r.path for r in repos]
-        groups = {}
-        for r in repos:
-            groups.setdefault(r.secret or host.secret, []).append(r.path)
-        if self.api:
-            groups.setdefault(host.secret, [])
-        # Repositories with their own token first; the paths do not overlap,
-        # the order only keeps the Caddyfile easy to read.
-        order = sorted(groups, key=lambda s: (s == host.secret, s))
-        self.tokens = [Token(self, s, groups[s]) for s in order]
-
-    def default_token(self) -> "Token | None":
-        for t in self.tokens:
-            if t.secret == self.default_secret:
-                return t
-        return None
+        # One token per host: a list all the same, as Egress counts them.
+        self.tokens = [Token(self, self.repos)]
 
     def aliases(self) -> list:
         """The names the sandbox resolves to the proxy."""
@@ -154,14 +138,14 @@ class Hoster:
                 f"\t\timport upstream {self.host}\n"
                 "\t}\n"
             )
-        default = self.default_token()
+        [token] = self.tokens
         values = {
             "HOST": self.host,
             "REPO_HANDLES": handles.rstrip("\n"),
             # Without api the sandbox's own header goes too: nothing it sends
             # passes as a login.
-            "API_AUTHORIZATION": f'request_header Authorization "Bearer {{env.{default.env}}}"'
-            if self.api and default
+            "API_AUTHORIZATION": f'request_header Authorization "Bearer {{env.{token.env}}}"'
+            if self.api
             else "request_header -Authorization",
         }
         return quadlet.PLACEHOLDER.sub(
@@ -289,7 +273,7 @@ class Egress:
             check_secret(
                 self.box_name,
                 t.attributes,
-                f"{t.label} token" + (f" '{t.secret}'" if t.secret else ""),
+                f"{t.label} token for {t.host}",
                 ", ".join(t.paths) or "the API",
             )
             create_secret(self.box_name, t.podman, t.attributes)
@@ -349,6 +333,56 @@ def check_secret(box_name: str, attributes: list, what: str, use: str,
             + (f" {source}" if source else ""),
             2,
         )
+    matches = matching_entries(attributes)
+    if len(matches) > 1:
+        asked = dict(zip(attributes[::2], attributes[1::2]))
+        lines = []
+        for label, found in matches:
+            extra = [f"{k} {v}" for k, v in found.items() if asked.get(k) != v]
+            clear = " ".join(attributes + extra)
+            lines.append(
+                f"  {label}" + (f" ({', '.join(extra)})" if extra else "")
+                + f"\n    delete it: secret-tool clear {clear}"
+            )  # fmt: skip
+        raise Fail(
+            f"{len(matches)} Secret Service entries match the {what} of box "
+            f"{box_name}, and a container would get any one of them. Keep the "
+            f"one for {use}, delete the others (an entry with `secret <name>` "
+            "is from an earlier version):\n" + "\n".join(lines),
+            2,
+        )
+
+
+# The attributes agent-containers gives its entries; a Secret Service may
+# show more (KeePassXC: Title, Uuid, Path …), which nothing looks up.
+ATTRIBUTES = ("service", "id", "secret", "key", "host", "repo")
+
+
+def matching_entries(attributes: list) -> list:
+    """(label, attributes) of each Secret Service entry a lookup with
+    these attributes may return; never their values. secret-tool search
+    prints the values as well; only its label and attribute lines are
+    read."""
+    shown = subprocess.run(
+        ["secret-tool", "search", "--all", *attributes],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
+    ).stdout
+    entries = []
+    for line in shown.splitlines():
+        if line.startswith("[/"):
+            entries.append(("", {}))
+        elif not entries:
+            continue
+        elif line.startswith("label = "):
+            entries[-1] = (line.removeprefix("label = "), entries[-1][1])
+        elif line.startswith("attribute."):
+            name, _, value = line.removeprefix("attribute.").partition(" = ")
+            if name in ATTRIBUTES:
+                entries[-1][1][name] = value
+    return entries
 
 
 def create_secret(box_name: str, name: str, attributes: list) -> None:

@@ -3,19 +3,21 @@
   [[repos]]
   url = "https://github.com/owner/repo.git"   # the scheme picks the way
   name = "repo"         # optional: the directory (default: from the URL)
-  secret = "other"      # optional: its own token or key instead of the host's
+  deploy_key = true     # optional, SSH only: a key for this repository alone
 
   [hosts."github.com"]  # only where the defaults do not fit
-  secret = "project"    # the host's default token and key (default: the box's)
-  api = true            # the API and MCP get the default token
+  api = true            # the API and MCP get the host's token
   [hosts."git.example.org"]
   type = "gitlab"       # a self-managed GitLab
 
 github.com and gitlab.com are known; any other host needs `type` for a
 token, or its https repositories pass without one. HTTPS repositories on a
-host with a type get a token from the egress proxy (_egress.py); SSH
-repositories (git@host:path, ssh://git@host/path), on any host, a key from
-the SSH proxy (_ssh_proxy.py).
+host with a type get the host's token from the egress proxy (_egress.py),
+one token per host and box: the API and MCP use it as well, and name no
+repository a proxy could pick another token by. SSH repositories
+(git@host:path, ssh://git@host/path), on any host, get a key from the SSH
+proxy (_ssh_proxy.py): the host's, or with deploy_key their own; SSH has no
+API, so a key per repository changes nothing but git.
 
 Boxes from before repos.toml name their repository as `repo` in box.toml
 and the proxy's in egress.toml. They are read the same way; box up
@@ -35,7 +37,6 @@ FILE = "repos.toml"
 LEGACY = "egress.toml"
 EXAMPLE = REPO_DIR / "templates" / "box" / "common" / "repos.toml.example"
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
-SECRET = re.compile(r"[A-Za-z0-9_.-]+")
 HOST = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
 SEGMENT = r"[A-Za-z0-9_.-]+"
 # What a hoster calls a repository: GitHub owner/repo, GitLab
@@ -47,8 +48,13 @@ PATHS = {
 FORMS = {"github": "owner/repo", "gitlab": "group/project"}
 KNOWN = {"github.com": "github", "gitlab.com": "gitlab"}
 DEFAULT_HOST = {kind: host for host, kind in KNOWN.items()}
-HOST_KEYS = {"secret": str, "api": bool, "type": str}
-REPO_KEYS = {"url": str, "name": str, "secret": str}
+HOST_KEYS = {"api": bool, "type": str}
+REPO_KEYS = {"url": str, "name": str, "deploy_key": bool}
+# Keys of earlier versions, with what replaced them.
+REMOVED = {
+    "secret": "secret is gone: a host has one token per box; for a key of "
+    "its own, give an SSH repository deploy_key = true",
+}
 
 
 @dataclass
@@ -58,14 +64,13 @@ class Repo:
     host: str
     path: str  # without .git
     name: str  # the directory
-    secret: str  # empty: the host's default
+    deploy_key: bool  # SSH: its own key, not the host's
 
 
 @dataclass
 class Host:
     name: str
     type: str  # github, gitlab, or empty: no token
-    secret: str  # the default token; empty: the box's
     api: bool
 
 
@@ -98,6 +103,9 @@ def _typed(value, kind, where: str, key: str):
 def _check_keys(table, known: dict, where: str) -> None:
     if not isinstance(table, dict):
         raise Fail(f"{where}: use a table", 2)
+    for key, hint in REMOVED.items():
+        if key in table:
+            raise Fail(f"{where}: {hint}", 2)
     unknown = sorted(set(table) - set(known))
     if unknown:
         raise Fail(
@@ -133,13 +141,10 @@ class Repos:
                 raise Fail(f"{at}: {host} is {KNOWN[host]}", 2)
             if kind == "github" and host != "github.com":
                 raise Fail(f"{at}: GitHub Enterprise is not supported", 2)
-            secret = _typed(table.get("secret", ""), str, at, "secret")
-            if secret and not SECRET.fullmatch(secret):
-                raise Fail(f"{at}: secret '{secret}': letters, digits, _ . -", 2)
             api = _typed(table.get("api", False), bool, at, "api")
             if api and not kind:
                 raise Fail(f"{at}: api needs a type (github or gitlab)", 2)
-            hosts[host] = Host(host, kind, secret, api)
+            hosts[host] = Host(host, kind, api)
         repos = []
         entries = settings.get("repos", [])
         for i, entry in enumerate(entries):
@@ -150,23 +155,21 @@ class Repos:
             url = _typed(entry["url"], str, at, "url")
             scheme, host, path = parse_url(url)
             if host not in hosts:
-                hosts[host] = Host(host, KNOWN.get(host, ""), "", False)
+                hosts[host] = Host(host, KNOWN.get(host, ""), False)
             kind = hosts[host].type
             if kind and not PATHS[kind].fullmatch(path):
                 raise Fail(f"{at}: '{path}' is not {FORMS[kind]} on {host}", 2)
             name = _typed(entry.get("name", path.rsplit("/", 1)[-1]), str, at, "name")
             if not NAME.fullmatch(name):
                 raise Fail(f"{at}: name '{name}': letters, digits, _ . -", 2)
-            secret = _typed(entry.get("secret", ""), str, at, "secret")
-            if secret and not SECRET.fullmatch(secret):
-                raise Fail(f"{at}: secret '{secret}': letters, digits, _ . -", 2)
-            if secret and scheme == "https" and not kind:
+            deploy_key = _typed(entry.get("deploy_key", False), bool, at, "deploy_key")
+            if deploy_key and scheme != "ssh":
                 raise Fail(
-                    f"{at}: secret needs GitHub or GitLab for an https URL "
-                    f"(a type for {host}), or an SSH URL",
+                    f"{at}: deploy_key needs an SSH URL; an https repository "
+                    f"uses the token of {host}",
                     2,
                 )
-            repos.append(Repo(url, scheme, host, path, name, secret))
+            repos.append(Repo(url, scheme, host, path, name, deploy_key))
         for kind, word in (("name", "directory"), ("url", "URL")):
             seen = set()
             for r in repos:
@@ -222,7 +225,9 @@ def legacy_settings(box_dir: Path, box_name: str, repo: str) -> dict:
     the insteadOf of earlier versions, and the box has a token for it, not
     a key. init-workspace then sets the clone's origin to it."""
     egress = _read(box_dir / LEGACY) if (box_dir / LEGACY).is_file() else {}
-    tokens = egress.pop("tokens", box_name)
+    # tokens named the host's Secret Service entry; a lookup without the
+    # name finds it as well (_egress.secret_attributes).
+    egress.pop("tokens", None)
     hosts, urls = {}, []
     for kind in PATHS:
         table = egress.pop(kind, None)
@@ -237,8 +242,6 @@ def legacy_settings(box_dir: Path, box_name: str, repo: str) -> dict:
         entry = {}
         if host not in KNOWN:
             entry["type"] = kind
-        if tokens != box_name:
-            entry["secret"] = tokens
         if table.get("api", False):
             entry["api"] = table["api"]
         hosts[host] = entry

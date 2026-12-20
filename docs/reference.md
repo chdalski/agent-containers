@@ -43,8 +43,8 @@ defaults to the current directory.
 | `box file get PATH_IN_BOX LOCAL [BOX_DIR]`, `box file put LOCAL PATH_IN_BOX [BOX_DIR]` | Copies a file or folder from or to a running box with `scp -r`, through the local jump host. `PATH_IN_BOX` is relative to the home unless it starts with `/`. Takes only the host keys `box up` stored in `run/known_hosts`. |
 | `box shell [BOX_DIR] [-c COMMAND]` | Opens a login shell as `box-user` in a running box with `ssh -t`, through the local jump host: the same session a client gets, with the egress proxy's CA and variables. `-c` runs `COMMAND` in that shell instead (`-c fish`). Takes only the host keys `box up` stored in `run/known_hosts`. Exits with ssh's exit code. |
 | `box attach [BOX_DIR] [-s SESSION]` | Attaches to the tmux session `SESSION` (default `main`) in a running box, or creates it: `tmux new-session -A` in a `box shell`. What runs in it keeps running when the terminal closes or the connection drops; `Ctrl-b d` detaches. Needs tmux in the image (the base has it). Exits with ssh's exit code. |
-| `box repo add URL [BOX_DIR] [--name NAME] [--secret SECRET]` | Adds a `[[repos]]` entry to `repos.toml`, before its `[hosts.…]` tables, and names the way and the Secret Service entry it needs. Checks the whole file first: a duplicate URL or directory, or an invalid value, changes nothing. Clones nothing; the next `box up` does. |
-| `box repo list [BOX_DIR]` | One line per repository of `repos.toml`: directory, state (cloned, not cloned yet), way (`ssh`, `proxy`, `direct`), URL, secret; then the directories in the repos volume that are no longer in `repos.toml`. Reads the volume's names with `podman unshare`, also while the box is down. |
+| `box repo add URL [BOX_DIR] [--name NAME] [--deploy-key]` | Adds a `[[repos]]` entry to `repos.toml` (with `--deploy-key`: `deploy_key = true`, SSH URLs only), before its `[hosts.…]` tables, and names the way and the Secret Service entry it needs. Checks the whole file first: a duplicate URL or directory, or an invalid value, changes nothing. Clones nothing; the next `box up` does. |
+| `box repo list [BOX_DIR]` | One line per repository of `repos.toml`: directory, state (cloned, not cloned yet), way (`ssh`, `proxy`, `direct`), URL, `deploy key` where it has one; then the directories in the repos volume that are no longer in `repos.toml`. Reads the volume's names with `podman unshare`, also while the box is down. |
 | `box status [BOX_DIR]` | Reads the state of one box: units, health, init containers, image, gVisor release and channel, autostart, next step. Suggests `update` once the image is 7 days old. |
 | `box list` | One line per box: BOX, STATE, AUTOSTART, INIT, HOSTNAME, DIRECTORY, then the jump host. Lists boxes with units, the boxes the host's records name (also after `down`), and with `[boxes] dir` also the boxes there before their first `up`. |
 | `doctor [BOX_DIR] [--quick]` | Reads and checks host, jump host and boxes from the bottom up, with the next step per problem. `BOX_DIR`: only that box (without the network and leftover sections). `--quick`: no login tests. Warns when a box's image is 7 days old. |
@@ -142,13 +142,12 @@ gateway drops unless allowed: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`,
 [[repos]]
 url = "https://github.com/owner/repo.git"
 name = "repo"                # optional; default: the URL's last part
-secret = "owner"             # optional; default: the host's
 
 [[repos]]
 url = "git@gitlab.com:group/sub/project.git"
+deploy_key = true            # optional, default false
 
 [hosts."github.com"]         # only where the defaults do not fit
-secret = "myproject"         # optional; default: the box's
 api = true                   # optional, default false
 
 [hosts."git.example.org"]
@@ -167,22 +166,26 @@ top-level keys and unknown keys are errors.
 |---|---|
 | `url` | `https://host/path`, `git@host:path` or `ssh://git@host/path`; no user, port or query. GitHub: `owner/repo`; GitLab: `group(/subgroup)*/project`. https on a host with a type goes through the egress proxy with a token, on another host without one; SSH, on any host, through the SSH proxy with a key. |
 | `name` | The directory in `/workspace/repos`. Letters, digits, `.`, `_`, `-`; unique in the box, like the repositories. |
-| `secret` (repository) | Its own token or key instead of the host's default; for https on GitHub or GitLab, or SSH. A name within the box: no other box finds the entry. |
-| `secret` (host) | The host's default token and key, if not the box's. Letters, digits, `.`, `_`, `-`. |
-| `api` | `true` or `false`. `true`: every API request gets the host's default token (GitHub's REST, GraphQL and MCP server; GitLab's `/api/v4/` and `/api/graphql`). `false`: the sandbox's own token headers are removed. Needs a type. |
+| `deploy_key` | `true` or `false`; SSH URLs only. `true`: the repository's own key (a deploy key, which the hoster binds to one repository) instead of the host's. |
+| `api` | `true` or `false`. `true`: every API request gets the host's token (GitHub's REST, GraphQL and MCP server; GitLab's `/api/v4/` and `/api/graphql`). `false`: the sandbox's own token headers are removed. Needs a type. |
 | `type` | `gitlab` for a self-managed GitLab. `github.com` and `gitlab.com` have theirs; another host without one gets no token. GitHub Enterprise is not supported. |
 
+A host has one token per box: git on all its https repositories, and
+with `api` the API and MCP, use it. `secret` of earlier versions is an
+error that names what replaced it.
+
 A token is the Secret Service entry with the attributes `service
-agent-containers id <box ID> secret <secret> key <github|gitlab> host
-<host>` ([how to store it](usage.md#git-through-the-egress-proxy)); an SSH
-key the entry `service agent-containers id <box ID> secret <secret> key
-ssh host <host>`, the private key in OpenSSH's format
-([how](usage.md#git-over-ssh)). `<secret>` is the one `repos.toml` names,
-or `default`. Every entry has all these attributes: a lookup finds any
-entry with at least the attributes asked for, so without `secret
-default` the default key would also find a repository's own. Entries
-belong to one box: a renamed box keeps them, a copy needs its own. Their
-label, `agent-containers <box> …`, is for people; nothing looks it up.
+agent-containers id <box ID> key <github|gitlab> host <host>` ([how to
+store it](usage.md#git-through-the-egress-proxy)); the host's SSH key
+`service agent-containers id <box ID> key ssh host <host>`, a deploy key
+`service agent-containers id <box ID> key deploy_key host <host> repo
+<path>`, the private key in OpenSSH's format
+([how](usage.md#git-over-ssh)). A lookup finds any entry with at least
+the attributes asked for; `box up` refuses a token or key that more than
+one entry matches, such as an entry of an earlier version with its own
+`secret <name>`, and names them. Entries belong to one box: a renamed box
+keeps them, a copy needs its own. Their label, `agent-containers <box>
+…`, is for people; nothing looks it up.
 
 ### `defaults.toml`
 
@@ -261,7 +264,7 @@ and boxes do not collide:
 
 | Of | Names |
 |---|---|
-| A box | Units and containers `-<box>-sandbox`, `-<box>-init-home`, `-<box>-init-workspace`, `-<box>-gateway`, `-<box>-egress-proxy`, `-<box>-ssh-proxy`, `-<box>-<sidecar>`; networks `-<box>-outbound`, `-<box>-egress`, `-<box>-services`, `-<box>-git-ssh`; image `-<box>-sandbox`; volumes `-<box ID>-home`, `-<box ID>-repos`, `-<box ID>-hostkeys`, `-<box ID>-ssh-proxy-hostkeys`; Podman secrets `-<box>-github`, `-<box>-gitlab` (a host's default token), `-<box>-<github\|gitlab>[-<host>][-<secret>]` (another host or token), `-<box>-ssh-<host>[-<secret>]` (an SSH key), labelled `agent-containers.box=<box>` |
+| A box | Units and containers `-<box>-sandbox`, `-<box>-init-home`, `-<box>-init-workspace`, `-<box>-gateway`, `-<box>-egress-proxy`, `-<box>-ssh-proxy`, `-<box>-<sidecar>`; networks `-<box>-outbound`, `-<box>-egress`, `-<box>-services`, `-<box>-git-ssh`; image `-<box>-sandbox`; volumes `-<box ID>-home`, `-<box ID>-repos`, `-<box ID>-hostkeys`, `-<box ID>-ssh-proxy-hostkeys`; Podman secrets `-<box>-github`, `-<box>-gitlab` (a host's token), `-<box>-gitlab-<host>` (a self-managed GitLab's), `-<box>-ssh-<host>[-<name>]` (an SSH key; `<name>`, the repository's directory, for a deploy key), labelled `agent-containers.box=<box>` |
 | The jump host | Unit and container `agent-containers-jump`, volume `agent-containers-jump-hostkeys`, image `agent-containers-jump` |
 | Shared | Network `agent-containers-ssh-access`; images `agent-containers-base:<tag>`, `agent-containers-gateway`, `agent-containers-ssh-proxy` |
 

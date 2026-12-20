@@ -7,7 +7,7 @@ ${HOST} {
 	# Git: each of the box's projects with its token (one handle per token,
 	# rendered from repos.toml).
 ${REPO_HANDLES}
-	# With api = true the host's default token for every API request,
+	# With api = true the host's token for every API request,
 	# limited only by its own permissions; otherwise none.
 	@api path /api/v4/* /api/graphql
 	handle @api {

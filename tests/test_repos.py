@@ -50,22 +50,37 @@ def test_bad_urls(url):
 def test_defaults(make_box):
     repos = load(make_box, '[[repos]]\nurl = "https://github.com/o/r.git"\n')
     [repo] = repos.repos
-    assert (repo.name, repo.secret, repo.scheme) == ("r", "", "https")
+    assert (repo.name, repo.deploy_key, repo.scheme) == ("r", False, "https")
     host = repos.hosts["github.com"]
-    assert (host.type, host.secret, host.api) == ("github", "", False)
+    assert (host.type, host.api) == ("github", False)
 
 
 def test_hosts_and_own_names(make_box):
     repos = load(
         make_box,
-        '[[repos]]\nurl = "https://git.example.org/g/sub/p.git"\nname = "pp"\n'
-        'secret = "group"\n[hosts."git.example.org"]\ntype = "gitlab"\n'
-        'secret = "project"\napi = true\n',
+        '[[repos]]\nurl = "git@git.example.org:g/sub/p.git"\nname = "pp"\n'
+        'deploy_key = true\n[hosts."git.example.org"]\ntype = "gitlab"\n'
+        "api = true\n",
     )
     [repo] = repos.repos
-    assert (repo.name, repo.secret, repo.path) == ("pp", "group", "g/sub/p")
+    assert (repo.name, repo.deploy_key, repo.path) == ("pp", True, "g/sub/p")
     host = repos.hosts["git.example.org"]
-    assert (host.type, host.secret, host.api) == ("gitlab", "project", True)
+    assert (host.type, host.api) == ("gitlab", True)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[[repos]]\nurl = "git@github.com:o/r.git"\nsecret = "own"\n',
+        (
+            '[[repos]]\nurl = "https://github.com/o/r.git"\n'
+            '[hosts."github.com"]\nsecret = "project"\n'
+        ),
+    ],
+)
+def test_secret_is_gone_and_says_what_replaced_it(make_box, text):
+    with pytest.raises(Fail, match="secret is gone.*deploy_key = true"):
+        load(make_box, text)
 
 
 def test_a_host_without_type_gets_no_token(make_box):
@@ -82,8 +97,8 @@ def test_a_host_without_type_gets_no_token(make_box):
         '[[repos]]\nurl = "https://github.com/o/r.git"\nbranch = "x"\n',
         '[[repos]]\nurl = "https://github.com/g/sub/r.git"\n',  # no subgroups
         '[[repos]]\nurl = "https://github.com/o/r.git"\nname = "../x"\n',
-        '[[repos]]\nurl = "https://github.com/o/r.git"\nsecret = "two words"\n',
-        '[[repos]]\nurl = "https://codeberg.org/o/r.git"\nsecret = "s"\n',  # no type
+        '[[repos]]\nurl = "https://github.com/o/r.git"\ndeploy_key = true\n',  # https
+        '[[repos]]\nurl = "git@github.com:o/r.git"\ndeploy_key = "yes"\n',
         (  # same directory
             '[[repos]]\nurl = "https://github.com/o/r.git"\n'
             '[[repos]]\nurl = "https://github.com/x/r.git"\n'
@@ -131,8 +146,8 @@ def test_a_former_box_is_read_without_changing_it(make_box):
         "https://github.com/o/r.git",
         "https://github.com/o/other.git",
     ]
-    host = repos.hosts["github.com"]
-    assert (host.secret, host.api) == ("proj", True)
+    # egress.toml's tokens named the entry; a lookup finds it without.
+    assert repos.hosts["github.com"].api
     assert (box / "egress.toml").is_file()
     assert not (box / "repos.toml").exists()
 
@@ -150,7 +165,7 @@ def test_box_up_writes_repos_toml_and_removes_the_former_files(make_box):
             {"url": "https://github.com/o/r.git"},
             {"url": "https://github.com/o/other.git"},
         ],
-        "hosts": {"github.com": {"secret": "proj", "api": True}},
+        "hosts": {"github.com": {"api": True}},
     }
     assert [r.url for r in Box(str(box)).repos.repos] == [r.url for r in b.repos.repos]
     assert not Box(str(box)).repos.legacy

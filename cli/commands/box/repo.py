@@ -54,9 +54,9 @@ def _secret(repos: _repos.Repos, repo: _repos.Repo) -> str:
     way = repos.way(repo)
     if way == "direct":
         return ""
-    kind = "SSH key" if way == "ssh" else "token"
-    name = repo.secret or repos.hosts[repo.host].secret
-    return f"{kind} for {repo.host}" + (f" (secret {name})" if name else "")
+    if repo.deploy_key:
+        return f"deploy key for {repo.path} on {repo.host}"
+    return ("SSH key" if way == "ssh" else "token") + f" for {repo.host}"
 
 
 def add(args) -> None:
@@ -65,8 +65,8 @@ def add(args) -> None:
     entry = {"url": args.url}
     if args.name:
         entry["name"] = args.name
-    if args.secret:
-        entry["secret"] = args.secret
+    if args.deploy_key:
+        entry["deploy_key"] = True
     repo = _repos.add(box.dir, entry)
     repos = _repos.Repos.load(box.dir, box.name)
     info(f"Added {repo.url} to {box.dir}/{_repos.FILE}: {REPOS}/{repo.name}")
@@ -93,7 +93,7 @@ def list_repos(args) -> None:
             state = "cloned"
         else:
             state = "not cloned yet"
-        extra = f"  secret {repo.secret}" if repo.secret else ""
+        extra = "  deploy key" if repo.deploy_key else ""
         way = box.repos.way(repo)
         info(f"  {repo.name:<{width}}{state:<16}{way:<8}{repo.url}{extra}")
     for name in extra_dirs:

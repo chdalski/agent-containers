@@ -49,10 +49,11 @@ flowchart LR
 Arrows point from the caller; orange arrows follow the tokens and SSH
 keys instead, from where they are kept to where they are used: at a
 proxy's start, Podman reads them through the secret's driver from the
-Secret Service and hands them to that proxy. The egress proxy adds a token
-to HTTPS requests to the hosters; the SSH proxy runs git's commands at the
-hosters with a key. Both pick by the repository's path and serve only the
-repositories of `repos.toml`.
+Secret Service and hands them to that proxy. The egress proxy adds the
+host's one token to HTTPS requests to the hosters, for git only on the
+paths of `repos.toml`; the SSH proxy runs git's commands at the hosters
+with a key, the host's or a repository's own deploy key, for the
+repositories of `repos.toml` only.
 The dotted arrows are the sandbox's other way out: through the box's
 gateway to the internet, never to private ranges (LAN, host, other
 container networks) except what the box's `gateway.toml` allows.

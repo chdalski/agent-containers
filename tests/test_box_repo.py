@@ -20,23 +20,23 @@ api = true
 
 
 def args(box, **values):
-    defaults = {"box_dir": str(box), "url": "", "name": "", "secret": ""}
+    defaults = {"box_dir": str(box), "url": "", "name": "", "deploy_key": False}
     return SimpleNamespace(**{**defaults, **values})
 
 
 def test_add_puts_the_entry_before_the_hosts_and_keeps_the_rest(make_box):
     box = make_box(repos=REPOS)
-    repo.add(args(box, url="https://github.com/owner/lib.git", secret="lib"))
+    repo.add(args(box, url="git@github.com:owner/lib.git", deploy_key=True))
     text = (box / "repos.toml").read_text()
     assert text.startswith("# The box's repositories.\n")
     assert "# Hosts below." in text
-    assert text.index('url = "https://github.com/owner/lib.git"') < text.index(
+    assert text.index('url = "git@github.com:owner/lib.git"') < text.index(
         '[hosts."github.com"]'
     )
     settings = tomllib.loads(text)
     assert settings["repos"][1] == {
-        "url": "https://github.com/owner/lib.git",
-        "secret": "lib",
+        "url": "git@github.com:owner/lib.git",
+        "deploy_key": True,
     }
     assert settings["hosts"]["github.com"] == {"api": True}
 
@@ -66,13 +66,22 @@ def test_add_refuses_and_changes_nothing(make_box, url, name):
     assert (box / "repos.toml").read_text() == REPOS
 
 
+def test_add_refuses_a_deploy_key_for_https(make_box):
+    box = make_box(repos=REPOS)
+    with pytest.raises(Fail, match="deploy_key needs an SSH URL"):
+        repo.add(args(box, url="https://github.com/owner/x.git", deploy_key=True))
+    assert (box / "repos.toml").read_text() == REPOS
+
+
 def test_add_names_the_entry_its_way_needs(make_box, capsys):
     box = make_box(repos=REPOS)
-    repo.add(args(box, url="git@gitlab.com:group/sub/project.git", secret="p"))
+    repo.add(args(box, url="git@gitlab.com:group/sub/project.git", deploy_key=True))
     out = capsys.readouterr().out
     assert "/workspace/repos/project" in out
     assert "SSH proxy" in out
-    assert "SSH key for gitlab.com (secret p)" in out
+    assert "deploy key for group/sub/project on gitlab.com" in out
+    repo.add(args(box, url="git@gitlab.com:group/other.git"))
+    assert "SSH key for gitlab.com" in capsys.readouterr().out
     repo.add(args(box, url="https://codeberg.org/someone/tool.git"))
     out = capsys.readouterr().out
     assert "direct, no token" in out and "needs" not in out

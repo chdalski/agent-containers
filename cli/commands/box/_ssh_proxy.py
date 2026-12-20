@@ -1,10 +1,11 @@
 """The box's SSH proxy: git over SSH without a key in the sandbox.
 
 A box gets one when its repos.toml (_repos.py) has an SSH repository
-(git@host:path, ssh://git@host/path). Each host has a default key, and a
-repository may name its own (`secret`), as with tokens. A key lives in the
-host's Secret Service under the attributes `service agent-containers id
-<box ID> secret <secret> key ssh host <host>`, <secret> as for tokens
+(git@host:path, ssh://git@host/path). Each host has a key, and a
+repository with deploy_key its own: a deploy key holds for one repository
+at the hoster. A key lives in the host's Secret Service under the
+attributes `service agent-containers id <box ID> key ssh host <host>`, a
+deploy key under `… key deploy_key host <host> repo <path>`
 (_egress.secret_attributes). The sandbox's ssh_config sends the git hosts
 to the proxy, one port per host; the proxy allows git's commands for the
 repositories of repos.toml only and runs them at the host with the
@@ -21,7 +22,7 @@ from pathlib import Path
 
 from ... import quadlet
 from ...common import REPO_DIR, Fail, host_env, info, run
-from ._egress import check_secret, create_secret, secret_attributes
+from ._egress import DEPLOY_KEY, check_secret, create_secret, secret_attributes
 from ._repos import Repos
 
 PLATFORM = REPO_DIR / "platform" / "sidecars" / "ssh-proxy"
@@ -43,21 +44,33 @@ GITHUB_META = "https://api.github.com/meta"
 
 class Key:
     """One key the proxy holds: a Secret Service entry, its Podman secret
-    and the variable it becomes in the proxy (KEY_<n>)."""
+    and the variable it becomes in the proxy (KEY_<n>). deploy: the
+    repository a deploy key is for (its name in the box and its path), or
+    None for the host's key."""
 
     def __init__(
-        self, box_name: str, box_id: str | None, host, secret: str, paths: list,
-        index: int,
+        self, box_name: str, box_id: str | None, host: str, paths: list,
+        index: int, deploy=None,
     ):  # fmt: skip
-        self.host = host.name
-        self.secret = secret
+        self.host = host
         self.paths = paths
         self.index = index
-        self.attributes = secret_attributes(box_id, secret, "ssh", host.name)
-        parts = [f"{quadlet.PREFIX}{box_name}", "ssh", host.name]
-        if secret != host.secret:
-            parts.append(secret)
+        self.deploy = deploy
+        parts = [f"{quadlet.PREFIX}{box_name}", "ssh", host]
+        if deploy:
+            self.attributes = secret_attributes(box_id, DEPLOY_KEY, host, deploy.path)
+            # The repository's name: unique in the box, and fit for a
+            # Podman secret's name, which its path (a /) is not.
+            parts.append(deploy.name)
+        else:
+            self.attributes = secret_attributes(box_id, "ssh", host)
         self.podman = "-".join(parts)
+
+    @property
+    def what(self) -> str:
+        if self.deploy:
+            return f"deploy key for {self.deploy.path} on {self.host}"
+        return f"SSH key for {self.host}"
 
     @property
     def env(self) -> str:
@@ -75,13 +88,16 @@ class SshProxy:
         ssh = [r for r in repos.repos if r.scheme == "ssh"]
         self.hosts = list(dict.fromkeys(r.host for r in ssh))
         self.ports = {h: FIRST_PORT + i for i, h in enumerate(self.hosts)}
-        groups = {}
+        # The host's key for its repositories without one of their own,
+        # then a deploy key per repository that has one.
+        groups, deploys = {}, {}
         for r in ssh:
-            secret = r.secret or repos.hosts[r.host].secret
-            groups.setdefault((r.host, secret), []).append(r.path)
+            own = r.path if r.deploy_key else ""
+            deploys[(r.host, own)] = r if own else None
+            groups.setdefault((r.host, own), []).append(r.path)
         self.keys = [
-            Key(box_name, box_id, repos.hosts[host], secret, paths, i)
-            for i, ((host, secret), paths) in enumerate(groups.items())
+            Key(box_name, box_id, host, paths, i, deploys[(host, own)])
+            for i, ((host, own), paths) in enumerate(groups.items())
         ]
 
     @classmethod
@@ -165,7 +181,7 @@ class SshProxy:
             check_secret(
                 self.box_name,
                 k.attributes,
-                "SSH key" + (f" '{k.secret}'" if k.secret else "") + f" for {k.host}",
+                k.what,
                 ", ".join(k.paths),
                 "< PRIVATE_KEY_FILE",
             )

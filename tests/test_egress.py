@@ -1,5 +1,7 @@
 """The egress proxy: what repos.toml gives it, and what box up renders."""
 
+from types import SimpleNamespace
+
 import pytest
 from conftest import ID
 
@@ -52,8 +54,7 @@ def test_github_alone(make_box):
     [token] = github.tokens
     # Found by the box ID, not the name: a renamed box keeps its tokens.
     assert token.attributes == [
-        "service", "agent-containers", "id", ID, "secret", "default",
-        "key", "github", "host", "github.com",
+        "service", "agent-containers", "id", ID, "key", "github", "host", "github.com",
     ]  # fmt: skip
     assert (token.podman, token.env, token.auth) == (
         "agent-containers-demo-github",
@@ -62,45 +63,18 @@ def test_github_alone(make_box):
     )
 
 
-def test_a_repository_with_its_own_token(make_box):
-    text = GITHUB + (
-        '[[repos]]\nurl = "https://github.com/org/tool.git"\nsecret = "org"\n'
-    )
+def test_one_token_for_all_repositories_of_a_host(make_box):
+    text = GITHUB + '[[repos]]\nurl = "https://github.com/org/tool.git"\n'
     [github] = load(make_box, text).hosters
-    own, default = github.tokens
-    assert (own.secret, own.paths, own.podman) == (
-        "org",
-        ["org/tool"],
-        "agent-containers-demo-github-org",
-    )
-    assert own.attributes == [
-        "service", "agent-containers", "id", ID, "secret", "org",
-        "key", "github", "host", "github.com",
-    ]  # fmt: skip
-    assert (default.secret, default.paths) == ("", ["owner/repo"])
-
-
-def test_api_alone_needs_the_default_token(make_box):
-    text = (
-        '[[repos]]\nurl = "https://github.com/org/tool.git"\nsecret = "org"\n'
-        '[hosts."github.com"]\napi = true\n'
-    )
-    [github] = load(make_box, text).hosters
-    assert [(t.secret, t.paths) for t in github.tokens] == [
-        ("org", ["org/tool"]),
-        ("", []),
-    ]
-    [github] = load(make_box, '[hosts."github.com"]\napi = true\n', "api").hosters
-    assert [t.secret for t in github.tokens] == [""]
-
-
-def test_the_host_default_can_be_named_within_the_box(make_box):
-    text = GITHUB + '[hosts."github.com"]\nsecret = "project"\n'
-    [github] = load(make_box, text, "project-laptop").hosters
     [token] = github.tokens
-    # Still the box's own entry: the box ID first, the secret apart.
-    assert token.attributes[2:6] == ["id", ID, "secret", "project"]
-    assert token.podman == "agent-containers-project-laptop-github"
+    assert token.paths == ["owner/repo", "org/tool"]
+    assert token.podman == "agent-containers-demo-github"
+
+
+def test_api_alone_needs_the_token(make_box):
+    [github] = load(make_box, '[hosts."github.com"]\napi = true\n', "api").hosters
+    [token] = github.tokens
+    assert token.paths == []
 
 
 def test_a_self_managed_gitlab_names_its_host(make_box):
@@ -132,15 +106,12 @@ def test_git_paths_get_the_token_and_nothing_is_left_unfilled(make_box):
     assert 'request_header Authorization "Basic {env.AUTH_1}"' in caddyfile
 
 
-def test_each_token_gets_its_own_paths(make_box):
-    text = GITHUB + (
-        '[[repos]]\nurl = "https://github.com/org/tool.git"\nsecret = "org"\n'
-    )
+def test_all_repositories_of_a_host_share_its_token(make_box):
+    text = GITHUB + '[[repos]]\nurl = "https://github.com/org/tool.git"\n'
     caddyfile = load(make_box, text).caddyfile()
-    own = caddyfile.index("@repo_0 path /org/tool.git")
-    default = caddyfile.index("@repo_1 path /owner/repo.git")
-    assert own < default
-    assert "/owner/repo" not in caddyfile[own:default]
+    assert "@repo_0 path /owner/repo.git " in caddyfile
+    assert "/org/tool.git /org/tool.git/*" in caddyfile
+    assert "@repo_1" not in caddyfile
 
 
 def test_without_api_no_token_reaches_the_api(make_box):
@@ -301,3 +272,70 @@ def test_box_up_removes_the_secrets_no_repository_needs(make_box, monkeypatch):
         "agent-containers-demo-gitlab",
         "agent-containers-demo-github-org",
     ]
+
+
+# The Secret Service entries: exactly one per token or key
+
+SEARCH = """[/org/freedesktop/secrets/collection/login/1]
+label = agent-containers demo ssh github.com
+secret = VALUE-NEVER-SHOWN
+attribute.Uuid = 8a9fd0e2
+attribute.service = agent-containers
+attribute.id = {id}
+attribute.key = ssh
+attribute.host = github.com
+[/org/freedesktop/secrets/collection/login/2]
+label = agent-containers demo own ssh github.com
+secret = OTHER-VALUE
+attribute.service = agent-containers
+attribute.id = {id}
+attribute.secret = own
+attribute.key = ssh
+attribute.host = github.com
+"""
+
+
+def secret_tool(monkeypatch, search):
+    """secret-tool: lookup finds a value, search prints these entries."""
+
+    def fake(cmd, **kwargs):
+        shown = "VALUE\n" if cmd[1] == "lookup" else search
+        return SimpleNamespace(stdout=shown, returncode=0)
+
+    monkeypatch.setattr(_egress.subprocess, "run", fake)
+
+
+def test_the_entries_of_a_search_are_read_without_their_values(monkeypatch):
+    secret_tool(monkeypatch, SEARCH.format(id=ID))
+    entries = _egress.matching_entries(["key", "ssh"])
+    assert entries[1] == (
+        "agent-containers demo own ssh github.com",
+        {
+            "service": "agent-containers", "id": ID, "secret": "own",
+            "key": "ssh", "host": "github.com",
+        },
+    )  # fmt: skip
+    # KeePassXC's own fields are no attributes of ours.
+    assert "Uuid" not in entries[0][1]
+    assert "VALUE" not in repr(entries)
+
+
+def test_one_matching_entry_passes(monkeypatch):
+    one = SEARCH.format(id=ID).split("[/org/freedesktop/secrets/collection/login/2]")[0]
+    secret_tool(monkeypatch, one)
+    attributes = _egress.secret_attributes(ID, "ssh", "github.com")
+    _egress.check_secret("demo", attributes, "SSH key", "o/r")
+
+
+def test_a_former_entry_that_matches_too_is_refused(monkeypatch):
+    # An entry of an earlier version with its own secret has the host key's
+    # attributes and more: a lookup could take either.
+    secret_tool(monkeypatch, SEARCH.format(id=ID))
+    attributes = _egress.secret_attributes(ID, "ssh", "github.com")
+    with pytest.raises(Fail, match="2 Secret Service entries match") as e:
+        _egress.check_secret("demo", attributes, "SSH key", "o/r")
+    message = str(e.value)
+    assert "agent-containers demo own ssh github.com (secret own)" in message
+    # The command deletes that entry alone: every attribute, its own too.
+    assert "secret-tool clear " + " ".join(attributes) + " secret own" in message
+    assert "VALUE" not in message

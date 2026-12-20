@@ -145,6 +145,13 @@ message. Chat replies may use the user's language.
   jump host) or unit templates, not in code. Real work stays with Podman,
   systemd and ssh; the CLI renders the units, orders the steps and checks
   the results.
+- The CLI sets up and manages boxes; it does not test them from
+  outside. No command reaches a git host, an API or a service to check
+  a box or a token (no request with a token, no `git ls-remote`).
+  `doctor` checks the host's prerequisites and the boxes' configuration,
+  locally; whether git works shows in the box. What setting up needs
+  from public sources it may fetch, without a token: a gVisor release,
+  the git hosts' published SSH host keys.
 - Every unit, container, image, volume and network is named
   `agent-containers-…`, so nothing hides a system unit or collides.
 - Nothing box-specific in the platform: box values reach the unit

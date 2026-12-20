@@ -10,29 +10,34 @@
 # origin follows the URL here: at each start it is set back if it differs
 # (a fork needs another remote). The URL's scheme picks the way:
 #   https://host/owner/repo.git  through the egress proxy, which adds the
-#                                token on GitHub and GitLab; the token
-#                                never enters the sandbox
-#   git@host:owner/repo.git      through the SSH proxy, which holds a key
-#                                per repository (any host); the key never
-#                                enters the sandbox
+#                                host's token on GitHub and GitLab; the
+#                                token never enters the sandbox
+#   git@host:owner/repo.git      through the SSH proxy, which holds the
+#                                host's key, or the repository's own deploy
+#                                key (any host); no key enters the sandbox
 #
 # [[repos]]
-# url = "https://github.com/owner/repo.git"
+# url = "git@github.com:owner/repo.git"
 # name = "repo"          # optional: the directory (default: from the URL)
-# secret = "owner"       # optional: its own token or key instead of the host's
+# deploy_key = true      # optional, SSH only: a key for this repository
+#                        # alone (default: the host's key)
 #
 # Hosts need a table only where the defaults do not fit:
 #
 # [hosts."github.com"]
-# secret = "project"     # the host's default token and key (default: the box's)
-# api = true             # gh, the API and MCP get the default token
+# api = true             # gh, the API and MCP get the host's token
 #                        # (default: false, git only)
 # [hosts."git.example.org"]
 # type = "gitlab"        # a self-managed GitLab; github.com and gitlab.com
 #                        # are known, other hosts get no token without it
 #
+# A host has one token per box: git on its https repositories, and with
+# api the API and MCP, act with the token's permissions. A repository with
+# a deploy key acts with the key's for git over SSH, and with the token's
+# for the API: a read-only deploy key protects git only.
+#
 # A token is the Secret Service entry `service agent-containers id <box ID>
-# secret <secret> key <github|gitlab> host <host>`, an SSH key the entry
-# `service agent-containers id <box ID> secret <secret> key ssh host
-# <host>`; <secret> is `default` unless a `secret` here names it. The box
-# ID is in .box-id; box up names the command that stores a missing one.
+# key <github|gitlab> host <host>`, the host's SSH key `… key ssh host
+# <host>`, a deploy key `… key deploy_key host <host> repo <owner/repo>`.
+# The box ID is in .box-id; box up names the command that stores a missing
+# one.

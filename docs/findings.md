@@ -620,14 +620,31 @@ with TLS under GitHub's own names.
   connection to GitLab failed (`502`, "network is unreachable"; for git
   "expected flush after ref listing"). → the proxy resolves IPv4 only
   (`versions ipv4`).
-- **Open: several repositories in one box,** e.g. a successor project that
-  may only read the old one. A fine-grained token has the same permissions
-  for all its repositories. Git can be told apart by path (allow only
-  `git-upload-pack` for the read-only one, or a second token chosen by
-  path), REST by `/repos/<owner>/<repo>/…`; GraphQL and the MCP name no
-  repository in the path, and GitHub's mutations address repositories by
-  node ID, so a proxy would have to look every ID up. Not built: one token
-  per box for now.
+- **One token, every way** (a box with `api = true` and a fine-grained
+  token for one private repository A; B private and outside the token;
+  curl and gh 2.46 in the sandbox): REST (`/repos/…`) and GraphQL
+  (`repository(…)`) read A and answer B with `404` and `NOT_FOUND`; REST
+  writes on A (a label: `201`, deleted: `204`), on B `404`; `gh repo view`
+  and `gh label create` on A work, on B "Could not resolve to a
+  Repository"; `gh issue list` on A fails with "Resource not accessible by
+  personal access token": the token lacked Issues. The token's
+  permissions are the limit on every way; a proxy rule per path cannot
+  hold for GraphQL and MCP, which name no repository in the path. → one
+  token per host and box; a repository's own key only for SSH
+  (`deploy_key`).
+- **GitHub's MCP server picks its tools by path and header,** and the
+  proxy passes both (`tools/list`): `/mcp/` 47 tools (19 that write),
+  `/mcp/readonly` or `X-MCP-Readonly: true` 28 (0), `/mcp/x/all` or
+  `X-MCP-Toolsets: all` 156 (80), `/mcp/x/all/readonly` 89 (0); another
+  path gets the proxy's `403`. `label_write` creates a label on A and
+  fails on B ("Failed to find repository"). A read-only tool set is no
+  limit: REST wrote with the same token.
+- **Hosts outside the proxy:** `uploads.github.com` (release assets) and
+  `codeload.github.com` answer with GitHub's own certificates: they are
+  no aliases of the proxy, so a request reaches GitHub with the
+  sandbox's placeholder instead of the token. A private file over
+  `raw.githubusercontent.com` gets `404`; the same file over the API's
+  contents endpoint `200`.
 - **No token in the sandbox:** not in `env`, `/proc/*/environ`, the home
   volume or the workspace (searched from the host for the token and its
   base64 form); not in the proxy's log or `podman inspect`.
@@ -901,7 +918,7 @@ The keys are files in the sidecar; the sandbox has no agent.
 
 The design above as the platform's SSH proxy (`platform/sidecars/ssh-proxy/`),
 tested with a box on GitHub: two SSH repositories, the first with the
-host's default key, the second with its own (`secret`), each a deploy key
+host's key, the second with its own (then `secret`, now `deploy_key`), each a deploy key
 with write access stored in KeePassXC; an https repository on another
 host next to them; later two gitlab.com projects as a second git host.
 

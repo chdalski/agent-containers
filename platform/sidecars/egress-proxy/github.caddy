@@ -11,10 +11,9 @@ ${REPO_HANDLES}
 	}
 }
 
-# gh, the API and GitHub's MCP server. With api = true the host's default
-# token goes to
-# every request here, limited only by its own permissions: GraphQL names no
-# repository in its path. Otherwise none, and only public data answers
+# gh, the API and GitHub's MCP server. With api = true the host's token
+# goes to every request here, limited only by its own permissions: GraphQL
+# and the MCP server name no repository in their path. Otherwise none, and only public data answers
 # (release lookups, public repositories).
 api.github.com {
 	import proxy_ca

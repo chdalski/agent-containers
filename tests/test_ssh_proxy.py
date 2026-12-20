@@ -14,7 +14,7 @@ from cli.common import Fail
 
 REPOS = (
     '[[repos]]\nurl = "git@github.com:o/r.git"\n'
-    '[[repos]]\nurl = "ssh://git@github.com/o/own.git"\nsecret = "own"\n'
+    '[[repos]]\nurl = "ssh://git@github.com/o/own.git"\ndeploy_key = true\n'
     '[[repos]]\nurl = "git@gitlab.com:g/sub/p.git"\n'
     '[[repos]]\nurl = "https://github.com/o/web.git"\n'
 )
@@ -36,27 +36,39 @@ def test_no_ssh_repository_no_proxy(make_box):
     assert "ssh-proxy" not in units[SANDBOX].split("[Container]")[1]
 
 
-def test_a_key_per_host_and_secret(make_box):
+def test_a_key_per_host_and_a_deploy_key_per_repository(make_box):
     keys = proxy(make_box).keys
-    assert [(k.host, k.secret, k.paths, k.env) for k in keys] == [
-        ("github.com", "", ["o/r"], "KEY_0"),
-        ("github.com", "own", ["o/own"], "KEY_1"),
-        ("gitlab.com", "", ["g/sub/p"], "KEY_2"),
+    assert [(k.host, k.paths, k.env, k.what) for k in keys] == [
+        ("github.com", ["o/r"], "KEY_0", "SSH key for github.com"),
+        ("github.com", ["o/own"], "KEY_1", "deploy key for o/own on github.com"),
+        ("gitlab.com", ["g/sub/p"], "KEY_2", "SSH key for gitlab.com"),
     ]
-    # Every attribute, also for the default: a lookup takes any entry with
-    # at least these, and must not find the key "own".
+    # The kinds differ (ssh, deploy_key): the host's lookup does not find a
+    # deploy key, though a lookup takes any entry with at least its
+    # attributes.
     assert keys[0].attributes == [
-        "service", "agent-containers", "id", ID, "secret", "default",
-        "key", "ssh", "host", "github.com",
+        "service", "agent-containers", "id", ID, "key", "ssh", "host", "github.com",
     ]  # fmt: skip
     assert keys[1].attributes == [
-        "service", "agent-containers", "id", ID, "secret", "own",
-        "key", "ssh", "host", "github.com",
+        "service", "agent-containers", "id", ID,
+        "key", "deploy_key", "host", "github.com", "repo", "o/own",
     ]  # fmt: skip
     assert [k.podman for k in keys] == [
         "agent-containers-demo-ssh-github.com",
         "agent-containers-demo-ssh-github.com-own",
         "agent-containers-demo-ssh-gitlab.com",
+    ]
+
+
+def test_deploy_keys_of_one_host_stay_apart(make_box):
+    keys = proxy(
+        make_box,
+        '[[repos]]\nurl = "git@github.com:o/a.git"\ndeploy_key = true\n'
+        '[[repos]]\nurl = "git@github.com:o/b.git"\ndeploy_key = true\n',
+    ).keys
+    assert [(k.paths, k.attributes[-1]) for k in keys] == [
+        (["o/a"], "o/a"),
+        (["o/b"], "o/b"),
     ]
 
 
