@@ -1055,3 +1055,46 @@ host next to them; later two gitlab.com projects as a second git host.
   ([egress proxy](#secrets-through-an-egress-proxy)), and the unit has
   `TimeoutStartSec=infinity` too.
 
+
+### A self-managed GitLab on another SSH port
+
+A GitLab CE 19.7 on the host (`testenv/gitlab/`, rootless, SSH published
+on port 2224, as rootless Podman cannot publish 22), in a throwaway box
+with three projects in two subgroups: two with a deploy key with write
+access, one with the host's key (an SSH key of the GitLab user). URLs
+`ssh://git@gitlab.169-254-1-2.sslip.io:2224/group/sub/project.git`.
+
+| case | result |
+|---|---|
+| reaching the host from a box's `egress` network | a port published on the host's own address (the one pasta copies into the containers) is reached as `169.254.1.2` (`host.containers.internal`), not under that address itself; one published on `127.0.0.1` is not reached; another address of the host (a VPN interface) is reached directly |
+| a container on another Podman network, by its address | not reached: netavark drops traffic between bridge networks (`NETAVARK-ISOLATION`) |
+| the name `gitlab.169-254-1-2.sslip.io` | resolves to `169.254.1.2` from Podman's resolver, `9.9.9.9` and `1.1.1.1` |
+| `box up` | the proxy listens on 2224 for the GitLab, 2200 stays free for others; init-workspace cloned all three |
+| push of all three in the sandbox | works, each with its key |
+| a project not in `repos.toml` | refused: "is not in the box's repos.toml" |
+| the same URL without the port | reaches the proxy through ssh_config's `Port` and works: git passes `-p` only for a port in the URL |
+
+- **git's `-p` beats ssh_config:** for `ssh://git@host:2224/…` git runs
+  `ssh -p 2224`, and a port on the command line overrides `Port` in
+  ssh_config. So the proxy listens on the port the URL names, for that
+  host. Two hosts with the same port cannot be told apart there;
+  `repos.toml` refuses them.
+
+### Names of a git host in the LAN
+
+Which names the box's proxies resolve, asked from the egress proxy's
+container. Podman's resolver (aardvark) and pasta's DNS forwarder
+(`169.254.1.1`) both ask the host's DNS server, systemd-resolved's stub.
+
+| name | on the host (`getent hosts`) | in the container |
+|---|---|---|
+| `github.com` from aardvark | — | the egress proxy itself (its alias) |
+| `github.com` from `169.254.1.1` | — | GitHub's address: the forwarder knows no aliases |
+| a name of a private DNS server (NetBird's, like a company's or a VPN's) from `169.254.1.1` | resolves | resolves, the same address |
+| `<name>.local` (mDNS) | resolves | REFUSED, from aardvark and from `169.254.1.1` |
+
+- **mDNS stays on the host:** the host resolves `.local` names through
+  NSS (`mdns4_minimal` in `/etc/nsswitch.conf`, avahi), not through DNS;
+  systemd-resolved, the server the containers reach, has mDNS off
+  (`-mDNS`). The proxies (musl, Caddy) ask DNS only. Not tested: whether
+  resolved with `MulticastDNS=resolve` next to avahi would answer them.

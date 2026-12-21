@@ -5,6 +5,10 @@ from ..box import _box, _gateway, _identity, _ssh_proxy
 from ..jump import _jump as jump_host
 from ._report import NOTE, OK, WARN, Report, names
 
+# The test GitLab's volumes (testenv/gitlab/): no box's, and kept on
+# purpose between tests.
+TESTENV = f"{quadlet.PREFIX}testenv-"
+
 
 def check_leftovers(report: Report, boxes: list, others: list) -> None:
     """Volumes and images with the prefix that no known box uses. Boxes
@@ -32,6 +36,7 @@ def check_leftovers(report: Report, boxes: list, others: list) -> None:
         for v in names(["podman", "volume", "ls", "--format", "{{.Name}}"])
         if v.startswith(quadlet.PREFIX)
         and v not in known_volumes
+        and not v.startswith(TESTENV)
         and not (prefixes and v.startswith(prefixes))
     ]
     images = [

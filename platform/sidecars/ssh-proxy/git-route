@@ -6,7 +6,7 @@
 # box's repos.toml on the host the port stands for, and runs the command at
 # that host with the repository's key. The sandbox never sees a key.
 #
-#   /etc/ssh-proxy/hosts        <port> <host>
+#   /etc/ssh-proxy/hosts        <port> <host> <host's SSH port>
 #   /etc/ssh-proxy/repos        <host> <path without .git> <key number>
 #   /etc/ssh-proxy/known_hosts  the git hosts' keys, confirmed at box up
 set -u
@@ -36,8 +36,12 @@ esac
 # shellcheck disable=SC2086 # four words wanted
 set -- ${SSH_CONNECTION:-}
 port="${4:-}"
-host="$(awk -v p="$port" '$1 == p { print $2; exit }' "$ROUTES/hosts")"
+# shellcheck disable=SC2046 # two words wanted
+set -- $(awk -v p="$port" '$1 == p { print $2, $3; exit }' "$ROUTES/hosts")
+host="${1:-}"
+hostport="${2:-22}"
 [ -n "$host" ] || refuse "no git host on port $port"
+case "$hostport" in *[!0-9]*) refuse "bad port of $host: $hostport" ;; esac
 key="$(awk -v h="$host" -v p="$path" '$1 == h && $2 == p { print $3; exit }' "$ROUTES/repos")"
 [ -n "$key" ] || refuse "$host:$path is not in the box's repos.toml"
 
@@ -45,7 +49,7 @@ key="$(awk -v h="$host" -v p="$path" '$1 == h && $2 == p { print $3; exit }' "$R
 protocol="${GIT_PROTOCOL:-}"
 case "$protocol" in *[!A-Za-z0-9=:._-]*) protocol="" ;; esac
 
-exec ssh -i "/keys/$key" -o IdentitiesOnly=yes -o IdentityAgent=none \
+exec ssh -p "$hostport" -i "/keys/$key" -o IdentitiesOnly=yes -o IdentityAgent=none \
   -o BatchMode=yes -o StrictHostKeyChecking=yes \
   -o UserKnownHostsFile="$ROUTES/known_hosts" -o GlobalKnownHostsFile=/dev/null \
   ${protocol:+-o "SetEnv=GIT_PROTOCOL=$protocol"} \

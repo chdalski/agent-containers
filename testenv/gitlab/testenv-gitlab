@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+"""A self-managed GitLab CE for tests, as a Quadlet unit (README.md).
+
+  testenv-gitlab up              start it (first start: some minutes)
+  testenv-gitlab seed            groups, subgroups, projects
+  testenv-gitlab box BOX_DIR     keys and a token for a box, its repos.toml
+  testenv-gitlab down            stop it
+  testenv-gitlab remove --yes    stop it and delete its unit and data
+
+Standard library only, like the CLI. It reaches GitLab on the host's
+address; the boxes reach it under HOST, which public DNS (sslip.io)
+resolves to 169.254.1.2, the host as the containers see it.
+"""
+
+import argparse
+import json
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(REPO))
+
+from cli.commands.box._box import Box
+from cli.commands.box._egress import DEPLOY_KEY, secret_attributes
+
+IMAGE = "docker.io/gitlab/gitlab-ce:19.7.0-ce.0"
+HOST = "gitlab.169-254-1-2.sslip.io"
+HTTP_PORT = 8929
+SSH_PORT = 2224
+UNIT = "agent-containers-testenv-gitlab"
+UNIT_DIR = (
+    Path.home() / ".config" / "containers" / "systemd" / "agent-containers-testenv"
+)
+VOLUMES = [f"{UNIT}-{v}" for v in ("config", "logs", "data")]
+# Gitignored: the root user's API token, for this script only.
+ROOT_TOKEN = HERE / "run" / "root-token"
+# The projects, and the key each gets in a box: its own deploy key, or
+# the host's key (an SSH key of the root user).
+PROJECTS = {
+    "agent-containers/ac-sub1/sub1-project1": "deploy_key",
+    "agent-containers/ac-sub1/sub1-project2": "ssh",
+    "agent-containers/ac-sub2/sub2-project1": "deploy_key",
+}
+TOP_GROUP = "agent-containers"
+
+
+def fail(message: str) -> None:
+    print(f"ERROR: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def run(cmd: list, **kw) -> str:
+    done = subprocess.run(cmd, text=True, capture_output=True, check=False, **kw)
+    if done.returncode != 0:
+        fail(f"{' '.join(cmd)}: {done.stderr.strip()}")
+    return done.stdout
+
+
+def address() -> str:
+    """The host's address that the containers reach as 169.254.1.2:
+    pasta's, that of the default route."""
+    words = run(["ip", "-4", "route", "get", "1.1.1.1"]).split()
+    return words[words.index("src") + 1]
+
+
+def base() -> str:
+    return f"http://{address()}:{HTTP_PORT}"
+
+
+# Up and down
+
+
+def up(_args) -> None:
+    if subprocess.run(["podman", "image", "exists", IMAGE], check=False).returncode:
+        print(f"Pulling {IMAGE} …")
+        run(["podman", "pull", "-q", IMAGE])
+    values = {
+        "IMAGE": IMAGE, "HOST": HOST, "ADDRESS": address(),
+        "HTTP_PORT": str(HTTP_PORT), "SSH_PORT": str(SSH_PORT),
+    }  # fmt: skip
+    text = (HERE / "gitlab.container").read_text()
+    for key, value in values.items():
+        text = text.replace("${" + key + "}", value)
+    UNIT_DIR.mkdir(parents=True, exist_ok=True)
+    (UNIT_DIR / f"{UNIT}.container").write_text(text)
+    run(["systemctl", "--user", "daemon-reload"])
+    # restart: takes a changed address or image.
+    run(["systemctl", "--user", "restart", f"{UNIT}.service"])
+    print(f"Waiting for GitLab at {base()} (the first start takes some minutes) …")
+    deadline = time.monotonic() + 900
+    while time.monotonic() < deadline:
+        try:
+            # Not /-/readiness: GitLab answers it only from its
+            # monitoring_whitelist (localhost), others get 404.
+            with urllib.request.urlopen(f"{base()}/users/sign_in", timeout=10) as r:
+                if r.status == 200:
+                    print(
+                        f"OK: GitLab is up: {base()} (boxes: {HOST}, SSH port {SSH_PORT})"
+                    )
+                    return
+        except (OSError, urllib.error.URLError):
+            pass
+        time.sleep(10)
+    fail(f"GitLab did not get ready; journalctl --user -u {UNIT}")
+
+
+def down(_args) -> None:
+    run(["systemctl", "--user", "stop", f"{UNIT}.service"])
+    print("OK: GitLab is stopped; its data stays")
+
+
+def remove(args) -> None:
+    if not args.yes:
+        fail("this deletes GitLab's data; repeat with --yes")
+    subprocess.run(["systemctl", "--user", "stop", f"{UNIT}.service"], check=False)
+    (UNIT_DIR / f"{UNIT}.container").unlink(missing_ok=True)
+    if UNIT_DIR.is_dir() and not any(UNIT_DIR.iterdir()):
+        UNIT_DIR.rmdir()
+    run(["systemctl", "--user", "daemon-reload"])
+    for volume in VOLUMES:
+        subprocess.run(["podman", "volume", "rm", "-f", volume], check=False,
+                       capture_output=True)  # fmt: skip
+    ROOT_TOKEN.unlink(missing_ok=True)
+    print("OK: GitLab is removed with its data. Keys and tokens stored for boxes "
+          "stay in the Secret Service.")  # fmt: skip
+
+
+# The API
+
+
+def api(method: str, path: str, data=None, token=None):
+    request = urllib.request.Request(
+        f"{base()}/api/v4/{path}",
+        method=method,
+        data=json.dumps(data).encode() if data is not None else None,
+        headers={
+            "PRIVATE-TOKEN": token or ROOT_TOKEN.read_text().strip(),
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as r:
+            body = r.read()
+            return json.loads(body) if body else None
+    except urllib.error.HTTPError as e:
+        if e.code == 404 and method == "GET":
+            return None
+        fail(f"{method} {path}: {e.code} {e.read().decode(errors='replace')}")
+
+
+def quoted(path: str) -> str:
+    return urllib.parse.quote(path, safe="")
+
+
+def root_token() -> None:
+    """The root user's API token, made with gitlab-rails once and kept in
+    ROOT_TOKEN; made again if GitLab no longer takes it."""
+    if ROOT_TOKEN.is_file():
+        try:
+            api("GET", "user")
+            return
+        except SystemExit:
+            pass
+    print("Making the root user's API token (gitlab-rails, about a minute) …")
+    token = "glpat-" + secrets.token_urlsafe(20)
+    ruby = (
+        "u = User.find_by_username('root'); "
+        "u.personal_access_tokens.where(name: 'testenv', revoked: false).each(&:revoke!); "
+        "t = u.personal_access_tokens.build(name: 'testenv', scopes: ['api'], "
+        "expires_at: 364.days.from_now.to_date); "
+        f"t.set_token('{token}'); t.save!"
+    )
+    run(["podman", "exec", UNIT, "gitlab-rails", "runner", ruby])
+    ROOT_TOKEN.parent.mkdir(exist_ok=True)
+    ROOT_TOKEN.touch(mode=0o600)
+    ROOT_TOKEN.write_text(token + "\n")
+
+
+# Seed
+
+
+def group(path: str) -> dict:
+    found = api("GET", f"groups/{quoted(path)}")
+    if found:
+        return found
+    parent, _, name = path.rpartition("/")
+    data = {"name": name, "path": name, "visibility": "private"}
+    if parent:
+        data["parent_id"] = group(parent)["id"]
+    print(f"Group {path}")
+    return api("POST", "groups", data)
+
+
+def project(path: str) -> dict:
+    found = api("GET", f"projects/{quoted(path)}")
+    if found:
+        return found
+    namespace, _, name = path.rpartition("/")
+    print(f"Project {path}")
+    return api("POST", "projects", {
+        "name": name, "path": name, "namespace_id": group(namespace)["id"],
+        "visibility": "private", "initialize_with_readme": True,
+    })  # fmt: skip
+
+
+def seed(_args) -> None:
+    root_token()
+    for path in PROJECTS:
+        project(path)
+    print(f"OK: {len(PROJECTS)} projects under {TOP_GROUP}/ on {base()}")
+
+
+# A box
+
+
+def store(label: str, attributes: list, value: str) -> None:
+    run(["secret-tool", "store", f"--label={label}", *attributes], input=value)
+
+
+def new_key(comment: str) -> tuple:
+    """(private, public) of a new ed25519 key; the files are gone after."""
+    with tempfile.TemporaryDirectory() as d:
+        key = Path(d) / "key"
+        run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", str(key)])  # fmt: skip
+        return key.read_text(), (Path(d) / "key.pub").read_text().strip()
+
+
+def known_hosts(box_dir: Path) -> None:
+    """GitLab's SSH host keys into the box's ssh_known_hosts, under the
+    name the SSH proxy checks ([HOST]:SSH_PORT): scanned here, from the
+    server this script started, so there is nothing to confirm."""
+    name = f"[{HOST}]:{SSH_PORT}"
+    scanned = run(["ssh-keyscan", "-q", "-p", str(SSH_PORT), address()])
+    lines = [f"{name} {' '.join(line.split()[1:])}" for line in scanned.splitlines()
+             if line and not line.startswith("#")]  # fmt: skip
+    if not lines:
+        fail(f"ssh-keyscan found no host key at {address()}:{SSH_PORT}")
+    path = box_dir / "ssh_known_hosts"
+    old = path.read_text().splitlines() if path.is_file() else [
+        "# The SSH host keys of the git hosts the box's SSH proxy reaches",
+        "# (repos.toml), confirmed once. Delete a host's lines to fetch them again.",
+    ]  # fmt: skip
+    kept = [line for line in old if not line.startswith(name + " ")]
+    path.write_text("\n".join(kept + lines) + "\n")
+
+
+def box(args) -> None:
+    root_token()
+    b = Box(args.box_dir)
+    if b.id is None:
+        fail(f"{b.dir} has no box ID yet; run box up once")
+    title = f"agent-containers {b.name} {b.id}"
+    for path, way in PROJECTS.items():
+        p = project(path)
+        if way == "deploy_key":
+            private, public = new_key(b.name)
+            store(f"agent-containers {b.name} deploy_key {path} {HOST}",
+                  secret_attributes(b.id, DEPLOY_KEY, HOST, path), private)  # fmt: skip
+            for k in api("GET", f"projects/{p['id']}/deploy_keys") or []:
+                if k["title"] == title:
+                    api("DELETE", f"projects/{p['id']}/deploy_keys/{k['id']}")
+            api("POST", f"projects/{p['id']}/deploy_keys",
+                {"title": title, "key": public, "can_push": True})  # fmt: skip
+            print(f"Deploy key for {path} (write access)")
+    # The host's key: an SSH key of the root user, for the projects
+    # without a deploy key.
+    private, public = new_key(b.name)
+    store(f"agent-containers {b.name} ssh {HOST}",
+          secret_attributes(b.id, "ssh", HOST), private)  # fmt: skip
+    for k in api("GET", "user/keys") or []:
+        if k["title"] == title:
+            api("DELETE", f"user/keys/{k['id']}")
+    api("POST", "user/keys", {"title": title, "key": public})
+    print(f"SSH key for {HOST} (root user)")
+    # The host's token, for https repositories through the egress proxy: a
+    # group access token on the top group, role Developer.
+    top = group(TOP_GROUP)
+    for t in api("GET", f"groups/{top['id']}/access_tokens") or []:
+        if t["name"] == title and t.get("active"):
+            api("DELETE", f"groups/{top['id']}/access_tokens/{t['id']}")
+    expires = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 300 * 86400))
+    token = api("POST", f"groups/{top['id']}/access_tokens", {
+        "name": title, "access_level": 30, "expires_at": expires,
+        "scopes": ["api", "read_repository", "write_repository"],
+    })["token"]  # fmt: skip
+    store(f"agent-containers {b.name} gitlab {HOST}",
+          secret_attributes(b.id, "gitlab", HOST), token)  # fmt: skip
+    print(f"Group access token for {TOP_GROUP}/ (Developer)")
+    known_hosts(b.dir)
+    print(f"Host keys of {HOST}:{SSH_PORT} in {b.dir}/ssh_known_hosts")
+    listed = (
+        (b.dir / "repos.toml").read_text() if (b.dir / "repos.toml").is_file() else ""
+    )
+    for path, way in PROJECTS.items():
+        url = f"ssh://git@{HOST}:{SSH_PORT}/{path}.git"
+        if f'"{url}"' in listed:
+            continue
+        cmd = [str(REPO / "agent-containers"), "box", "repo", "add", url, str(b.dir)]
+        run(cmd + (["--deploy-key"] if way == "deploy_key" else []))
+        print(f"repos.toml: {url}")
+    print(f"OK: next: {REPO / 'agent-containers'} box up {b.dir}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="testenv-gitlab", description=__doc__.split("\n")[0]
+    )
+    sub = parser.add_subparsers(required=True)
+    sub.add_parser("up", help="start GitLab").set_defaults(func=up)
+    sub.add_parser("seed", help="groups, subgroups and projects").set_defaults(
+        func=seed
+    )
+    p = sub.add_parser("box", help="keys and a token for a box, its repos.toml")
+    p.add_argument("box_dir")
+    p.set_defaults(func=box)
+    sub.add_parser("down", help="stop GitLab").set_defaults(func=down)
+    p = sub.add_parser("remove", help="stop GitLab and delete its data")
+    p.add_argument("--yes", action="store_true")
+    p.set_defaults(func=remove)
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

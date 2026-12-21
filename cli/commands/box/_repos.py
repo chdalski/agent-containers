@@ -15,7 +15,7 @@ token, or its https repositories pass without one. HTTPS repositories on a
 host with a type get the host's token from the egress proxy (_egress.py),
 one token per host and box: the API and MCP use it as well, and name no
 repository a proxy could pick another token by. SSH repositories
-(git@host:path, ssh://git@host/path), on any host, get a key from the SSH
+(git@host:path, ssh://git@host[:port]/path), on any host, get a key from the SSH
 proxy (_ssh_proxy.py): the host's, or with deploy_key their own; SSH has no
 API, so a key per repository changes nothing but git.
 
@@ -65,6 +65,7 @@ class Repo:
     path: str  # without .git
     name: str  # the directory
     deploy_key: bool  # SSH: its own key, not the host's
+    port: int | None = None  # SSH: the port the URL names, if any (else 22)
 
 
 @dataclass
@@ -75,20 +76,28 @@ class Host:
 
 
 def parse_url(url: str) -> tuple:
-    """(scheme, host, path without .git) of an https or SSH URL."""
+    """(scheme, host, path without .git, port) of an https or SSH URL; port
+    is the one an ssh:// URL names, else None. A self-managed git host
+    often has SSH on another port than 22, as its own sshd holds that."""
     for scheme, pattern in (
         ("https", r"https://(?P<host>[^/@:]+)/(?P<path>[^?#]+?)/?"),
         ("ssh", r"git@(?P<host>[^/@:]+):(?P<path>[^?#]+?)/?"),
-        ("ssh", r"ssh://git@(?P<host>[^/@:]+)/(?P<path>[^?#]+?)/?"),
+        (
+            "ssh",
+            r"ssh://git@(?P<host>[^/@:]+)(:(?P<port>[0-9]{1,5}))?/(?P<path>[^?#]+?)/?",
+        ),
     ):
         m = re.fullmatch(pattern, url)
         if m and HOST.fullmatch(m["host"]):
             path = m["path"].removesuffix(".git")
+            port = m.groupdict().get("port")
+            if port is not None and not 0 < int(port) < 65536:
+                break
             if re.fullmatch(rf"{SEGMENT}(/{SEGMENT})+", path) and ".." not in path:
-                return scheme, m["host"], path
+                return scheme, m["host"], path, int(port) if port else None
     raise Fail(
         f"'{url}' is no repository URL (https://host/owner/repo, "
-        "git@host:owner/repo or ssh://git@host/owner/repo)",
+        "git@host:owner/repo or ssh://git@host[:port]/owner/repo)",
         2,
     )
 
@@ -153,7 +162,7 @@ class Repos:
             if "url" not in entry:
                 raise Fail(f"{at}: url is missing", 2)
             url = _typed(entry["url"], str, at, "url")
-            scheme, host, path = parse_url(url)
+            scheme, host, path, port = parse_url(url)
             if host not in hosts:
                 hosts[host] = Host(host, KNOWN.get(host, ""), False)
             kind = hosts[host].type
@@ -169,7 +178,7 @@ class Repos:
                     f"uses the token of {host}",
                     2,
                 )
-            repos.append(Repo(url, scheme, host, path, name, deploy_key))
+            repos.append(Repo(url, scheme, host, path, name, deploy_key, port))
         for kind, word in (("name", "directory"), ("url", "URL")):
             seen = set()
             for r in repos:
@@ -177,6 +186,7 @@ class Repos:
                 if value in seen:
                     raise Fail(f"{where}: two repositories with the {word} {value}", 2)
                 seen.add(value)
+        _check_ports(repos, where)
         return cls(repos, hosts)
 
     @classmethod
@@ -209,6 +219,29 @@ class Repos:
         if repo.scheme == "ssh":
             return "ssh"
         return "proxy" if self.hosts[repo.host].type else "direct"
+
+
+def _check_ports(repos: list, where: str) -> None:
+    """One SSH port per host, and a port a URL names on one host only: the
+    SSH proxy tells the hosts apart by the port the sandbox connects to,
+    and git connects to the one a URL names (ssh -p)."""
+    ports = {}
+    for r in repos:
+        if r.scheme != "ssh":
+            continue
+        port = ports.setdefault(r.host, r.port)
+        if port != r.port:
+            named = " and ".join(str(p or "none") for p in (port, r.port))
+            raise Fail(
+                f"{where}: the SSH URLs of {r.host} name different ports "
+                f"({named}); use one",
+                2,
+            )
+    named = [p for p in ports.values() if p]
+    for p in set(named):
+        if named.count(p) > 1:
+            hosts = ", ".join(h for h, q in ports.items() if q == p)
+            raise Fail(f"{where}: SSH port {p} for more than one host ({hosts})", 2)
 
 
 def _read(path: Path) -> dict:
@@ -252,7 +285,7 @@ def legacy_settings(box_dir: Path, box_name: str, repo: str) -> dict:
     if egress:
         raise Fail(f"{box_dir / LEGACY}: unknown {', '.join(sorted(egress))}", 2)
     if repo:
-        _, host, path = parse_url(repo)
+        _, host, path, _ = parse_url(repo)
         proxied = f"https://{host}/{path}.git"
         if proxied in urls:
             urls.remove(proxied)

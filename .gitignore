@@ -3,3 +3,4 @@ __pycache__/
 .ruff_cache/
 TODO.md
 .pytest_cache/
+testenv/gitlab/run/

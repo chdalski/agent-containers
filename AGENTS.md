@@ -67,6 +67,11 @@ gVisor or Podman gets a test there. It needs the base image (`box up`
 builds it) and the internet; it writes one unit into
 `~/.config/containers/systemd/` and removes it.
 
+`testenv/gitlab/` is a self-managed GitLab CE for tests (rootless
+Quadlet, SSH on port 2224): `testenv/gitlab/testenv-gitlab up`, `seed`,
+`box <box>` (keys, a token and `repos.toml` entries for a box); see its
+`README.md`.
+
 `experiments/` tests the substrate (gVisor, Podman, networking), not this
 code; the results are the evidence in `docs/findings.md`. Run them again
 after an update of gVisor or Podman. Most need a box that was started once;
@@ -113,7 +118,7 @@ A new setting of a box: add it to `KEYS` and the defaults in
     Secret Service
 - `templates/box/` — copied once by `box new`, then owned by the box:
   `common/` plus `minimal`, `postgres`, `claude-dev`
-- `tests/`, `conformance/`, `experiments/` — see Development
+- `tests/`, `conformance/`, `experiments/`, `testenv/` — see Development
 - `bin/`, `platform/jump/.env`, `platform/jump/run/` — generated or
   personal, gitignored
 

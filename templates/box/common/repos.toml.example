@@ -15,6 +15,7 @@
 #   git@host:owner/repo.git      through the SSH proxy, which holds the
 #                                host's key, or the repository's own deploy
 #                                key (any host); no key enters the sandbox
+#   ssh://git@host:2224/owner/repo.git  the same, on another SSH port
 #
 # [[repos]]
 # url = "git@github.com:owner/repo.git"

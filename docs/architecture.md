@@ -440,9 +440,9 @@ alone. So the SSH proxy ends SSH itself and picks the key by the path
 
 | Where | What |
 |---|---|
-| `run/ssh-proxy/routes/hosts` | `<port> <host>`: one port per git host, from 2200; the port tells the proxy the host |
+| `run/ssh-proxy/routes/hosts` | `<port> <host> <host's port>`: one port per git host; the port tells the proxy the host. A host whose URLs name a port (`ssh://git@host:2224/…`) gets that port, as git connects to it (`ssh -p`) whatever ssh_config says; the others one from 2200 up |
 | `run/ssh-proxy/routes/repos` | `<host> <path> <key>`: each SSH repository of `repos.toml` and its key's number |
-| `run/ssh-proxy/routes/known_hosts` | The git hosts' keys, from the box's `ssh_known_hosts` |
+| `run/ssh-proxy/routes/known_hosts` | The git hosts' keys, from the box's `ssh_known_hosts` (`[host]:port` for a port other than 22) |
 | `run/ssh-proxy/ssh_config`, `known_hosts` | For the sandbox and init-workspace: each git host is `ssh-proxy` on its port, user `git`, no identity, no agent, checked against the proxy's host key (`HostKeyAlias ssh-proxy`) |
 | Podman secrets `agent-containers-<box>-ssh-<host>[-<name>]` | As for tokens: the attributes of the Secret Service entry; `<name>`, the repository's directory, for a deploy key |
 | Volume `agent-containers-<box ID>-ssh-proxy-hostkeys` | The proxy's host key, made once |
@@ -474,8 +474,8 @@ runs `git-route` for every session (`ForceCommand`): it allows
 no TTY, no forwarding. `GIT_PROTOCOL` passes, so fetches use protocol v2.
 The sandbox logs in with ssh's `none` method (user `git` has an empty
 password): it needs no key, and only the sandbox and init-workspace are
-on `git-ssh`. The proxy reaches the git hosts over `egress`, checked
-against `ssh_known_hosts`.
+on `git-ssh`. The proxy reaches the git hosts over `egress`, on their
+port, checked against `ssh_known_hosts`.
 
 ## A client connects
 

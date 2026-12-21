@@ -33,7 +33,7 @@ chown -R git:git /keys
 chmod 600 /keys/* 2>/dev/null || true
 
 set --
-while read -r port _; do
+while read -r port _ _; do
   set -- "$@" -p "$port"
 done <"$ROUTES/hosts"
 exec /usr/sbin/sshd -D -e "$@"

@@ -18,11 +18,15 @@ def load(make_box, text, name="demo"):
 @pytest.mark.parametrize(
     "url,parsed",
     [
-        ("https://github.com/o/r.git", ("https", "github.com", "o/r")),
-        ("https://github.com/o/r", ("https", "github.com", "o/r")),
-        ("https://gitlab.com/g/sub/p.git/", ("https", "gitlab.com", "g/sub/p")),
-        ("git@github.com:o/r.git", ("ssh", "github.com", "o/r")),
-        ("ssh://git@git.example.org/g/p.git", ("ssh", "git.example.org", "g/p")),
+        ("https://github.com/o/r.git", ("https", "github.com", "o/r", None)),
+        ("https://github.com/o/r", ("https", "github.com", "o/r", None)),
+        ("https://gitlab.com/g/sub/p.git/", ("https", "gitlab.com", "g/sub/p", None)),
+        ("git@github.com:o/r.git", ("ssh", "github.com", "o/r", None)),
+        ("ssh://git@git.example.org/g/p.git", ("ssh", "git.example.org", "g/p", None)),
+        (
+            "ssh://git@git.example.org:2224/g/p.git",
+            ("ssh", "git.example.org", "g/p", 2224),
+        ),
     ],
 )
 def test_urls(url, parsed):
@@ -39,12 +43,29 @@ def test_urls(url, parsed):
         "https://github.com/o/../r.git",
         "https://localhost/o/r.git",  # no dot
         "me@github.com:o/r.git",
+        "ssh://git@git.example.org:0/g/p.git",
+        "ssh://git@git.example.org:65536/g/p.git",
+        "ssh://git@git.example.org:/g/p.git",
         "/srv/git/r.git",
     ],
 )
 def test_bad_urls(url):
     with pytest.raises(Fail):
         _repos.parse_url(url)
+
+
+def test_an_ssh_repository_keeps_its_port(make_box):
+    repos = load(
+        make_box,
+        '[[repos]]\nurl = "ssh://git@git.example.org:2224/g/a.git"\n'
+        '[[repos]]\nurl = "ssh://git@git.example.org:2224/g/b.git"\n'
+        '[[repos]]\nurl = "git@github.com:o/r.git"\n',
+    )
+    assert [(r.host, r.port) for r in repos.repos] == [
+        ("git.example.org", 2224),
+        ("git.example.org", 2224),
+        ("github.com", None),
+    ]
 
 
 def test_defaults(make_box):
@@ -106,6 +127,14 @@ def test_a_host_without_type_gets_no_token(make_box):
         (  # same repository
             '[[repos]]\nurl = "https://github.com/o/r.git"\n'
             '[[repos]]\nurl = "git@github.com:o/r.git"\nname = "r2"\n'
+        ),
+        (  # two ports on one host
+            '[[repos]]\nurl = "ssh://git@git.example.org:2224/g/a.git"\n'
+            '[[repos]]\nurl = "git@git.example.org:g/b.git"\n'
+        ),
+        (  # one port on two hosts
+            '[[repos]]\nurl = "ssh://git@git.example.org:2224/g/a.git"\n'
+            '[[repos]]\nurl = "ssh://git@git.example.net:2224/g/b.git"\n'
         ),
         '[hosts."github.com"]\ntype = "gitlab"\n',
         '[hosts."git.example.org"]\ntype = "github"\n',  # GitHub Enterprise

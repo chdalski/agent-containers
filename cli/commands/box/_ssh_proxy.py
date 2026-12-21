@@ -1,7 +1,7 @@
 """The box's SSH proxy: git over SSH without a key in the sandbox.
 
 A box gets one when its repos.toml (_repos.py) has an SSH repository
-(git@host:path, ssh://git@host/path). Each host has a key, and a
+(git@host:path, ssh://git@host[:port]/path). Each host has a key, and a
 repository with deploy_key its own: a deploy key holds for one repository
 at the hoster. A key lives in the host's Secret Service under the
 attributes `service agent-containers id <box ID> key ssh host <host>`, a
@@ -87,7 +87,15 @@ class SshProxy:
         self.dir = box_dir / "run" / NAME
         ssh = [r for r in repos.repos if r.scheme == "ssh"]
         self.hosts = list(dict.fromkeys(r.host for r in ssh))
-        self.ports = {h: FIRST_PORT + i for i, h in enumerate(self.hosts)}
+        # The port a host's URLs name, if any (_repos allows one per host).
+        named = {r.host: r.port for r in ssh if r.port}
+        # The git host's own SSH port.
+        self.upstream = {h: named.get(h, 22) for h in self.hosts}
+        # The proxy's port for each host, which tells it the host: the one
+        # the URLs name, as git connects to it (ssh -p) and that overrides
+        # the sandbox's ssh_config; else one from FIRST_PORT up.
+        free = (p for p in range(FIRST_PORT, 65536) if p not in named.values())
+        self.ports = {h: named[h] if h in named else next(free) for h in self.hosts}
         # The host's key for its repositories without one of their own,
         # then a deploy key per repository that has one.
         groups, deploys = {}, {}
@@ -123,7 +131,7 @@ class SshProxy:
         )
         return {
             "GIT_SSH_NETWORK": self.network,
-            "SSH_PROXY_PORT": str(FIRST_PORT),
+            "SSH_PROXY_PORT": str(next(iter(self.ports.values()))),
             "SSH_PROXY_SECRETS": "\n".join(
                 f"Secret={k.podman},type=env,target={k.env}" for k in self.keys
             ),
@@ -131,11 +139,19 @@ class SshProxy:
             "SSH_PROXY_INIT": mounts,
         }
 
+    def known_name(self, host: str) -> str:
+        """The host as ssh names it in known_hosts: with its port, if not 22."""
+        port = self.upstream[host]
+        return host if port == 22 else f"[{host}]:{port}"
+
     def routes(self) -> dict:
         """The proxy's files in run/ssh-proxy/routes/, but the git hosts'
-        keys: hosts (<port> <host>) and repos (<host> <path> <key>)."""
+        keys: hosts (<proxy port> <host> <host's port>) and repos (<host>
+        <path> <key>)."""
         return {
-            "hosts": "".join(f"{p} {h}\n" for h, p in self.ports.items()),
+            "hosts": "".join(
+                f"{p} {h} {self.upstream[h]}\n" for h, p in self.ports.items()
+            ),
             "repos": "".join(
                 f"{k.host} {path} {k.index}\n" for k in self.keys for path in k.paths
             ),
@@ -174,7 +190,7 @@ class SshProxy:
         for name, text in self.routes().items():
             (routes / name).write_text(text)
         (routes / "known_hosts").write_text(
-            confirm_known_hosts(self.box_dir, self.hosts)
+            confirm_known_hosts(self.box_dir, [self.known_name(h) for h in self.hosts])
         )
         (self.dir / "ssh_config").write_text(self.ssh_config())
         for k in self.keys:
@@ -224,9 +240,11 @@ def github_keys() -> list:
 
 def scanned_keys(host: str, path: Path) -> list:
     """A host's SSH keys by ssh-keyscan, kept only once the user confirmed
-    their fingerprints: the scan itself trusts the network."""
+    their fingerprints: the scan itself trusts the network. host as in
+    known_hosts: name, or [name]:port."""
+    name, _, port = host.removeprefix("[").partition("]:")
     scanned = subprocess.run(
-        ["ssh-keyscan", "-q", "-t", "ed25519,ecdsa,rsa", host],
+        ["ssh-keyscan", "-q", "-t", "ed25519,ecdsa,rsa", "-p", port or "22", name],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False,
     ).stdout  # fmt: skip
     lines = [line for line in scanned.splitlines() if line and not line.startswith("#")]
@@ -256,7 +274,8 @@ def scanned_keys(host: str, path: Path) -> list:
 
 def confirm_known_hosts(box_dir: Path, hosts: list) -> str:
     """The git hosts' keys for the proxy, from the box's ssh_known_hosts;
-    a host missing there is added: GitHub's from its API, any other's by
+    hosts as known_hosts names them (name, or [name]:port). A host missing
+    there is added: GitHub's from its API, any other's by
     ssh-keyscan once the user confirmed it."""
     path = box_dir / KNOWN_HOSTS
     text = path.read_text() if path.is_file() else (

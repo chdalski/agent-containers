@@ -47,7 +47,7 @@ defaults to the current directory.
 | `box repo list [BOX_DIR]` | One line per repository of `repos.toml`: directory, state (cloned, not cloned yet), way (`ssh`, `proxy`, `direct`), URL, `deploy key` where it has one; then the directories in the repos volume that are no longer in `repos.toml`. Reads the volume's names with `podman unshare`, also while the box is down. |
 | `box status [BOX_DIR]` | Reads the state of one box: units, health, init containers, image, gVisor release and channel, autostart, next step. Suggests `update` once the image is 7 days old. |
 | `box list` | One line per box: BOX, STATE, AUTOSTART, INIT, HOSTNAME, DIRECTORY, then the jump host. Lists boxes with units, the boxes the host's records name (also after `down`), and with `[boxes] dir` also the boxes there before their first `up`. |
-| `doctor [BOX_DIR] [--quick]` | Reads and checks host, jump host and boxes from the bottom up, with the next step per problem. `BOX_DIR`: only that box (without the network and leftover sections). `--quick`: no login tests. Warns when a box's image is 7 days old. |
+| `doctor [BOX_DIR] [--quick]` | Reads and checks host, jump host and boxes from the bottom up, with the next step per problem. `BOX_DIR`: only that box (without the network and leftover sections). `--quick`: no login tests. Warns when a box's image is 7 days old. Leftovers: volumes and images with the prefix that no known box uses (not those of the test GitLab, `testenv/`). |
 
 - **Exit codes:** 0 success; 1 a step failed (also `doctor` with a ✗
   line); 2 wrong input (a missing file, a bad name or value); 130 Ctrl-C.
@@ -166,7 +166,7 @@ top-level keys and unknown keys are errors.
 
 | Key | Rules |
 |---|---|
-| `url` | `https://host/path`, `git@host:path` or `ssh://git@host/path`; no user, port or query. GitHub: `owner/repo`; GitLab: `group(/subgroup)*/project`. https on a host with a type goes through the egress proxy with a token, on another host without one; SSH, on any host, through the SSH proxy with a key. |
+| `url` | `https://host/path`, `git@host:path` or `ssh://git@host[:port]/path`; no user or query, a port only in `ssh://` (an SSH port other than 22). One SSH port per host, and a port for one host only: the SSH proxy tells the hosts apart by it. GitHub: `owner/repo`; GitLab: `group(/subgroup)*/project`. https on a host with a type goes through the egress proxy with a token, on another host without one; SSH, on any host, through the SSH proxy with a key. |
 | `name` | The directory in `/workspace/repos`. Letters, digits, `.`, `_`, `-`; unique in the box, like the repositories. |
 | `deploy_key` | `true` or `false`; SSH URLs only. `true`: the repository's own key (a deploy key, which the hoster binds to one repository) instead of the host's. |
 | `api` | `true` or `false`. `true`: every API request gets the host's token (GitHub's REST, GraphQL and MCP server; GitLab's `/api/v4/` and `/api/graphql`). `false`: the sandbox's own token headers are removed. Needs a type. |

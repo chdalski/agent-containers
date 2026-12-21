@@ -74,10 +74,32 @@ def test_deploy_keys_of_one_host_stay_apart(make_box):
 
 def test_the_routes_name_a_port_per_host_and_a_key_per_path(make_box):
     routes = proxy(make_box).routes()
-    assert routes["hosts"] == "2200 github.com\n2201 gitlab.com\n"
+    assert routes["hosts"] == "2200 github.com 22\n2201 gitlab.com 22\n"
     assert routes["repos"] == (
         "github.com o/r 0\ngithub.com o/own 1\ngitlab.com g/sub/p 2\n"
     )
+
+
+PORTED = (
+    '[[repos]]\nurl = "ssh://git@git.example.org:2201/g/p.git"\n'
+    '[[repos]]\nurl = "git@github.com:o/r.git"\n'
+    '[[repos]]\nurl = "git@gitlab.com:g/q.git"\n'
+)
+
+
+def test_a_host_with_a_port_gets_that_port_at_the_proxy(make_box):
+    # git connects to the port the URL names (ssh -p), past the sandbox's
+    # ssh_config: so the proxy listens there for that host, and the other
+    # hosts' ports leave it free.
+    box = proxy(make_box, PORTED)
+    assert box.routes()["hosts"] == (
+        "2201 git.example.org 2201\n2200 github.com 22\n2202 gitlab.com 22\n"
+    )
+    assert "  Port 2201\n" in box.ssh_config().split("Host git.example.org\n")[1]
+    assert [box.known_name(h) for h in box.hosts] == [
+        "[git.example.org]:2201", "github.com", "gitlab.com",
+    ]  # fmt: skip
+    assert box.unit_values()["SSH_PROXY_PORT"] == "2201"
 
 
 def test_the_sandbox_sends_each_host_to_its_port_without_a_key(make_box):
@@ -157,6 +179,23 @@ def test_without_a_terminal_a_scanned_key_is_not_trusted(tmp_path, monkeypatch):
     assert not (tmp_path / _ssh_proxy.KNOWN_HOSTS).exists()
 
 
+def test_a_host_on_another_port_is_scanned_there(tmp_path, monkeypatch):
+    calls = []
+
+    def scan(cmd, **kw):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout="[git.example.org]:2224 ssh-ed25519 AAAAx\n"
+        )
+
+    monkeypatch.setattr(_ssh_proxy.subprocess, "run", scan)
+    monkeypatch.setattr(_ssh_proxy.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt: "y")
+    lines = _ssh_proxy.confirm_known_hosts(tmp_path, ["[git.example.org]:2224"])
+    assert calls[0][-3:] == ["-p", "2224", "git.example.org"]
+    assert lines == "[git.example.org]:2224 ssh-ed25519 AAAAx\n"
+
+
 # git-route, run with sh: the routes in a folder of the test, ssh a stub
 # that prints what it would run.
 ROUTE = _ssh_proxy.PLATFORM / "git-route"
@@ -166,7 +205,7 @@ ROUTE = _ssh_proxy.PLATFORM / "git-route"
 def route(tmp_path):
     routes = tmp_path / "routes"
     routes.mkdir()
-    (routes / "hosts").write_text("2200 github.com\n2201 gitlab.com\n")
+    (routes / "hosts").write_text("2200 github.com 22\n2201 gitlab.com 2224\n")
     (routes / "repos").write_text("github.com o/r 0\ngitlab.com g/sub/p 1\n")
     script = tmp_path / "git-route"
     script.write_text(ROUTE.read_text().replace("/etc/ssh-proxy", str(routes)))
@@ -194,14 +233,14 @@ def route(tmp_path):
 def test_route_runs_the_command_with_the_repositorys_key(route):
     code, args, _ = route("git-upload-pack '/o/r.git'")
     assert code == 0
-    assert args[:2] == ["-i", "/keys/0"]
+    assert args[:4] == ["-p", "22", "-i", "/keys/0"]
     assert args[-2:] == ["git@github.com", "git-upload-pack 'o/r.git'"]
 
 
 def test_route_takes_the_host_from_the_port(route):
     code, args, _ = route("git-receive-pack 'g/sub/p.git'", port=2201)
     assert code == 0
-    assert args[1] == "/keys/1"
+    assert args[:4] == ["-p", "2224", "-i", "/keys/1"]
     assert args[-2:] == ["git@gitlab.com", "git-receive-pack 'g/sub/p.git'"]
 
 

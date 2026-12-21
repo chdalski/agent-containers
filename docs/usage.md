@@ -343,8 +343,14 @@ the keys and picks one per repository
 
 4. `agent-containers box up`, in a terminal the first time for a host
    other than GitHub: it shows the host's key fingerprints from
-   `ssh-keyscan`; compare them with the ones the host publishes, then
-   confirm. They stay in `<box>/ssh_known_hosts`.
+   `ssh-keyscan` (on the URL's port); compare them with the ones the host
+   publishes, then confirm. They stay in `<box>/ssh_known_hosts`.
+
+The git host's name must resolve through DNS: the SSH proxy asks the
+host's DNS server, so a name of a DNS server in the LAN or a VPN works,
+a `.local` name (mDNS) does not
+([findings](findings.md#names-of-a-git-host-in-the-lan)); use its address
+or a DNS name then.
 
 A repository that is not in `repos.toml` gets "is not in the box's
 repos.toml" from the proxy; add it and `box up`. "Could not resolve
