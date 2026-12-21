@@ -375,3 +375,84 @@ def test_a_former_entry_that_matches_too_is_refused(monkeypatch):
     # The command deletes that entry alone: every attribute, its own too.
     assert "secret-tool clear " + " ".join(attributes) + " secret own" in message
     assert "VALUE" not in message
+
+
+# API keys (box.toml: api_keys)
+
+REQUESTY = '\n[api_keys."router.eu.requesty.ai"]\nenv = "REQUESTY_API_KEY"\n'
+ANTHROPIC = (
+    '\n[api_keys."api.anthropic.com"]\nheader = "x-api-key"\nformat = "{}"\n'
+    'env = "ANTHROPIC_API_KEY"\n'
+)
+
+
+def keyed_box(make_box, keys, repos=None):
+    box = make_box(repos=repos)
+    with (box / "box.toml").open("a") as f:
+        f.write(keys)
+    return Box(str(box))
+
+
+def test_an_api_key_alone_gets_the_proxy(make_box):
+    box = keyed_box(make_box, REQUESTY)
+    [key] = box.egress.keys
+    [token] = key.tokens
+    assert token.attributes == [
+        "service", "agent-containers", "id", ID,
+        "key", "api_key", "host", "router.eu.requesty.ai",
+    ]  # fmt: skip
+    assert token.podman == "agent-containers-demo-key-router.eu.requesty.ai"
+    caddyfile = box.egress.caddyfile()
+    assert leftovers(caddyfile) == []
+    site = caddyfile[caddyfile.index("router.eu.requesty.ai {") :]
+    # Default: Authorization, Bearer; read from the tmpfs at each request.
+    assert 'request_header Authorization "{file./run/egress-tokens/key-0}"' in site
+    assert "import upstream router.eu.requesty.ai" in site
+    proxy = box.units(False)["agent-containers-demo-egress-proxy.container"]
+    assert "alias=router.eu.requesty.ai" in proxy
+    assert (
+        "Secret=agent-containers-demo-key-router.eu.requesty.ai,type=env,target=TOKEN_0"
+        in proxy
+    )
+    assert 'printf "Bearer %%s" "$TOKEN_0" >/run/egress-tokens/key-0; ' in proxy
+    assert "unset TOKEN_0; exec caddy" in proxy
+    assert "REQUESTY_API_KEY=replaced-by-the-egress-proxy" in box.egress.environment()
+
+
+def test_an_api_key_in_its_own_header_and_format(make_box):
+    box = keyed_box(make_box, ANTHROPIC, repos=GITHUB)
+    # The git token comes first; the key takes the next index.
+    [token] = box.egress.keys[0].tokens
+    assert token.index == 1
+    assert 'request_header x-api-key "{file./run/egress-tokens/key-1}"' in (
+        box.egress.caddyfile()
+    )
+    proxy = box.units(False)["agent-containers-demo-egress-proxy.container"]
+    assert 'printf "%%s" "$TOKEN_1" >/run/egress-tokens/key-1; ' in proxy
+    assert "unset TOKEN_0 TOKEN_1; " in proxy
+
+
+def test_the_ca_covers_the_key_hosts(make_box):
+    box = keyed_box(make_box, REQUESTY + ANTHROPIC)
+    box.egress.dir.mkdir(parents=True)
+    box.egress.write_ca()
+    names = (box.egress.ca / "names").read_text().split()
+    assert names == ["api.anthropic.com", "router.eu.requesty.ai"]
+
+
+@pytest.mark.parametrize(
+    ("keys", "message"),
+    [
+        ('[api_keys."x.example.com"]\nformat = "Bearer $KEY {}"\n', "format"),
+        ('[api_keys."x.example.com"]\nformat = "Bearer"\n', "format"),
+        ('[api_keys."x.example.com"]\nheader = "Bad Header"\n', "header"),
+        ('[api_keys."x.example.com"]\nenv = "lower"\n', "env"),
+        ('[api_keys."x.example.com"]\nheaders = "x"\n', "unknown key headers"),
+        ('[api_keys."localhost"]\n', "not a host name"),
+        ("api_keys = { x = 1 }\n", "not a host name"),
+        ('[api_keys."api.github.com"]\n', "repos.toml"),
+    ],
+)
+def test_wrong_api_keys_are_refused(make_box, keys, message):
+    with pytest.raises(Fail, match=message):
+        keyed_box(make_box, "\n" + keys, repos=GITHUB)

@@ -263,8 +263,11 @@ class Box:
             _gateway.PLATFORM / f"{_gateway.NAME}.container",
         )
         # The egress proxy is a sidecar from the platform, for the
-        # repositories and hosts of repos.toml that need a token.
-        self.egress = _egress.Egress.load(self.dir, self.name, self.id, self.repos)
+        # repositories and hosts of repos.toml that need a token, and for
+        # the API keys of box.toml.
+        self.egress = _egress.Egress.load(
+            self.dir, self.name, self.id, self.repos, settings["api_keys"]
+        )
         if self.egress:
             if _egress.NAME in self.sidecars:
                 raise Fail(

@@ -113,6 +113,7 @@ the next `box up`. No secrets: values end up in unit files.
 | `sidecars` | `[]` | Folder names in `sidecars/`. Not `gateway`; not `egress-proxy` while the box has the egress proxy. |
 | `autostart` | `false` | Set with `box autostart`. |
 | `gvisor` | `"pinned"` | The gVisor channel of `platform/gvisor.toml`: `"pinned"`, the release every box runs, or `"candidate"`, the next release under test there (the pinned one while there is none). `box status` and `doctor` show each box's release. |
+| `api_keys` | none | A table per host, at the end of the file: an API key the [egress proxy](architecture.md#egress-proxy) adds to every request to that host. Fields: `header` (default `"Authorization"`), `format` (default `"Bearer {}"`; `{}` is the key, around it only letters, digits, blanks and `_ . : = -`), `env` (optional: a variable the sandbox gets with the placeholder `replaced-by-the-egress-proxy`). The key lives in the Secret Service under `service agent-containers id <box ID> key api_key host <host>`; `box up` names the command that stores it. Not a host of `repos.toml` or one the proxy serves for it (`api.github.com` …). [Hosts and formats](usage.md#api-keys-through-the-egress-proxy) |
 
 A box created before `box.toml` has an `.env` instead (`SANDBOX_HOSTNAME`,
 `REPO_URL`, `SIDECARS`, `AUTOSTART`; the box name is the directory's
@@ -264,7 +265,7 @@ and boxes do not collide:
 
 | Of | Names |
 |---|---|
-| A box | Units and containers `-<box>-sandbox`, `-<box>-init-home`, `-<box>-init-workspace`, `-<box>-gateway`, `-<box>-egress-proxy`, `-<box>-ssh-proxy`, `-<box>-<sidecar>`; networks `-<box>-outbound`, `-<box>-egress`, `-<box>-services`, `-<box>-git-ssh`; image `-<box>-sandbox`; volumes `-<box ID>-home`, `-<box ID>-repos`, `-<box ID>-hostkeys`, `-<box ID>-ssh-proxy-hostkeys`; Podman secrets `-<box>-github`, `-<box>-gitlab` (a host's token), `-<box>-gitlab-<host>` (a self-managed GitLab's), `-<box>-ssh-<host>[-<name>]` (an SSH key; `<name>`, the repository's directory, for a deploy key), labelled `agent-containers.box=<box>` |
+| A box | Units and containers `-<box>-sandbox`, `-<box>-init-home`, `-<box>-init-workspace`, `-<box>-gateway`, `-<box>-egress-proxy`, `-<box>-ssh-proxy`, `-<box>-<sidecar>`; networks `-<box>-outbound`, `-<box>-egress`, `-<box>-services`, `-<box>-git-ssh`; image `-<box>-sandbox`; volumes `-<box ID>-home`, `-<box ID>-repos`, `-<box ID>-hostkeys`, `-<box ID>-ssh-proxy-hostkeys`; Podman secrets `-<box>-github`, `-<box>-gitlab` (a host's token), `-<box>-gitlab-<host>` (a self-managed GitLab's), `-<box>-ssh-<host>[-<name>]` (an SSH key; `<name>`, the repository's directory, for a deploy key), `-<box>-key-<host>` (an API key), labelled `agent-containers.box=<box>` |
 | The jump host | Unit and container `agent-containers-jump`, volume `agent-containers-jump-hostkeys`, image `agent-containers-jump` |
 | Shared | Network `agent-containers-ssh-access`; images `agent-containers-base:<tag>`, `agent-containers-gateway`, `agent-containers-ssh-proxy` |
 

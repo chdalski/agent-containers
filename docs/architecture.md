@@ -30,7 +30,7 @@ Host
 | `init-home` | runsc | Prepares the home before each start of the sandbox, then exits. |
 | `init-workspace` | runsc | With repositories in `repos.toml`: clones the missing ones before each start of the sandbox, then exits. |
 | `gateway` | crun | The sandbox's and the init containers' route to the internet; drops private ranges. |
-| `egress-proxy` | crun | With tokens in `repos.toml`: adds them on the way to the hosters. |
+| `egress-proxy` | crun | With tokens in `repos.toml` or `api_keys` in `box.toml`: adds them on the way to the hosters and APIs. |
 | `ssh-proxy` | crun | With SSH repositories in `repos.toml`: runs git's commands at the git host with the repository's key. |
 | Sidecars | crun | Test services, only on `services`. |
 
@@ -54,7 +54,7 @@ Each box is a directory of Quadlet units in
 | `agent-containers-<box>-init-home.container` | `platform/box/init-home.container` | The init container init-home: a oneshot with the sandbox's image, as `box-user`, with the home volume |
 | `agent-containers-<box>-init-workspace.container` | `platform/box/init-workspace.container` | The init container init-workspace, when `repos.toml` lists a repository: a oneshot with the sandbox's image, as `box-user`, with the workspace, `run/repos` and the proxy's CA for git |
 | `agent-containers-<box>-gateway.container` | `platform/gateway/gateway.container` | The gateway: `NET_ADMIN` in its own namespace, forwarding on |
-| `agent-containers-<box>-egress-proxy.container` | `platform/sidecars/egress-proxy/egress-proxy.container` | The egress proxy, when `repos.toml` needs a token |
+| `agent-containers-<box>-egress-proxy.container` | `platform/sidecars/egress-proxy/egress-proxy.container` | The egress proxy, when `repos.toml` needs a token or `box.toml` has `api_keys` |
 | `agent-containers-<box>-ssh-proxy.container`, `-git-ssh.network` | `platform/sidecars/ssh-proxy/ssh-proxy.container`, `platform/box/git-ssh.network` | The SSH proxy and its network, when `repos.toml` has an SSH repository |
 | `agent-containers-<box>-<name>.container` | `<box>/sidecars/<name>/<name>.container` | A sidecar named in `sidecars` |
 | `agent-containers-<box>-outbound.network`, `-egress.network`, `-services.network` | `platform/box/*.network` | The box's networks |
@@ -332,10 +332,10 @@ With the egress proxy, use `ForwardAgent no` ([why](security.md#ssh-access)).
 
 | Where | What |
 |---|---|
-| `run/egress-proxy/ca/` | A CA valid only for the hosters' names (name constraints): `github.com` with its subdomains, `api.githubcopilot.com`, the GitLab host. 10 years; made again when the names change. Only the proxy mounts the key. |
-| `run/egress-proxy/Caddyfile` | `platform/sidecars/egress-proxy/Caddyfile` plus one part per hoster (`github.caddy`, `gitlab.caddy`) |
-| `run/egress-proxy/environment` | For the sandbox: `NODE_EXTRA_CA_CERTS`; with `api`, placeholder tokens `GH_TOKEN`, `GITLAB_TOKEN` (the CLIs need one to run; the proxy replaces it), and `GITLAB_HOST` for a self-managed GitLab |
-| Podman secrets `agent-containers-<box>-<hoster>` | Attributes of the Secret Service entry, read by `platform/host/secret-service-driver.sh`, which `box up` installs to `~/.local/share/agent-containers/`. A secret names its driver by path and needs it to be deleted again. |
+| `run/egress-proxy/ca/` | A CA valid only for the hosters' names (name constraints): `github.com` with its subdomains, `api.githubcopilot.com`, the GitLab host, the hosts of `api_keys`. 10 years; made again when the names change. Only the proxy mounts the key. |
+| `run/egress-proxy/Caddyfile` | `platform/sidecars/egress-proxy/Caddyfile` plus one part per hoster (`github.caddy`, `gitlab.caddy`) and one site per API key, which sets its header on every request |
+| `run/egress-proxy/environment` | For the sandbox: `NODE_EXTRA_CA_CERTS`; with `api`, placeholder tokens `GH_TOKEN`, `GITLAB_TOKEN` (the CLIs need one to run; the proxy replaces it), and `GITLAB_HOST` for a self-managed GitLab; the placeholder of each API key's `env` |
+| Podman secrets `agent-containers-<box>-<hoster>`, `…-key-<host>` | Attributes of the Secret Service entry, read by `platform/host/secret-service-driver.sh`, which `box up` installs to `~/.local/share/agent-containers/`. A secret names its driver by path and needs it to be deleted again. |
 
 The sandbox mounts the CA's certificate into
 `/usr/local/share/ca-certificates/` and the environment file into
@@ -352,7 +352,7 @@ the proxy too, so Caddy looks the real addresses up from `9.9.9.9` and
 with each host's token as an environment variable (`TOKEN_<n>`). Its
 entrypoint writes the `Authorization` values into a tmpfs that only the
 proxy mounts (`/run/egress-tokens/`: `basic-<n>` for git, `bearer-<n>` for
-the API with `api = true`) and unsets the variables before Caddy starts.
+the API with `api = true`, `key-<n>` for an API key in its `format`) and unsets the variables before Caddy starts.
 Caddy reads the files at each request (`{file.*}`), so a token can be
 replaced while the proxy runs: by rename, as an overwrite in place lets a
 request read it half written
@@ -448,7 +448,7 @@ against `ssh_known_hosts`.
 | systemd + Quadlet | host, user session | turns units into services, starts them at login | units | secrets |
 | Secret Service | host, your session | hands out tokens by attributes | the tokens | — |
 | Podman secret | host, Podman | refers to the entry through the driver | `service … box … key …` | the value: nothing on disk |
-| egress-proxy | container, crun | adds a token per path, TLS with its own CA | the tokens in its environment, the CA key | your SSH key |
+| egress-proxy | container, crun | adds a token per path and an API key per host, TLS with its own CA | the tokens and keys in its tmpfs, the CA key | your SSH key |
 | ssh-proxy | container, crun | runs git's commands at the git host with a key per path | the keys as files, its host key | your SSH key, tokens |
 | sandbox | container, gVisor | sshd, coding agent, Orca's server, the clones | home, repos volume, the CA's certificate | token, CA key, the SSH proxy's keys, a container API; your SSH key unless forwarded |
 | init-home | container, gVisor | prepares the home, then exits | nothing | token |

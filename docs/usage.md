@@ -222,6 +222,45 @@ retry every 30 seconds.
   agent-containers-<box>-egress-proxy` shows every request and whether the
   proxy started (a locked or absent Secret Service).
 
+## API keys through the egress proxy
+
+An API that takes a fixed key in a header, such as an LLM provider's,
+gets the key from the egress proxy: the sandbox has a placeholder, the
+proxy sets the key on every request to that host
+([how](architecture.md#egress-proxy)). One key per host and box; its own
+permissions and limits are the only bound while the box runs
+([what that protects](security.md#egress-proxy)).
+
+1. Name the host in `box.toml`, at the end of the file
+   ([fields](reference.md#boxtoml)):
+
+   ```toml
+   [api_keys."router.eu.requesty.ai"]
+   env = "REQUESTY_API_KEY"
+   ```
+
+2. `agent-containers box up`. It stops with the command that stores the
+   key; `secret-tool` asks for the value, so it stays out of the shell's
+   history.
+3. In the box, the tool takes the placeholder from `env` and its usual
+   address; set the base URL in the tool's own settings where the host
+   is not its default.
+
+| Host | `header` | `format` | `env` | Tested |
+|---|---|---|---|---|
+| `router.eu.requesty.ai` (Requesty, OpenAI and Anthropic API) | default | default | `REQUESTY_API_KEY` | yes: `curl`, and Claude Code with `ANTHROPIC_BASE_URL=https://router.eu.requesty.ai` and `ANTHROPIC_AUTH_TOKEN=$REQUESTY_API_KEY` |
+| `api.anthropic.com` (an API key) | `"x-api-key"` | `"{}"` | `ANTHROPIC_API_KEY` | no; Claude Code sends this header with a placeholder ([findings](findings.md#llm-credentials-through-an-egress-proxy)) |
+| `api.anthropic.com` (a subscription's `claude setup-token`) | default | default | `CLAUDE_CODE_OAUTH_TOKEN` | no; the same; such a token cannot start Remote Control or reach claude.ai's connectors |
+| `api.openai.com` | default | default | `OPENAI_API_KEY` | no |
+| `openrouter.ai` | default | default | `OPENROUTER_API_KEY` | no |
+| `api.mistral.ai` | default | default | `MISTRAL_API_KEY` | no |
+| `generativelanguage.googleapis.com` (Gemini API) | `"x-goog-api-key"` | `"{}"` | `GEMINI_API_KEY` | no; a client that sends the key in the URL (`?key=`) gets none |
+
+Not this way: logins to a subscription whose tokens expire and are
+renewed, such as Claude Code's `/login`, ChatGPT's for Codex, or a
+Google account's for Gemini CLI and Antigravity. Their tokens stay where
+the tool keeps them, in the home volume.
+
 ## Git over SSH
 
 SSH remotes work without a key in the sandbox: the box's SSH proxy holds

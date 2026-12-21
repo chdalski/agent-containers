@@ -32,3 +32,18 @@ autostart = false
 # under test there (the pinned one while there is none). `box status` shows
 # the release a box runs.
 gvisor = "pinned"
+
+# API keys the egress proxy adds to every request to a host: a table per
+# host, at the end of this file. The key lives in the host's Secret Service
+# (box up names the command that stores it); the sandbox reaches the host
+# through the proxy and has only a placeholder, in the variable env names.
+# header (default "Authorization") and format (default "Bearer {}"; {} is
+# the key) say how the host takes it. Examples (docs/usage.md lists more):
+#
+# [api_keys."router.eu.requesty.ai"]
+# env = "REQUESTY_API_KEY"
+#
+# [api_keys."api.anthropic.com"]
+# header = "x-api-key"
+# format = "{}"
+# env = "ANTHROPIC_API_KEY"

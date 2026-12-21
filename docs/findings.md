@@ -731,6 +731,45 @@ on running boxes, with a public and with a private GitHub repository in
   `repos` cloned (200).
 - Not tested: a clone while the proxy waits for the Secret Service.
 
+## LLM credentials through an egress proxy
+
+What does Claude Code send, and where, with a credential the proxy
+replaces? `experiments/claude-code-auth.sh` (Claude Code 2.1.353): an
+internal network, a DNS server that points every name at a recorder
+(Caddy with a CA of its own, in the client's system store), placeholders
+for every credential.
+
+| Credential | Header | Hosts that got it |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | `X-Api-Key` | `api.anthropic.com` only |
+| `ANTHROPIC_AUTH_TOKEN` | `Authorization: Bearer` | `api.anthropic.com` only |
+| `CLAUDE_CODE_OAUTH_TOKEN` | `Authorization: Bearer`, `anthropic-beta: oauth-…` | `api.anthropic.com` only |
+| `.credentials.json` (a `/login`) | the same | `api.anthropic.com`; the refresh token to `platform.claude.com/v1/oauth/token`, in the JSON body (`grant_type=refresh_token`, `client_id`, `scope`) |
+
+- **No check of the format:** placeholders such as `placeholder-api-key`
+  went out as they were.
+- **The system store is enough:** Claude Code trusted the recorder's CA
+  from `/usr/local/share/ca-certificates/` without `NODE_EXTRA_CA_CERTS`.
+- **A login's scopes:** `user:profile user:inference
+  user:sessions:claude_code user:mcp_servers user:file_upload
+  user:plugins`. After a `401` Claude Code tried to refresh, and kept
+  `.credentials.json` as it was when that failed.
+- **Remote Control** stopped at the profile (`/api/oauth/profile`) with
+  a placeholder; which hosts it uses with a real login is untested.
+
+An API key in the box's proxy (`box.toml` `api_keys`), one box:
+
+- **Requesty** (`router.eu.requesty.ai`, `Authorization: Bearer`): `curl`
+  with the placeholder got a model's answer; Claude Code with
+  `ANTHROPIC_BASE_URL=https://router.eu.requesty.ai` and
+  `ANTHROPIC_AUTH_TOKEN` set to the placeholder answered through it.
+  Requesty refuses `x-api-key` (`401`).
+- **Its own header:** a key with `header = "x-api-key"` replaced the
+  sandbox's own `x-api-key` (checked at httpbin.org, which shows the
+  headers it got); the sandbox's `Authorization` passed as it was.
+- **Caddy's log** shows the request as the sandbox sent it: its own
+  `x-api-key`, never the key; `Authorization` is redacted.
+
 ## Git over SSH through an agent in a sidecar
 
 For hosters that take git only over SSH, and for deploy keys: can the

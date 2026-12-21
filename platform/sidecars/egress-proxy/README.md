@@ -1,7 +1,8 @@
 # Egress proxy for GitHub and GitLab
 
-The platform's sidecar (Caddy, crun) that holds a box's tokens and adds
-them on the way out. A box gets it when its `repos.toml` needs a token.
+The platform's sidecar (Caddy, crun) that holds a box's tokens and API
+keys and adds them on the way out. A box gets it when its `repos.toml`
+needs a token or its `box.toml` has `api_keys`.
 
 - Set it up: [docs/usage.md](../../../docs/usage.md#git-through-the-egress-proxy)
 - Keys of `repos.toml`: [docs/reference.md](../../../docs/reference.md#repostoml)

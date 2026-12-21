@@ -25,8 +25,14 @@ KEYS = {
     "sidecars": list,
     "autostart": bool,
     "gvisor": str,
+    "api_keys": dict,
 }
-EXPECTED = {str: "a string", list: "a list of strings", bool: "true or false"}
+EXPECTED = {
+    str: "a string",
+    list: "a list of strings",
+    bool: "true or false",
+    dict: "a table",
+}
 
 
 def exists(box_dir: Path) -> bool:
@@ -66,6 +72,7 @@ def read(box_dir: Path) -> dict:
         "sidecars": [],
         "autostart": False,
         "gvisor": "pinned",
+        "api_keys": {},
     }
     for key, value in raw.items():
         kind = KEYS[key]
@@ -125,6 +132,11 @@ def set_key(text: str, key: str, value) -> str:
     pattern = re.compile(rf"^{re.escape(key)}\s*=.*$", re.MULTILINE)
     if pattern.search(text):
         return pattern.sub(lambda _: line, text, count=1)
+    # Before the first table (api_keys): after it, TOML puts every line
+    # into that table.
+    table = re.search(r"^\[", text, re.MULTILINE)
+    if table:
+        return text[: table.start()] + line + "\n\n" + text[table.start() :]
     return text + ("" if text.endswith("\n") or not text else "\n") + line + "\n"
 
 
@@ -132,6 +144,13 @@ def write(box_dir: Path, settings: dict) -> None:
     """A new box.toml from the commented example, with these values."""
     text = EXAMPLE.read_text()
     for key, value in settings.items():
+        # A table (api_keys) is not a line: an empty one is the default,
+        # and `api_keys = {}` would refuse the [api_keys."host"] tables a
+        # user adds below.
+        if isinstance(value, dict):
+            if value:
+                raise Fail(f"cannot write {key} into {FILE}: edit it by hand", 2)
+            continue
         text = set_key(text, key, value)
     (box_dir / FILE).write_text(text)
 

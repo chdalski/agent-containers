@@ -83,8 +83,10 @@ def test_values_survive_writing_and_reading(tmp_path):
         "sidecars": ["one", "two"],
         "autostart": True,
         "gvisor": "candidate",
+        "api_keys": {},
     }
     _settings.write(tmp_path, settings)
+    assert "\napi_keys" not in (tmp_path / "box.toml").read_text()
     assert _settings.read(tmp_path) == settings
 
 
@@ -217,3 +219,12 @@ def test_a_box_can_take_the_gvisor_candidate(make_box):
 def test_an_unknown_gvisor_channel_is_refused(make_box):
     with pytest.raises(Fail, match='gvisor = .beta.: use "pinned" or "candidate"'):
         Box(str(make_box(gvisor="beta")))
+
+
+def test_a_missing_setting_goes_before_the_tables(tmp_path):
+    text = 'name = "demo"\n\n[api_keys."api.example.com"]\nenv = "KEY"\n'
+    written = _settings.set_key(text, "autostart", True)
+    (tmp_path / "box.toml").write_text(written)
+    read = _settings.read(tmp_path)
+    assert read["autostart"] is True
+    assert read["api_keys"] == {"api.example.com": {"env": "KEY"}}

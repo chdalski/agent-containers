@@ -13,16 +13,22 @@ apart from every other box. box up then renders the proxy's unit from
 platform/sidecars/egress-proxy/, writes its Caddyfile, a CA and the sandbox's settings into
 run/egress-proxy/, and creates one Podman secret per token that refers to
 it. See platform/sidecars/egress-proxy/README.md.
+
+A box also gets one for the API keys of its box.toml (api_keys, ApiKey):
+a key per host, under `key api_key host <host>`, which the proxy adds to
+every request to that host in the header the box names.
 """
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
 from ... import quadlet
 from ...common import REPO_DIR, Fail, host_env, info, run, succeeds, warn
-from ._repos import DEFAULT_HOST, Repos
+from . import _repos, _settings
+from ._repos import DEFAULT_HOST, HOST, Repos
 
 PLATFORM = REPO_DIR / "platform" / "sidecars" / "egress-proxy"
 # The driver is installed outside the repository: a Podman secret names its
@@ -95,6 +101,27 @@ class Token:
     @property
     def env(self) -> str:
         return f"TOKEN_{self.index}"
+
+    @property
+    def what(self) -> str:
+        return f"{self.label} token for {self.host}"
+
+    @property
+    def use(self) -> str:
+        return ", ".join(self.paths) or "the API"
+
+    def shell(self) -> str:
+        """How the proxy's entrypoint writes this token's files. git sends
+        the token as Basic auth with the hoster's user name, the API as
+        Bearer; Caddy has no base64, so the shell makes it. %% is systemd's
+        escape for %."""
+        written = (
+            f'printf "Basic %%s" "$(printf "{self.user}:%%s" "${self.env}" | base64 -w0)" '
+            f">{self.basic}; "
+        )
+        if self.api:
+            written += f'printf "Bearer %%s" "${self.env}" >{self.bearer}; '
+        return written
 
     @property
     def basic(self) -> str:
@@ -205,13 +232,124 @@ class GitLab(Hoster):
 
 HOSTERS = {h.key: h for h in (GitHub, GitLab)}
 
+# box.toml's api_keys: a table per host.
+KEY_FIELDS = {"header": str, "format": str, "env": str}
+HEADER = re.compile(r"[A-Za-z0-9-]+")
+# One {} for the key; no characters printf or the shell would read.
+FORMAT = re.compile(r"[A-Za-z0-9 _.:=-]*\{\}[A-Za-z0-9 _.:=-]*")
+ENV_NAME = re.compile(r"[A-Z_][A-Z0-9_]*")
+PLACEHOLDER = "replaced-by-the-egress-proxy"
+
+
+class KeyToken:
+    """The secret of an API key: like Token, written as one header value."""
+
+    label = "API key"
+
+    def __init__(self, key: "ApiKey"):
+        self.key = key
+        self.host = key.host
+        self.paths = []
+        self.attributes = secret_attributes(key.box_id, "api_key", key.host)
+        self.podman = f"{quadlet.PREFIX}{key.box_name}-key-{key.host}"
+        self.index = 0  # set by Egress
+
+    @property
+    def env(self) -> str:
+        return f"TOKEN_{self.index}"
+
+    @property
+    def what(self) -> str:
+        return f"API key for {self.host}"
+
+    @property
+    def use(self) -> str:
+        return f"api_keys in {_settings.FILE}"
+
+    @property
+    def file(self) -> str:
+        return f"{TOKENS}/key-{self.index}"
+
+    def shell(self) -> str:
+        value = self.key.format.replace("{}", "%%s")
+        return f'printf "{value}" "${self.env}" >{self.file}; '
+
+
+class ApiKey:
+    """A key for an API (box.toml: api_keys), which the proxy adds to every
+    request to its host, in its header: the sandbox has a placeholder."""
+
+    def __init__(self, box_name: str, box_id: str | None, host: str, fields: dict):
+        self.box_name = box_name
+        self.box_id = box_id
+        self.host = host
+        self.header = fields.get("header", "Authorization")
+        self.format = fields.get("format", "Bearer {}")
+        self.env = fields.get("env", "")
+        self.tokens = [KeyToken(self)]
+
+    @classmethod
+    def load(cls, box_name: str, box_id: str | None, source: Path, table: dict) -> list:
+        keys = []
+        for host, fields in table.items():
+            where = f'{source}: api_keys."{host}"'
+            if not HOST.fullmatch(host):
+                raise Fail(f"{where}: not a host name", 2)
+            if not isinstance(fields, dict):
+                raise Fail(f"{where}: use a table (header, format, env)", 2)
+            for name, value in fields.items():
+                if name not in KEY_FIELDS:
+                    raise Fail(
+                        f"{where}: unknown key {name} (known: {', '.join(KEY_FIELDS)})",
+                        2,
+                    )
+                if not isinstance(value, KEY_FIELDS[name]):
+                    raise Fail(f"{where}: {name} = {value!r}: use a string", 2)
+            key = cls(box_name, box_id, host, fields)
+            if not HEADER.fullmatch(key.header):
+                raise Fail(f"{where}: header = {key.header!r}: not a header name", 2)
+            if not FORMAT.fullmatch(key.format):
+                raise Fail(
+                    f"{where}: format = {key.format!r}: use one {{}} for the key, "
+                    "with letters, digits, blanks and _ . : = - around it",
+                    2,
+                )
+            if key.env and not ENV_NAME.fullmatch(key.env):
+                raise Fail(f"{where}: env = {key.env!r}: not a variable name", 2)
+            keys.append(key)
+        return keys
+
+    def aliases(self) -> list:
+        return [self.host]
+
+    def ca_names(self) -> list:
+        return [self.host]
+
+    def caddy(self) -> str:
+        [token] = self.tokens
+        return (
+            f"\n# An API key ({_settings.FILE}: api_keys), on every request; "
+            "it replaces the sandbox's own.\n"
+            f"{self.host} {{\n"
+            "\timport proxy_ca\n"
+            f'\trequest_header {self.header} "{{file.{token.file}}}"\n'
+            f"\timport upstream {self.host}\n"
+            "}\n"
+        )
+
+    def environment(self) -> list:
+        return [f"{self.env}={PLACEHOLDER}"] if self.env else []
+
 
 class Egress:
     """The egress settings of one box, from its repos.toml."""
 
-    def __init__(self, box_dir: Path, box_name: str, hosters: list):
+    def __init__(self, box_dir: Path, box_name: str, hosters: list, keys=()):
         self.box_name = box_name
         self.hosters = hosters
+        self.keys = list(keys)
+        # What the proxy serves: the hosters and the API keys.
+        self.sites = self.hosters + self.keys
         self.dir = box_dir / "run" / NAME
         self.ca = self.dir / "ca"
         for i, t in enumerate(self.tokens()):
@@ -219,10 +357,15 @@ class Egress:
 
     @classmethod
     def load(
-        cls, box_dir: Path, box_name: str, box_id: str | None, repos: Repos
+        cls,
+        box_dir: Path,
+        box_name: str,
+        box_id: str | None,
+        repos: Repos,
+        api_keys: dict | None = None,
     ) -> "Egress | None":
         """A proxy for every host with a type and https repositories or
-        api; None if there is none."""
+        api, and for the API keys of box.toml; None if there is none."""
         hosters = []
         for host in repos.hosts.values():
             if not host.type:
@@ -230,32 +373,36 @@ class Egress:
             on_host = [r for r in repos.https() if r.host == host.name]
             if on_host or host.api:
                 hosters.append(HOSTERS[host.type](box_name, box_id, host, on_host))
-        return cls(box_dir, box_name, hosters) if hosters else None
+        keys = ApiKey.load(box_name, box_id, box_dir / _settings.FILE, api_keys or {})
+        taken = {a: h.host for h in hosters for a in h.aliases()}
+        for k in keys:
+            if k.host in taken:
+                raise Fail(
+                    f'{box_dir / _settings.FILE}: api_keys."{k.host}": the host '
+                    f"{taken[k.host]} of {_repos.FILE} has this name; its token "
+                    "goes there",
+                    2,
+                )
+        return cls(box_dir, box_name, hosters, keys) if hosters or keys else None
 
     def tokens(self) -> list:
-        return [t for h in self.hosters for t in h.tokens]
+        return [t for h in self.sites for t in h.tokens]
 
     def unit_values(self) -> dict:
         """The values the proxy's and the sandbox's units need."""
-        aliases = ["egress-proxy"] + [a for h in self.hosters for a in h.aliases()]
+        aliases = ["egress-proxy"] + [a for h in self.sites for a in h.aliases()]
         return {
             "EGRESS_ALIASES": ",".join(f"alias={a}" for a in aliases),
             "EGRESS_SECRETS": "\n".join(
                 f"Secret={t.podman},type=env,target={t.env}" for t in self.tokens()
             ),
-            # The Authorization values go into files in the proxy's tmpfs,
-            # which Caddy reads at each request ({file.*}): a writer can
-            # replace one while the proxy runs, by rename (an overwrite in
-            # place lets a request read it half written). git sends the
-            # token as Basic auth with the hoster's user name, the API as
-            # Bearer; Caddy has no base64, so the shell makes it. The
-            # variables go before Caddy starts. %% is systemd's escape for %.
+            # The values go into files in the proxy's tmpfs, which Caddy
+            # reads at each request ({file.*}): a writer can replace one
+            # while the proxy runs, by rename (an overwrite in place lets a
+            # request read it half written). The variables go before Caddy
+            # starts.
             "EGRESS_AUTH": "umask 077; "
-            + "".join(
-                f'printf "Basic %%s" "$(printf "{t.user}:%%s" "${t.env}" | base64 -w0)" >{t.basic}; '
-                + (f'printf "Bearer %%s" "${t.env}" >{t.bearer}; ' if t.api else "")
-                for t in self.tokens()
-            )
+            + "".join(t.shell() for t in self.tokens())
             + f"unset {' '.join(t.env for t in self.tokens())}; ",
             "EGRESS_INIT": (
                 f"Volume={self.ca}/root.crt:{INIT_CA}:ro\n"
@@ -273,14 +420,14 @@ class Egress:
             lambda m: {"BOX_NAME": self.box_name}.get(m.group(1), m.group(0)),
             (PLATFORM / "Caddyfile").read_text(),
         )
-        return base + "".join(h.caddy() for h in self.hosters)
+        return base + "".join(h.caddy() for h in self.sites)
 
     def environment(self) -> str:
         """Variables for SSH sessions in the sandbox (pam_env). Nothing
         rewrites SSH remotes to HTTPS: each remote takes the way of its
         scheme (SSH: the SSH proxy)."""
         lines = [f"NODE_EXTRA_CA_CERTS={SANDBOX_CA}"]
-        for h in self.hosters:
+        for h in self.sites:
             lines += h.environment()
         return "\n".join(lines) + "\n"
 
@@ -291,19 +438,14 @@ class Egress:
         (self.dir / "Caddyfile").write_text(self.caddyfile())
         (self.dir / "environment").write_text(self.environment())
         for t in self.tokens():
-            check_secret(
-                self.box_name,
-                t.attributes,
-                f"{t.label} token for {t.host}",
-                ", ".join(t.paths) or "the API",
-            )
+            check_secret(self.box_name, t.attributes, t.what, t.use)
             create_secret(self.box_name, t.podman, t.attributes)
 
     def write_ca(self) -> None:
         """A CA valid only for the hosters' names (name constraints), made
         again when they change. The key stays in run/, which only the
         proxy mounts."""
-        names = sorted({n for h in self.hosters for n in h.ca_names()})
+        names = sorted({n for h in self.sites for n in h.ca_names()})
         recorded = self.ca / "names"
         if (self.ca / "root.key").is_file() and (
             recorded.is_file() and recorded.read_text().split() == names
@@ -463,14 +605,14 @@ def box_secrets(box_name: str) -> list:
 
 
 def remove_unused_secrets(box_name: str, used: set) -> None:
-    """Deletes the box's Podman secrets its repos.toml no longer needs (all
+    """Deletes the box's Podman secrets its repos.toml and api_keys no longer need (all
     of them with an empty set). Run after the units are replaced: the
     proxies' old units still refer to them."""
     for name in box_secrets(box_name):
         if name in used:
             continue
         if succeeds(["podman", "secret", "rm", name], env=host_env()):
-            info(f"Removed the Podman secret {name}: no repository needs it now")
+            info(f"Removed the Podman secret {name}: nothing in the box needs it now")
         else:
             warn(f"could not remove the Podman secret {name}")
 

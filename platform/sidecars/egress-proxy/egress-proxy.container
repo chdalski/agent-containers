@@ -1,8 +1,9 @@
-# The box's egress proxy (Caddy, crun): the sandbox reaches GitHub and
-# GitLab here under their own names, with certificates from the proxy's CA;
-# the proxy adds the tokens on the way out, so no token enters the
-# sandbox. agent-containers renders this file when the box's repos.toml
-# needs a token, and writes the Caddyfile and the CA into <box>/run/egress-proxy/
+# The box's egress proxy (Caddy, crun): the sandbox reaches GitHub,
+# GitLab and the hosts of API keys here under their own names, with
+# certificates from the proxy's CA; the proxy adds the tokens and keys on
+# the way out, so none enters the sandbox. agent-containers renders this
+# file when the box's repos.toml needs a token or its box.toml has
+# api_keys, and writes the Caddyfile and the CA into <box>/run/egress-proxy/
 # (see README.md next to this file).
 
 [Unit]
