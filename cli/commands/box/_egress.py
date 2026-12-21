@@ -270,8 +270,11 @@ class GitLab(Hoster):
         # glab needs some token to run at all; the proxy replaces it.
         lines = ["GITLAB_TOKEN=replaced-by-the-egress-proxy"]
         if self.host != DEFAULT_HOST["gitlab"]:
-            port = "" if self.port == 443 else f":{self.port}"
-            lines.append(f"GITLAB_HOST={self.host}{port}")
+            # Without the port, also for a host on another one: glab
+            # finds a repository's project only from a remote whose host
+            # equals GITLAB_HOST, and a remote's host has no port. The
+            # proxy serves the host on 443 too.
+            lines.append(f"GITLAB_HOST={self.host}")
         return lines
 
 

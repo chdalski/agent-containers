@@ -21,6 +21,8 @@ RUN if [ -n "$APT_MIRROR" ]; then \
              /etc/apt/sources.list.d/ubuntu.sources; \
     fi
 
+# netcat-openbsd: the ssh_config of the SSH proxy reaches it with nc
+# (ProxyCommand).
 # apt-get upgrade: the Ubuntu image carries the updates up to its own
 # build; this takes those since then. It runs again whenever this layer is
 # built again, not at every build (the layer is cached).
@@ -28,6 +30,7 @@ RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
        openssh-server git curl ca-certificates tar gzip jq tmux \
+       netcat-openbsd \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /etc/ssh/ssh_host_*
 

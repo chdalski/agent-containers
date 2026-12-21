@@ -1116,7 +1116,11 @@ token set`, next to the three SSH projects.
 | push of a new branch, and deleting it | work |
 | `curl https://<host>:8443/api/v4/user` and without the port | the token's bot user, both ways; a `PRIVATE-TOKEN` the sandbox sends is removed |
 | a project of the host that is not in `repos.toml`, over https | no token: git asks for a user name |
-| the sandbox's environment | `GITLAB_TOKEN` is the placeholder, `GITLAB_HOST=<host>:8443` |
+| the sandbox's environment | `GITLAB_TOKEN` is the placeholder, `GITLAB_HOST=<host>` (without the port) |
+| glab 1.53 (Ubuntu 26.04), `GITLAB_HOST=<host>:8443` | `glab api` works; `glab repo view`, `issue list` in the https repository fail: "none of the git remotes … correspond to the GITLAB_HOST environment variable", the remote's host has no port |
+| glab, `GITLAB_HOST=<host>` | in the https repository: `repo view`, `issue create`, `issue list`, `mr create` after a push of a branch, `mr list` work, through the proxy on 443; glab prints the links GitLab gives (`:8443`) |
+| glab and gh in a repository with an SSH remote, ssh_config `HostName ssh-proxy` | fail: they take the remote's host from the ssh settings' `HostName` (`ssh-proxy`), which no hoster has. Also gh on github.com (a box from `claude-dev`). `glab repo view <group/project>` and `--repo` work. A `HostName` in `~/.ssh/config` does not help: the file in `/etc/ssh/ssh_config.d/` wins for glab |
+| the same with `HostName <host>`, `ProxyCommand nc ssh-proxy %p` | `glab repo view`, `issue list` work; fetch, push with a deploy key and with the host's key, a new clone, a clone by the URL without the port work; a project not in `repos.toml` stays refused |
 | MCP, `POST /api/v4/mcp` (`initialize`) with a token without the scope `mcp` | 403 `insufficient_scope`, `"scope":"mcp"` |
 | the same with the scope `mcp` | "Official GitLab MCP Server" 19.7.0 answers; `tools/list` lists its tools. GitLab CE, no license |
 

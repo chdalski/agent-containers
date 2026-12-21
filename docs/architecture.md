@@ -339,7 +339,7 @@ With the egress proxy, use `ForwardAgent no` ([why](security.md#ssh-access)).
 | `run/egress-proxy/Caddyfile` | `platform/sidecars/egress-proxy/Caddyfile` plus one part per hoster (`github.caddy`, `gitlab.caddy`), one site per API key, which sets its header on every request, and the sites of each login |
 | `run/egress-proxy/logins.json` | With `logins`: the keeper's settings, from `platform/sidecars/egress-proxy/logins.toml` |
 | `~/.config/systemd/user/agent-containers-<box>-login-sync.{service,timer}` | With `logins`: the copy of each refresh token into the Secret Service, every minute while the proxy runs |
-| `run/egress-proxy/environment` | For the sandbox: `NODE_EXTRA_CA_CERTS`; with `api`, placeholder tokens `GH_TOKEN`, `GITLAB_TOKEN` (the CLIs need one to run; the proxy replaces it), and `GITLAB_HOST` for a self-managed GitLab (`<host>:<port>` on another https port); the placeholder of each API key's `env` |
+| `run/egress-proxy/environment` | For the sandbox: `NODE_EXTRA_CA_CERTS`; with `api`, placeholder tokens `GH_TOKEN`, `GITLAB_TOKEN` (the CLIs need one to run; the proxy replaces it), and `GITLAB_HOST` for a self-managed GitLab (the host without its port: glab takes a repository's project only from a remote on that host, and the proxy serves the host on 443 too); the placeholder of each API key's `env` |
 | Podman secrets `agent-containers-<box>-<hoster>`, `…-key-<host>` | Attributes of the Secret Service entry, read by `platform/host/secret-service-driver.sh`, which `box up` installs to `~/.local/share/agent-containers/`. A secret names its driver by path and needs it to be deleted again. |
 
 The sandbox mounts the CA's certificate into
@@ -456,7 +456,7 @@ alone. So the SSH proxy ends SSH itself and picks the key by the path
 | `run/ssh-proxy/routes/hosts` | `<port> <host> <host's port>`: one port per git host; the port tells the proxy the host. A host whose URLs name a port (`ssh://git@host:2224/…`) gets that port, as git connects to it (`ssh -p`) whatever ssh_config says; the others one from 2200 up |
 | `run/ssh-proxy/routes/repos` | `<host> <path> <key>`: each SSH repository of `repos.toml` and its key's number |
 | `run/ssh-proxy/routes/known_hosts` | The box's git hosts' keys, from `~/.config/agent-containers/ssh_known_hosts` (`[host]:port` for a port other than 22) |
-| `run/ssh-proxy/ssh_config`, `known_hosts` | For the sandbox and init-workspace: each git host is `ssh-proxy` on its port, user `git`, no identity, no agent, checked against the proxy's host key (`HostKeyAlias ssh-proxy`) |
+| `run/ssh-proxy/ssh_config`, `known_hosts` | For the sandbox and init-workspace: each git host keeps its name (`HostName`), and `nc` carries the connection to `ssh-proxy` on its port (`ProxyCommand`); user `git`, no identity, no agent, checked against the proxy's host key (`HostKeyAlias ssh-proxy`). gh and glab take a remote's host from `HostName`: with `ssh-proxy` there they found no project |
 | Podman secrets `agent-containers-<box>-ssh-<host>[-<name>]` | As for tokens: the attributes of the Secret Service entry; `<name>`, the repository's directory, for a deploy key |
 | Volume `agent-containers-<box ID>-ssh-proxy-hostkeys` | The proxy's host key, made once |
 
@@ -471,7 +471,7 @@ sequenceDiagram
   participant git as git in the sandbox
   participant proxy as ssh-proxy
   participant hoster as GitHub
-  Note over git: remote git@github.com:owner/repo<br/>ssh_config: github.com is ssh-proxy:2200
+  Note over git: remote git@github.com:owner/repo<br/>ssh_config: github.com through nc ssh-proxy 2200
   git->>proxy: SSH as git, method none (git-ssh network)
   Note over git,proxy: host key checked as ssh-proxy's
   proxy->>proxy: git-route: git command? path in repos.toml?<br/>port 2200 is github.com, that path's key

@@ -31,6 +31,8 @@ Dockerfile may add anything, but must not undo them:
 - `/usr/local/bin/agent-containers-healthcheck` (bash, `/proc`): the
   sandbox unit's health check (see `common/sshd/healthcheck`)
 - git, curl and tar: Orca creates worktrees and installs its server
+- `nc` (OpenBSD netcat): ssh reaches the SSH proxy with it (the
+  `ProxyCommand` that `box up` writes)
 
 ## A new base
 

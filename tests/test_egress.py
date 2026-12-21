@@ -167,7 +167,8 @@ def test_a_missing_ca_stops_box_up(make_box):
 
 def test_glab_gets_the_hosts_port(make_box):
     describe()
-    assert "GITLAB_HOST=git.example.test:8443" in load(make_box, SELF).environment()
+    # Without the port: glab compares it with the remotes' hosts.
+    assert "GITLAB_HOST=git.example.test" in load(make_box, SELF).environment()
 
 
 # The Caddyfile

@@ -159,9 +159,13 @@ class SshProxy:
         }
 
     def ssh_config(self) -> str:
-        """The sandbox's ssh settings: each git host is the proxy, on its
-        port, checked against the proxy's host key. No identity and no
-        agent: the proxy holds the keys."""
+        """The sandbox's ssh settings: each git host is reached through
+        the proxy, on its port, checked against the proxy's host key. No
+        identity and no agent: the proxy holds the keys.
+
+        HostName stays the git host, and nc carries the connection to the
+        proxy: gh and glab take a remote's host from HostName (as ssh -G
+        gives it), and with HostName ssh-proxy they knew no project."""
         lines = [
             "# Written by agent-containers box up: git over SSH goes through the",
             "# box's SSH proxy, which holds the keys.",
@@ -169,8 +173,9 @@ class SshProxy:
         for host, port in self.ports.items():
             lines += [
                 f"Host {host}",
-                f"  HostName {ALIAS}",
+                f"  HostName {host}",
                 f"  Port {port}",
+                f"  ProxyCommand nc {ALIAS} %p",
                 "  User git",
                 f"  HostKeyAlias {ALIAS}",
                 f"  GlobalKnownHostsFile {SANDBOX_KNOWN_HOSTS}",

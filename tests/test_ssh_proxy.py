@@ -106,7 +106,8 @@ def test_the_sandbox_sends_each_host_to_its_port_without_a_key(make_box):
     config = proxy(make_box).ssh_config()
     github = config.split("Host github.com\n")[1].split("Host ")[0]
     for line in (
-        "HostName ssh-proxy", "Port 2200", "User git", "HostKeyAlias ssh-proxy",
+        "HostName github.com", "Port 2200", "ProxyCommand nc ssh-proxy %p",
+        "User git", "HostKeyAlias ssh-proxy",
         f"GlobalKnownHostsFile {_ssh_proxy.SANDBOX_KNOWN_HOSTS}",
         "StrictHostKeyChecking yes", "IdentityFile none", "IdentityAgent none",
     ):  # fmt: skip
