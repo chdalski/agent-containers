@@ -30,6 +30,8 @@ Network=${EGRESS_NETWORK}
 Volume=${BOX_DIR}/run/egress-proxy/Caddyfile:/etc/caddy/Caddyfile:ro,z
 # The CA; only its certificate goes into the sandbox.
 Volume=${BOX_DIR}/run/egress-proxy/ca:/etc/caddy/ca:ro,z
+# The CAs of self-managed hosts (config.toml: ca), one file per host.
+Volume=${BOX_DIR}/run/egress-proxy/upstream-ca:/etc/caddy/upstream-ca:ro,z
 # With logins: the keeper's settings (keeper.py).
 ${EGRESS_LOGINS_VOLUME}
 # One secret per token (TOKEN_<n>): a reference into the host's Secret

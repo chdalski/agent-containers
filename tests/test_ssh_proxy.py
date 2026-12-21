@@ -7,7 +7,7 @@ import subprocess
 import pytest
 from conftest import ID
 
-from cli import quadlet
+from cli import config, quadlet
 from cli.commands.box import _ssh_proxy
 from cli.commands.box._box import Box
 from cli.common import Fail
@@ -146,10 +146,16 @@ def test_the_box_lists_its_keys_with_its_tokens(make_box):
     }
 
 
-def test_a_known_host_is_kept_and_a_new_one_confirmed(tmp_path, monkeypatch):
-    (tmp_path / _ssh_proxy.KNOWN_HOSTS).write_text(
-        "# confirmed\ngitlab.com ssh-ed25519 AAAAold\n"
-    )
+@pytest.fixture
+def box_dir(tmp_path):
+    box = tmp_path / "box"
+    box.mkdir()
+    return box
+
+
+def test_a_known_host_is_kept_and_a_new_one_confirmed(box_dir, monkeypatch):
+    machine = config.known_hosts_path()
+    machine.write_text("# confirmed\ngitlab.com ssh-ed25519 AAAAold\n")
     asked = []
     monkeypatch.setattr(
         _ssh_proxy, "github_keys", lambda: ["github.com ssh-ed25519 AAAAgh"]
@@ -157,15 +163,36 @@ def test_a_known_host_is_kept_and_a_new_one_confirmed(tmp_path, monkeypatch):
     monkeypatch.setattr(
         _ssh_proxy, "scanned_keys", lambda host, path: asked.append(host) or []
     )
-    lines = _ssh_proxy.confirm_known_hosts(tmp_path, ["gitlab.com", "github.com"])
+    lines = _ssh_proxy.confirm_known_hosts(box_dir, ["gitlab.com", "github.com"])
     assert lines == "gitlab.com ssh-ed25519 AAAAold\ngithub.com ssh-ed25519 AAAAgh\n"
     assert asked == []
-    stored = (tmp_path / _ssh_proxy.KNOWN_HOSTS).read_text()
+    stored = machine.read_text()
     assert stored.startswith("# confirmed\ngitlab.com ssh-ed25519 AAAAold\n")
     assert stored.endswith("github.com ssh-ed25519 AAAAgh\n")
 
 
-def test_without_a_terminal_a_scanned_key_is_not_trusted(tmp_path, monkeypatch):
+def test_a_boxs_own_keys_move_to_the_machine(box_dir, monkeypatch):
+    # From before the keys were kept per machine: confirmed already, so
+    # nothing is asked, and every box has them from then on.
+    (box_dir / _ssh_proxy.KNOWN_HOSTS).write_text(
+        "# old\ngit.example.org ssh-ed25519 AAAAx\n"
+    )
+    monkeypatch.setattr(_ssh_proxy, "scanned_keys", lambda host, path: 1 / 0)
+    lines = _ssh_proxy.confirm_known_hosts(box_dir, ["git.example.org"])
+    assert lines == "git.example.org ssh-ed25519 AAAAx\n"
+    assert not (box_dir / _ssh_proxy.KNOWN_HOSTS).exists()
+    assert config.known_hosts_path().read_text().startswith("# The SSH host keys")
+
+
+def test_two_different_keys_for_one_host_stop_box_up(box_dir):
+    config.known_hosts_path().write_text("git.example.org ssh-ed25519 AAAAa\n")
+    (box_dir / _ssh_proxy.KNOWN_HOSTS).write_text("git.example.org ssh-ed25519 AAAAb\n")
+    with pytest.raises(Fail, match="different SSH host keys for git.example.org"):
+        _ssh_proxy.confirm_known_hosts(box_dir, ["git.example.org"])
+    assert (box_dir / _ssh_proxy.KNOWN_HOSTS).exists()
+
+
+def test_without_a_terminal_a_scanned_key_is_not_trusted(box_dir, monkeypatch):
     monkeypatch.setattr(
         _ssh_proxy.subprocess,
         "run",
@@ -175,11 +202,11 @@ def test_without_a_terminal_a_scanned_key_is_not_trusted(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(_ssh_proxy.sys.stdin, "isatty", lambda: False)
     with pytest.raises(Fail, match="not confirmed"):
-        _ssh_proxy.confirm_known_hosts(tmp_path, ["git.example.org"])
-    assert not (tmp_path / _ssh_proxy.KNOWN_HOSTS).exists()
+        _ssh_proxy.confirm_known_hosts(box_dir, ["git.example.org"])
+    assert not config.known_hosts_path().exists()
 
 
-def test_a_host_on_another_port_is_scanned_there(tmp_path, monkeypatch):
+def test_a_host_on_another_port_is_scanned_there(box_dir, monkeypatch):
     calls = []
 
     def scan(cmd, **kw):
@@ -191,7 +218,7 @@ def test_a_host_on_another_port_is_scanned_there(tmp_path, monkeypatch):
     monkeypatch.setattr(_ssh_proxy.subprocess, "run", scan)
     monkeypatch.setattr(_ssh_proxy.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda prompt: "y")
-    lines = _ssh_proxy.confirm_known_hosts(tmp_path, ["[git.example.org]:2224"])
+    lines = _ssh_proxy.confirm_known_hosts(box_dir, ["[git.example.org]:2224"])
     assert calls[0][-3:] == ["-p", "2224", "git.example.org"]
     assert lines == "[git.example.org]:2224 ssh-ed25519 AAAAx\n"
 

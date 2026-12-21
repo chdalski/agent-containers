@@ -314,6 +314,11 @@ class Box:
                 f"Wrote {self.dir}/{_repos.FILE} from repo in {_settings.FILE} and "
                 f"{_repos.LEGACY}, and removed those."
             )
+        for host in _repos.move_types(self.dir, self.repos):
+            info(
+                f"Moved the type of {host} from {self.dir}/{_repos.FILE} to "
+                f"{config.PATH}: its description is the same for every box"
+            )
 
     def sidecar_services(self) -> list:
         return [quadlet.service(unit) for unit, _ in self.sidecars.values()]

@@ -28,9 +28,9 @@
 # [hosts."github.com"]
 # api = true             # gh, the API and MCP get the host's token
 #                        # (default: false, git only)
-# [hosts."git.example.org"]
-# type = "gitlab"        # a self-managed GitLab; github.com and gitlab.com
-#                        # are known, other hosts get no token without it
+# github.com and gitlab.com are built in; a self-managed host is described
+# once for every box: agent-containers host add git.example.org --type gitlab
+# (other hosts get no token)
 #
 # A host has one token per box: git on its https repositories, and with
 # api the API and MCP, act with the token's permissions. A repository with

@@ -228,7 +228,16 @@ token's permissions while the box runs, but cannot take the token away.
   change. Whoever reads it can make certificates for the hosters' names
   that the sandbox trusts.
 - **Upstream DNS:** the proxy resolves the hosters through `9.9.9.9` and
-  `1.1.1.1` (IPv4), because inside the box their names point to itself.
+  `1.1.1.1` (IPv4), because inside the box their names point to itself. A
+  self-managed host ([config.toml](reference.md#host-configuration)) it
+  resolves through the host's DNS (pasta's forwarder), so a LAN's or a
+  VPN's DNS server decides where its token goes; the host's certificate,
+  checked against its `ca` or the public CAs, decides whether it goes
+  there. A wrong `ca` (a CA that signs for anyone) lets that DNS server
+  take the token.
+- **Host descriptions** belong to the host user: `config.toml` and its
+  `ca` files, like `repos.toml`. The sandbox cannot change them. A
+  description gives no box anything until its `repos.toml` names the host.
 - **During `box up`** the CLI reads the token once to check it, in
   memory only.
 - A taken-over proxy can pass its tokens out through the sandbox, which
@@ -244,7 +253,8 @@ paths of `repos.toml` only, each with its key (the host's, or with
 `deploy_key` the repository's own), and runs them at the git host itself. No shell, no TTY, no
 forwarding; a path that is not in `repos.toml`, or one with `..` or other
 characters, is refused before anything reaches the host. The git hosts'
-keys are confirmed once and kept in `<box>/ssh_known_hosts`; GitHub's
+keys are confirmed once per machine and kept in
+`~/.config/agent-containers/ssh_known_hosts`, for every box; GitHub's
 come from its API over TLS, any other host's from `ssh-keyscan` after you
 compared the fingerprints.
 

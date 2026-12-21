@@ -10,7 +10,8 @@ deploy key under `… key deploy_key host <host> repo <path>`
 to the proxy, one port per host; the proxy allows git's commands for the
 repositories of repos.toml only and runs them at the host with the
 repository's key (platform/sidecars/ssh-proxy/git-route). The git hosts'
-own keys are confirmed once and kept in the box's ssh_known_hosts. See
+own keys are confirmed once per machine and kept next to config.toml
+(ssh_known_hosts), for every box. See
 platform/sidecars/ssh-proxy/README.md.
 """
 
@@ -20,7 +21,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from ... import quadlet
+from ... import config, quadlet
 from ...common import REPO_DIR, Fail, host_env, info, run
 from ._egress import DEPLOY_KEY, check_secret, create_secret, secret_attributes
 from ._repos import Repos
@@ -33,8 +34,8 @@ IMAGE = "localhost/agent-containers-ssh-proxy"
 ALIAS = "ssh-proxy"
 # The first git host's port; the next ones count up.
 FIRST_PORT = 2200
-# The git hosts' keys, confirmed once; in the box directory, not run/: a
-# trust decision to keep.
+# A box's own file of the git hosts' keys, from before they were kept once
+# per machine (config.known_hosts_path); box up merges it into that.
 KNOWN_HOSTS = "ssh_known_hosts"
 # Where the sandbox and init-workspace see their files.
 SANDBOX_CONFIG = "/etc/ssh/ssh_config.d/agent-containers-ssh-proxy.conf"
@@ -272,16 +273,50 @@ def scanned_keys(host: str, path: Path) -> list:
     return lines
 
 
+HEADER = (
+    "# The SSH host keys of the git hosts the boxes' SSH proxies reach\n"
+    "# (repos.toml), confirmed once for every box of this host. Delete a\n"
+    "# host's lines to fetch them again.\n"
+)
+
+
+def merge_box_known_hosts(box_dir: Path, path: Path, text: str) -> str:
+    """A box's own ssh_known_hosts, from before the keys were kept per
+    machine, merged into the machine's text: its hosts were confirmed
+    already. Two different keys for one host stop box up. The box's file
+    is removed once merged."""
+    own = box_dir / KNOWN_HOSTS
+    if not own.is_file() or own.resolve() == path.resolve():
+        return text
+    known = known_hosts_lines(text)
+    added = []
+    for host, lines in known_hosts_lines(own.read_text()).items():
+        if host not in known:
+            added += lines
+        elif sorted(known[host]) != sorted(lines):
+            raise Fail(
+                f"{own} and {path} hold different SSH host keys for {host}; keep "
+                f"the right ones in {path} and delete {own}",
+                2,
+            )
+    if added:
+        text = text.rstrip("\n") + "\n" + "\n".join(added) + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    own.unlink()
+    info(f"Moved the SSH host keys of {own} to {path}, for every box")
+    return text
+
+
 def confirm_known_hosts(box_dir: Path, hosts: list) -> str:
-    """The git hosts' keys for the proxy, from the box's ssh_known_hosts;
-    hosts as known_hosts names them (name, or [name]:port). A host missing
-    there is added: GitHub's from its API, any other's by
-    ssh-keyscan once the user confirmed it."""
-    path = box_dir / KNOWN_HOSTS
-    text = path.read_text() if path.is_file() else (
-        "# The SSH host keys of the git hosts the box's SSH proxy reaches\n"
-        "# (repos.toml), confirmed once. Delete a host's lines to fetch them again.\n"
-    )  # fmt: skip
+    """The git hosts' keys for the proxy, from the machine's ssh_known_hosts
+    (and a box's own one from before, merged into it); hosts as
+    known_hosts names them (name, or [name]:port). A host missing there is
+    added: GitHub's from its API, any other's by ssh-keyscan once the user
+    confirmed it, for every box from then on."""
+    path = config.known_hosts_path()
+    text = path.read_text() if path.is_file() else HEADER
+    text = merge_box_known_hosts(box_dir, path, text)
     known = known_hosts_lines(text)
     added = []
     for host in hosts:
@@ -291,6 +326,7 @@ def confirm_known_hosts(box_dir: Path, hosts: list) -> str:
         known[host] = lines
         added += lines
     if added:
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text.rstrip("\n") + "\n" + "\n".join(added) + "\n")
         info(f"Added the SSH host keys of the git hosts to {path}")
     return "".join(line + "\n" for host in hosts for line in known[host])

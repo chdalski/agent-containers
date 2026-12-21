@@ -31,8 +31,8 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-from ... import quadlet
-from ...common import REPO_DIR, Fail, host_env, info, run, succeeds, warn
+from ... import config, quadlet
+from ...common import PROG, REPO_DIR, Fail, host_env, info, run, succeeds, warn
 from . import _repos, _settings
 from ._repos import DEFAULT_HOST, HOST, Repos
 
@@ -57,6 +57,10 @@ SANDBOX_CA = "/usr/local/share/ca-certificates/agent-containers-egress-proxy.crt
 INIT_CA = "/etc/agent-containers/egress-proxy-ca.crt"
 # The proxy's tmpfs with the Authorization values (egress-proxy.container).
 TOKENS = "/run/egress-tokens"
+# Where the proxy sees the CAs of self-managed hosts, and the public ones
+# (Alpine's bundle, in Caddy's image), for a host without its own.
+UPSTREAM_CA = "/etc/caddy/upstream-ca"
+PUBLIC_CAS = "/etc/ssl/certs/ca-certificates.crt"
 KEEPER_CONFIG = "/etc/caddy/logins.json"
 IMAGE = "localhost/agent-containers-egress-proxy"
 # The logins a box can name, and the keeper's ports in the proxy: its
@@ -162,6 +166,10 @@ class Hoster:
         self.box_id = box_id
         self.host = host.name
         self.api = host.api
+        # A self-managed host (config.toml): its port and CA.
+        self.self_managed = host.self_managed
+        self.port = host.port
+        self.ca = host.ca
         self.repos = [r.path for r in repos]
         # One token per host: a list all the same, as Egress counts them.
         self.tokens = [Token(self, self.repos)]
@@ -174,6 +182,27 @@ class Hoster:
         """The names the CA may sign; each covers its subdomains."""
         return [self.host]
 
+    @property
+    def ca_file(self) -> str:
+        """The CA file the proxy checks the host's certificate against."""
+        return f"{UPSTREAM_CA}/{self.host}.crt" if self.ca else PUBLIC_CAS
+
+    @property
+    def upstream(self) -> str:
+        """The Caddyfile snippet, with its arguments, that reaches the host."""
+        if self.self_managed:
+            return f"upstream_host {self.host} {self.port} {self.ca_file}"
+        return f"upstream {self.host}"
+
+    @property
+    def site(self) -> str:
+        """The proxy's site address: the name, and with another https port
+        that port too, as git and the API's links use the port the host
+        names (on 443 the sandbox reaches it without one as well)."""
+        return (
+            self.host if self.port == 443 else f"{self.host}, {self.host}:{self.port}"
+        )
+
     def caddy(self) -> str:
         """This hoster's part of the Caddyfile."""
         handles = ""
@@ -185,12 +214,13 @@ class Hoster:
                 f"\t@repo_{t.index} path {paths}\n"
                 f"\thandle @repo_{t.index} {{\n"
                 f'\t\trequest_header Authorization "{{file.{t.basic}}}"\n'
-                f"\t\timport upstream {self.host}\n"
+                f"\t\timport {self.upstream}\n"
                 "\t}\n"
             )
         [token] = self.tokens
         values = {
-            "HOST": self.host,
+            "SITE": self.site,
+            "UPSTREAM": self.upstream,
             "REPO_HANDLES": handles.rstrip("\n"),
             # Without api the sandbox's own header goes too: nothing it sends
             # passes as a login.
@@ -240,7 +270,8 @@ class GitLab(Hoster):
         # glab needs some token to run at all; the proxy replaces it.
         lines = ["GITLAB_TOKEN=replaced-by-the-egress-proxy"]
         if self.host != DEFAULT_HOST["gitlab"]:
-            lines.append(f"GITLAB_HOST={self.host}")
+            port = "" if self.port == 443 else f":{self.port}"
+            lines.append(f"GITLAB_HOST={self.host}{port}")
         return lines
 
 
@@ -621,6 +652,7 @@ class Egress:
         """Everything the units need before they start; leaves what exists."""
         self.dir.mkdir(exist_ok=True)
         self.write_ca()
+        self.write_upstream_cas()
         (self.dir / "Caddyfile").write_text(self.caddyfile())
         (self.dir / "environment").write_text(self.environment())
         keeper = self.dir / "logins.json"
@@ -635,9 +667,37 @@ class Egress:
                     f"box {self.box_name}: no {g.name} login kept yet; log in once "
                     "in the box (for claude: /login), the proxy keeps it"
                 )
+        box_dir = self.dir.parent.parent
         for t in self.tokens():
-            check_secret(self.box_name, t.attributes, t.what, t.use)
+            check_secret(
+                self.box_name, t.attributes, t.what, t.use,
+                command=f"{PROG} box token set {t.host} {box_dir}",
+            )  # fmt: skip
             create_secret(self.box_name, t.podman, t.attributes)
+
+    def write_upstream_cas(self) -> None:
+        """The CAs of the self-managed hosts (config.toml: ca), copied into
+        run/ for the proxy's mount; the directory exists even when empty,
+        as the unit mounts it."""
+        target = self.dir / "upstream-ca"
+        target.mkdir(exist_ok=True)
+        wanted = {}
+        for h in self.hosters:
+            if not h.ca:
+                continue
+            if not h.ca.is_file():
+                raise Fail(
+                    f'{config.PATH}: [hosts."{h.host}"] ca: {h.ca} is not a file', 2
+                )
+            text = h.ca.read_text()
+            if "-----BEGIN CERTIFICATE-----" not in text:
+                raise Fail(f"{h.ca}: no PEM certificate (ca of {h.host})", 2)
+            wanted[f"{h.host}.crt"] = text
+        for old in target.iterdir():
+            if old.name not in wanted:
+                old.unlink()
+        for name, text in wanted.items():
+            (target / name).write_text(text)
 
     def write_ca(self) -> None:
         """A CA valid only for the hosters' names (name constraints), made
@@ -675,16 +735,23 @@ class Egress:
 
 
 def check_secret(box_name: str, attributes: list, what: str, use: str,
-                 source: str = "") -> None:  # fmt: skip
+                 source: str = "", command: str = "") -> None:  # fmt: skip
     """The entry must be in the Secret Service, or its sidecar never
     starts. A locked one asks to unlock here. source: how secret-tool gets
-    the value (empty: it asks)."""
+    the value (empty: it asks); command: ours that stores it, named
+    instead of secret-tool."""
     found = subprocess.run(
         ["secret-tool", "lookup", *attributes],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         check=False,
     ).stdout
+    if not found.strip() and command:
+        raise Fail(
+            f"no {what} for box {box_name} in the Secret Service; store one for "
+            f"{use} with: {command}",
+            2,
+        )
     if not found.strip():
         raise Fail(
             f"no {what} for box {box_name} in the Secret Service; store one for "

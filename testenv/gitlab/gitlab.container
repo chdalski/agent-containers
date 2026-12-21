@@ -15,14 +15,17 @@ HostName=${HOST}
 # (pasta's host.containers.internal); 127.0.0.1 they do not reach. SSH on
 # another port than 22, as rootless Podman cannot publish 22, and as many a
 # self-managed GitLab does.
-PublishPort=${ADDRESS}:${HTTP_PORT}:${HTTP_PORT}
+PublishPort=${ADDRESS}:${HTTPS_PORT}:${HTTPS_PORT}
 PublishPort=${ADDRESS}:${SSH_PORT}:22
 Volume=agent-containers-testenv-gitlab-config:/etc/gitlab
 Volume=agent-containers-testenv-gitlab-logs:/var/log/gitlab
 Volume=agent-containers-testenv-gitlab-data:/var/opt/gitlab
+# Its certificate, from the CA testenv-gitlab makes (run/tls/): like a
+# company's GitLab with a certificate of the company's own CA.
+Volume=${TLS_DIR}/server:/etc/gitlab/ssl:ro,z
 ShmSize=256m
 # Small: one test user, a few projects.
-Environment=GITLAB_OMNIBUS_CONFIG="external_url 'http://${HOST}:${HTTP_PORT}'; gitlab_rails['gitlab_shell_ssh_port'] = ${SSH_PORT}; puma['worker_processes'] = 0; sidekiq['concurrency'] = 5; prometheus_monitoring['enable'] = false; registry['enable'] = false; gitlab_kas['enable'] = false; gitlab_rails['usage_ping_enabled'] = false"
+Environment=GITLAB_OMNIBUS_CONFIG="external_url 'https://${HOST}:${HTTPS_PORT}'; letsencrypt['enable'] = false; gitlab_rails['gitlab_shell_ssh_port'] = ${SSH_PORT}; puma['worker_processes'] = 0; sidekiq['concurrency'] = 5; prometheus_monitoring['enable'] = false; registry['enable'] = false; gitlab_kas['enable'] = false; gitlab_rails['usage_ping_enabled'] = false"
 
 [Service]
 # The first start sets GitLab up for some minutes.

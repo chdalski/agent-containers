@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """A self-managed GitLab CE for tests, as a Quadlet unit (README.md).
 
-  testenv-gitlab up              start it (first start: some minutes)
+  testenv-gitlab up              start it (first start: some minutes) and
+                                 describe it for the boxes (host add)
   testenv-gitlab seed            groups, subgroups, projects
   testenv-gitlab box BOX_DIR     keys and a token for a box, its repos.toml
   testenv-gitlab down            stop it
@@ -9,12 +10,14 @@
 
 Standard library only, like the CLI. It reaches GitLab on the host's
 address; the boxes reach it under HOST, which public DNS (sslip.io)
-resolves to 169.254.1.2, the host as the containers see it.
+resolves to 169.254.1.2, the host as the containers see it. GitLab's
+certificate comes from a CA of its own (run/tls/), like a company's.
 """
 
 import argparse
 import json
 import secrets
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -28,26 +31,32 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO))
 
+from cli import config
 from cli.commands.box._box import Box
 from cli.commands.box._egress import DEPLOY_KEY, secret_attributes
 
 IMAGE = "docker.io/gitlab/gitlab-ce:19.7.0-ce.0"
 HOST = "gitlab.169-254-1-2.sslip.io"
-HTTP_PORT = 8929
+HTTPS_PORT = 8443
 SSH_PORT = 2224
 UNIT = "agent-containers-testenv-gitlab"
 UNIT_DIR = (
     Path.home() / ".config" / "containers" / "systemd" / "agent-containers-testenv"
 )
 VOLUMES = [f"{UNIT}-{v}" for v in ("config", "logs", "data")]
-# Gitignored: the root user's API token, for this script only.
+# Gitignored: the root user's API token, for this script only, and the
+# CA with GitLab's certificate.
 ROOT_TOKEN = HERE / "run" / "root-token"
+TLS = HERE / "run" / "tls"
+CLI = str(REPO / "agent-containers")
 # The projects, and the key each gets in a box: its own deploy key, or
 # the host's key (an SSH key of the root user).
+# https: through the egress proxy with the host's token.
 PROJECTS = {
     "agent-containers/ac-sub1/sub1-project1": "deploy_key",
     "agent-containers/ac-sub1/sub1-project2": "ssh",
     "agent-containers/ac-sub2/sub2-project1": "deploy_key",
+    "agent-containers/ac-sub2/sub2-project2": "https",
 }
 TOP_GROUP = "agent-containers"
 
@@ -72,7 +81,44 @@ def address() -> str:
 
 
 def base() -> str:
-    return f"http://{address()}:{HTTP_PORT}"
+    return f"https://{address()}:{HTTPS_PORT}"
+
+
+def tls_context() -> ssl.SSLContext:
+    """GitLab's CA; by its address, which the certificate does not name."""
+    context = ssl.create_default_context(cafile=str(TLS / "ca.crt"))
+    context.check_hostname = False
+    return context
+
+
+def make_tls() -> None:
+    """A CA and GitLab's certificate for HOST, once (run/tls/)."""
+    server = TLS / "server"
+    if (server / f"{HOST}.crt").is_file():
+        return
+    server.mkdir(parents=True, exist_ok=True)
+    TLS.chmod(0o700)
+    run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
+         "ec_paramgen_curve:P-256", "-nodes", "-days", "3650",
+         "-keyout", str(TLS / "ca.key"), "-out", str(TLS / "ca.crt"),
+         "-subj", "/CN=agent-containers testenv CA",
+         "-addext", "basicConstraints=critical,CA:TRUE",
+         "-addext", "keyUsage=critical,keyCertSign,cRLSign"])  # fmt: skip
+    run(["openssl", "req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+         "-nodes", "-keyout", str(server / f"{HOST}.key"),
+         "-out", str(TLS / "server.csr"), "-subj", f"/CN={HOST}"])  # fmt: skip
+    ext = TLS / "server.ext"
+    # The key identifiers: Python's strict check wants them.
+    ext.write_text(
+        f"subjectAltName=DNS:{HOST}\nextendedKeyUsage=serverAuth\n"
+        "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n"
+    )
+    run(["openssl", "x509", "-req", "-in", str(TLS / "server.csr"),
+         "-CA", str(TLS / "ca.crt"), "-CAkey", str(TLS / "ca.key"),
+         "-CAcreateserial", "-days", "825", "-extfile", str(ext),
+         "-out", str(server / f"{HOST}.crt")])  # fmt: skip
+    # GitLab's nginx reads the key as root of the container's namespace.
+    (server / f"{HOST}.key").chmod(0o644)
 
 
 # Up and down
@@ -82,9 +128,11 @@ def up(_args) -> None:
     if subprocess.run(["podman", "image", "exists", IMAGE], check=False).returncode:
         print(f"Pulling {IMAGE} …")
         run(["podman", "pull", "-q", IMAGE])
+    make_tls()
     values = {
         "IMAGE": IMAGE, "HOST": HOST, "ADDRESS": address(),
-        "HTTP_PORT": str(HTTP_PORT), "SSH_PORT": str(SSH_PORT),
+        "HTTPS_PORT": str(HTTPS_PORT), "SSH_PORT": str(SSH_PORT),
+        "TLS_DIR": str(TLS),
     }  # fmt: skip
     text = (HERE / "gitlab.container").read_text()
     for key, value in values.items():
@@ -100,11 +148,16 @@ def up(_args) -> None:
         try:
             # Not /-/readiness: GitLab answers it only from its
             # monitoring_whitelist (localhost), others get 404.
-            with urllib.request.urlopen(f"{base()}/users/sign_in", timeout=10) as r:
+            with urllib.request.urlopen(
+                f"{base()}/users/sign_in", timeout=10, context=tls_context()
+            ) as r:
                 if r.status == 200:
-                    print(
-                        f"OK: GitLab is up: {base()} (boxes: {HOST}, SSH port {SSH_PORT})"
-                    )
+                    print(f"OK: GitLab is up: {base()}")
+                    # The boxes' description of it: the same as for a
+                    # company's GitLab.
+                    print(run([CLI, "host", "add", HOST, "--type", "gitlab",
+                               "--ca", str(TLS / "ca.crt"),
+                               "--port", str(HTTPS_PORT)]).rstrip())  # fmt: skip
                     return
         except (OSError, urllib.error.URLError):
             pass
@@ -129,7 +182,9 @@ def remove(args) -> None:
         subprocess.run(["podman", "volume", "rm", "-f", volume], check=False,
                        capture_output=True)  # fmt: skip
     ROOT_TOKEN.unlink(missing_ok=True)
-    print("OK: GitLab is removed with its data. Keys and tokens stored for boxes "
+    subprocess.run([CLI, "host", "remove", HOST], check=False, capture_output=True)
+    print("OK: GitLab is removed with its data and its description (host "
+          "remove). Its CA stays in run/tls/; keys and tokens stored for boxes "
           "stay in the Secret Service.")  # fmt: skip
 
 
@@ -147,7 +202,7 @@ def api(method: str, path: str, data=None, token=None):
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=60) as r:
+        with urllib.request.urlopen(request, timeout=60, context=tls_context()) as r:
             body = r.read()
             return json.loads(body) if body else None
     except urllib.error.HTTPError as e:
@@ -233,9 +288,9 @@ def new_key(comment: str) -> tuple:
         return key.read_text(), (Path(d) / "key.pub").read_text().strip()
 
 
-def known_hosts(box_dir: Path) -> None:
-    """GitLab's SSH host keys into the box's ssh_known_hosts, under the
-    name the SSH proxy checks ([HOST]:SSH_PORT): scanned here, from the
+def known_hosts() -> None:
+    """GitLab's SSH host keys into the machine's ssh_known_hosts, under the
+    name the SSH proxies check ([HOST]:SSH_PORT): scanned here, from the
     server this script started, so there is nothing to confirm."""
     name = f"[{HOST}]:{SSH_PORT}"
     scanned = run(["ssh-keyscan", "-q", "-p", str(SSH_PORT), address()])
@@ -243,12 +298,10 @@ def known_hosts(box_dir: Path) -> None:
              if line and not line.startswith("#")]  # fmt: skip
     if not lines:
         fail(f"ssh-keyscan found no host key at {address()}:{SSH_PORT}")
-    path = box_dir / "ssh_known_hosts"
-    old = path.read_text().splitlines() if path.is_file() else [
-        "# The SSH host keys of the git hosts the box's SSH proxy reaches",
-        "# (repos.toml), confirmed once. Delete a host's lines to fetch them again.",
-    ]  # fmt: skip
+    path = config.known_hosts_path()
+    old = path.read_text().splitlines() if path.is_file() else []
     kept = [line for line in old if not line.startswith(name + " ")]
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(kept + lines) + "\n")
 
 
@@ -289,23 +342,31 @@ def box(args) -> None:
     expires = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 300 * 86400))
     token = api("POST", f"groups/{top['id']}/access_tokens", {
         "name": title, "access_level": 30, "expires_at": expires,
-        "scopes": ["api", "read_repository", "write_repository"],
+        "scopes": ["api", "read_repository", "write_repository", "mcp"],
     })["token"]  # fmt: skip
-    store(f"agent-containers {b.name} gitlab {HOST}",
-          secret_attributes(b.id, "gitlab", HOST), token)  # fmt: skip
-    print(f"Group access token for {TOP_GROUP}/ (Developer)")
-    known_hosts(b.dir)
-    print(f"Host keys of {HOST}:{SSH_PORT} in {b.dir}/ssh_known_hosts")
+    run([CLI, "box", "token", "set", HOST, str(b.dir)], input=token)
+    print(f"Group access token for {TOP_GROUP}/ (Developer), box token set")
+    known_hosts()
+    print(f"Host keys of {HOST}:{SSH_PORT} in {config.known_hosts_path()}")
     listed = (
         (b.dir / "repos.toml").read_text() if (b.dir / "repos.toml").is_file() else ""
     )
     for path, way in PROJECTS.items():
-        url = f"ssh://git@{HOST}:{SSH_PORT}/{path}.git"
+        if way == "https":
+            url = f"https://{HOST}:{HTTPS_PORT}/{path}.git"
+        else:
+            url = f"ssh://git@{HOST}:{SSH_PORT}/{path}.git"
         if f'"{url}"' in listed:
             continue
-        cmd = [str(REPO / "agent-containers"), "box", "repo", "add", url, str(b.dir)]
+        cmd = [CLI, "box", "repo", "add", url, str(b.dir)]
         run(cmd + (["--deploy-key"] if way == "deploy_key" else []))
         print(f"repos.toml: {url}")
+    # glab, the API and MCP get the token too.
+    table = f'[hosts."{HOST}"]'
+    if table not in listed:
+        with (b.dir / "repos.toml").open("a") as f:
+            f.write(f"\n{table}\napi = true\n")
+        print(f"repos.toml: {table} api = true")
     print(f"OK: next: {REPO / 'agent-containers'} box up {b.dir}")
 
 

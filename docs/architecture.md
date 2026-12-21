@@ -114,14 +114,16 @@ rename removes what the former name left. Then:
 4. Chooses the outbound subnet (once per network) and writes the
    gateway's rules from `gateway.toml` into `run/gateway/gateway.nft`.
 5. With the egress proxy: writes the CA, the Caddyfile and the sandbox's
-   environment; checks with `secret-tool lookup` that each token exists (a
+   environment, and copies the CAs of the self-managed hosts it uses; checks with `secret-tool lookup` that each token exists (a
    locked Secret Service asks to unlock) and with `secret-tool search`
    that exactly one entry matches; creates one Podman secret per token
    with the attributes only; warns if `ForwardAgent` is on for the box's
    hostname.
 6. With the SSH proxy: writes its routes and the sandbox's ssh settings;
-   adds a git host missing in `ssh_known_hosts` (GitHub's keys from its
-   API, any other's by `ssh-keyscan` once you confirmed the fingerprints);
+   adds a git host missing in `~/.config/agent-containers/ssh_known_hosts`
+   (GitHub's keys from its API, any other's by `ssh-keyscan` once you
+   confirmed the fingerprints), once for every box; merges a box's own
+   `ssh_known_hosts` from before into it;
    checks each key and creates its Podman secret, as for tokens.
 7. Builds the base its `FROM` line names, the sandbox image, the
    gateway's image and, with SSH repositories, the SSH proxy's with
@@ -333,10 +335,11 @@ With the egress proxy, use `ForwardAgent no` ([why](security.md#ssh-access)).
 | Where | What |
 |---|---|
 | `run/egress-proxy/ca/` | A CA valid only for the hosters' names (name constraints): `github.com` with its subdomains, `api.githubcopilot.com`, the GitLab host, the hosts of `api_keys` and `logins`. 10 years; made again when the names change. Only the proxy mounts the key. |
+| `run/egress-proxy/upstream-ca/<host>.crt` | The CA of each self-managed host the box uses that has `ca` in [config.toml](reference.md#host-configuration), which the proxy checks the host's certificate against; mounted at `/etc/caddy/upstream-ca/` |
 | `run/egress-proxy/Caddyfile` | `platform/sidecars/egress-proxy/Caddyfile` plus one part per hoster (`github.caddy`, `gitlab.caddy`), one site per API key, which sets its header on every request, and the sites of each login |
 | `run/egress-proxy/logins.json` | With `logins`: the keeper's settings, from `platform/sidecars/egress-proxy/logins.toml` |
 | `~/.config/systemd/user/agent-containers-<box>-login-sync.{service,timer}` | With `logins`: the copy of each refresh token into the Secret Service, every minute while the proxy runs |
-| `run/egress-proxy/environment` | For the sandbox: `NODE_EXTRA_CA_CERTS`; with `api`, placeholder tokens `GH_TOKEN`, `GITLAB_TOKEN` (the CLIs need one to run; the proxy replaces it), and `GITLAB_HOST` for a self-managed GitLab; the placeholder of each API key's `env` |
+| `run/egress-proxy/environment` | For the sandbox: `NODE_EXTRA_CA_CERTS`; with `api`, placeholder tokens `GH_TOKEN`, `GITLAB_TOKEN` (the CLIs need one to run; the proxy replaces it), and `GITLAB_HOST` for a self-managed GitLab (`<host>:<port>` on another https port); the placeholder of each API key's `env` |
 | Podman secrets `agent-containers-<box>-<hoster>`, `…-key-<host>` | Attributes of the Secret Service entry, read by `platform/host/secret-service-driver.sh`, which `box up` installs to `~/.local/share/agent-containers/`. A secret names its driver by path and needs it to be deleted again. |
 
 The sandbox mounts the CA's certificate into
@@ -350,7 +353,17 @@ runs `update-ca-certificates` and adds the environment to
 In the sandbox the hosters' names resolve to the proxy: they are aliases
 of the proxy on the `services` network. They resolve to the proxy inside
 the proxy too, so Caddy looks the real addresses up from `9.9.9.9` and
-`1.1.1.1`, IPv4 only (the box's networks have no IPv6). The proxy starts
+`1.1.1.1`, IPv4 only (the box's networks have no IPv6).
+
+A self-managed host ([config.toml](reference.md#host-configuration)) may
+live in a LAN or behind a VPN, where public DNS does not know it. Caddy
+looks its address up from `169.254.1.1`, pasta's DNS forwarder: it answers like the host's DNS server and knows none of the
+aliases ([findings](findings.md#names-of-a-git-host-in-the-lan)). It
+connects on the host's https port and checks the certificate against the
+host's CA (`tls_trust_pool`), or against the public ones without `ca`.
+The proxy serves such a host under its name and, with another port, under
+`<host>:<port>` too: git and the links the API returns use the port.
+The proxy starts
 with each host's token as an environment variable (`TOKEN_<n>`). Its
 entrypoint writes the `Authorization` values into a tmpfs that only the
 proxy mounts (`/run/egress-tokens/`: `basic-<n>` for git, `bearer-<n>` for
@@ -442,7 +455,7 @@ alone. So the SSH proxy ends SSH itself and picks the key by the path
 |---|---|
 | `run/ssh-proxy/routes/hosts` | `<port> <host> <host's port>`: one port per git host; the port tells the proxy the host. A host whose URLs name a port (`ssh://git@host:2224/…`) gets that port, as git connects to it (`ssh -p`) whatever ssh_config says; the others one from 2200 up |
 | `run/ssh-proxy/routes/repos` | `<host> <path> <key>`: each SSH repository of `repos.toml` and its key's number |
-| `run/ssh-proxy/routes/known_hosts` | The git hosts' keys, from the box's `ssh_known_hosts` (`[host]:port` for a port other than 22) |
+| `run/ssh-proxy/routes/known_hosts` | The box's git hosts' keys, from `~/.config/agent-containers/ssh_known_hosts` (`[host]:port` for a port other than 22) |
 | `run/ssh-proxy/ssh_config`, `known_hosts` | For the sandbox and init-workspace: each git host is `ssh-proxy` on its port, user `git`, no identity, no agent, checked against the proxy's host key (`HostKeyAlias ssh-proxy`) |
 | Podman secrets `agent-containers-<box>-ssh-<host>[-<name>]` | As for tokens: the attributes of the Secret Service entry; `<name>`, the repository's directory, for a deploy key |
 | Volume `agent-containers-<box ID>-ssh-proxy-hostkeys` | The proxy's host key, made once |
@@ -475,7 +488,7 @@ no TTY, no forwarding. `GIT_PROTOCOL` passes, so fetches use protocol v2.
 The sandbox logs in with ssh's `none` method (user `git` has an empty
 password): it needs no key, and only the sandbox and init-workspace are
 on `git-ssh`. The proxy reaches the git hosts over `egress`, on their
-port, checked against `ssh_known_hosts`.
+port, checked against the keys confirmed for the machine.
 
 ## A client connects
 

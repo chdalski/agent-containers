@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 
 from ... import config
-from ...common import Fail
+from ...common import PROG, Fail
 from ..box import _gvisor
 from ._report import ERROR, NOTE, OK, WARN, Report, output
 
@@ -51,6 +51,7 @@ def check_host(report: Report) -> None:
     try:
         config.load()
         boxes = config.boxes_dir()
+        hosts = config.git_hosts()
     except Fail as e:
         report.line(ERROR, str(e), f"fix {config.PATH}")
     else:
@@ -60,6 +61,8 @@ def check_host(report: Report) -> None:
             report.line(
                 WARN, f"[boxes] dir {boxes} does not exist", f"fix {config.PATH}"
             )
+        for host in hosts.values():
+            check_host_ca(report, host)
     code, keys = output(["ssh-add", "-L"])
     if code == 0 and keys:
         count = len(keys.splitlines())
@@ -70,6 +73,33 @@ def check_host(report: Report) -> None:
             "no keys in the ssh-agent; jump up, box up and the logins need one",
             "unlock your key store or ssh-add a key",
         )
+
+
+def check_host_ca(report: Report, host: config.GitHost) -> None:
+    """A self-managed host's CA (config.toml: ca): there, a certificate, and
+    not expiring within 30 days; box up stops without it."""
+    if host.ca is None:
+        report.line(OK, f"git host {host.name}: {host.type}, public CAs")
+        return
+    fix = f"fix ca of {host.name} in {config.PATH} (or: {PROG} host add)"
+    if not host.ca.is_file():
+        report.line(ERROR, f"git host {host.name}: CA {host.ca} is missing", fix)
+        return
+    code, _ = output(["openssl", "x509", "-noout", "-in", str(host.ca)])
+    if code != 0:
+        report.line(
+            ERROR, f"git host {host.name}: {host.ca} is no PEM certificate", fix
+        )
+        return
+    code, _ = output(
+        ["openssl", "x509", "-noout", "-checkend", str(30 * 86400), "-in", str(host.ca)]
+    )
+    if code != 0:
+        report.line(
+            WARN, f"git host {host.name}: its CA {host.ca} expires within 30 days", fix
+        )
+        return
+    report.line(OK, f"git host {host.name}: {host.type}, CA {host.ca}")
 
 
 def check_gvisor(report) -> None:

@@ -33,6 +33,9 @@ with rootless Podman and systemd (Quadlet).
   box repo list [BOX_DIR]
                        the repositories of repos.toml and of the repos
                        volume: cloned, not cloned yet, not in repos.toml
+  box token set HOST [BOX_DIR]
+                       store the box's token for a git host, or its key for
+                       an API, in the Secret Service (asks, or reads stdin)
   box list             the boxes of this host, one line each
 
 BOX_DIR defaults to the current directory. A box is a directory outside
@@ -74,6 +77,7 @@ from . import (
     shell,
     status,
     templates,
+    token,
     up,
 )
 from . import list as list_
@@ -200,3 +204,11 @@ def register(commands) -> None:
     v = verbs.add_parser("list", help="the repositories and their state (read-only)")
     v.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
     v.set_defaults(func=repo.list_repos)
+    p = actions.add_parser("token", help="store a token or API key of the box")
+    verbs = p.add_subparsers(dest="verb", required=True, metavar="set")
+    v = verbs.add_parser(
+        "set", help="store the box's token for a host (asks, or reads stdin)"
+    )
+    v.add_argument("host", metavar="HOST")
+    v.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
+    v.set_defaults(func=token.set_token)

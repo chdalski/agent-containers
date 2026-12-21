@@ -68,9 +68,9 @@ builds it) and the internet; it writes one unit into
 `~/.config/containers/systemd/` and removes it.
 
 `testenv/gitlab/` is a self-managed GitLab CE for tests (rootless
-Quadlet, SSH on port 2224): `testenv/gitlab/testenv-gitlab up`, `seed`,
-`box <box>` (keys, a token and `repos.toml` entries for a box); see its
-`README.md`.
+Quadlet, https on 8443 with a CA of its own, SSH on 2224):
+`testenv/gitlab/testenv-gitlab up` (also `host add`), `seed`, `box <box>`
+(keys, a token and `repos.toml` entries for a box); see its `README.md`.
 
 `experiments/` tests the substrate (gVisor, Podman, networking), not this
 code; the results are the evidence in `docs/findings.md`. Run them again
@@ -166,8 +166,8 @@ message. Chat replies may use the user's language.
 - What the CLI relies on belongs in `platform/base/`; tools a project
   may change belong in the box's `sandbox/Dockerfile` (templates:
   `templates/box/`).
-- Commands that only read (`box status`, `box list`, `box repo list`,
-  `doctor`) write
+- Commands that only read (`host list`, `box status`, `box list`, `box
+  repo list`, `doctor`) write
   nothing, not even `run/`.
 
 ## Gotchas

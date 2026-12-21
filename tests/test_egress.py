@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import ID
 
-from cli import quadlet
+from cli import config, quadlet
 from cli.commands.box import _egress, _repos
 from cli.commands.box._box import Box
 from cli.common import Fail
@@ -90,6 +90,84 @@ def test_a_self_managed_gitlab_names_its_host(make_box):
     assert token.podman == "agent-containers-demo-gitlab-git.example.test"
     lines = egress.environment().splitlines()
     assert "GITLAB_HOST=git.example.test" in lines
+
+
+# A self-managed host, described in config.toml
+
+SELF = (
+    '[[repos]]\nurl = "https://git.example.test:8443/g/p.git"\n'
+    '[hosts."git.example.test"]\napi = true\n'
+)
+CA = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+
+
+def describe(ca=True, port=8443):
+    config.PATH.write_text(
+        '[hosts."git.example.test"]\ntype = "gitlab"\n'
+        + ('ca = "ca.pem"\n' if ca else "")
+        + f"port = {port}\n"
+    )
+    if ca:
+        (config.PATH.parent / "ca.pem").write_text(CA)
+
+
+def test_a_self_managed_host_is_reached_like_the_host_does(make_box):
+    describe()
+    caddyfile = load(make_box, SELF).caddyfile()
+    assert leftovers(caddyfile) == []
+    # Both ports: git and the API's links use the one the host names.
+    assert "git.example.test, git.example.test:8443 {" in caddyfile
+    upstream = "import upstream_host git.example.test 8443 /etc/caddy/upstream-ca/git.example.test.crt"
+    assert caddyfile.count(upstream) == 3  # the repository, the API, the rest
+    assert "import upstream git.example.test\n" not in caddyfile
+    snippet = caddyfile.split("(upstream_host) {")[1]
+    assert "resolvers 169.254.1.1" in snippet
+    assert "tls_trust_pool file {args[2]}" in snippet
+
+
+def test_without_a_ca_the_public_ones_check_it(make_box):
+    describe(ca=False, port=443)
+    caddyfile = load(make_box, SELF.replace(":8443", "")).caddyfile()
+    assert "git.example.test {" in caddyfile
+    assert f"git.example.test 443 {_egress.PUBLIC_CAS}" in caddyfile
+
+
+def test_the_built_in_hosts_keep_the_public_resolvers(make_box):
+    describe()
+    caddyfile = load(make_box, BOTH).caddyfile()
+    assert "import upstream gitlab.com" in caddyfile
+    assert "upstream_host gitlab.com" not in caddyfile
+
+
+def test_a_described_host_no_box_uses_changes_nothing(make_box):
+    describe()
+    caddyfile = load(make_box, GITHUB).caddyfile()
+    assert "git.example.test" not in caddyfile
+
+
+def test_the_hosts_ca_is_copied_for_the_proxy_and_a_stale_one_removed(make_box):
+    describe()
+    egress = load(make_box, SELF)
+    stale = egress.dir / "upstream-ca" / "old.example.test.crt"
+    stale.parent.mkdir(parents=True)
+    stale.write_text(CA)
+    egress.write_upstream_cas()
+    assert (egress.dir / "upstream-ca" / "git.example.test.crt").read_text() == CA
+    assert not stale.exists()
+
+
+def test_a_missing_ca_stops_box_up(make_box):
+    describe()
+    (config.PATH.parent / "ca.pem").unlink()
+    egress = load(make_box, SELF)
+    egress.dir.mkdir(parents=True)
+    with pytest.raises(Fail, match="is not a file"):
+        egress.write_upstream_cas()
+
+
+def test_glab_gets_the_hosts_port(make_box):
+    describe()
+    assert "GITLAB_HOST=git.example.test:8443" in load(make_box, SELF).environment()
 
 
 # The Caddyfile

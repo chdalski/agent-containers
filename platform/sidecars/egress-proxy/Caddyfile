@@ -49,3 +49,26 @@
 		header_up Host {args[0]}
 	}
 }
+
+# A self-managed host (config.toml): looked up like the host does, through
+# pasta's DNS forwarder (169.254.1.1), which knows the names of the LAN
+# and a VPN but not the box's aliases; on its port; its certificate
+# checked against its own CA, or the public ones (args[2], a PEM file).
+# args: the name, the port, the CA file. A LAN's DNS may lie: TLS against
+# that CA decides whether the token goes out.
+(upstream_host) {
+	reverse_proxy {
+		dynamic a {
+			name {args[0]}
+			port {args[1]}
+			resolvers 169.254.1.1
+			versions ipv4
+		}
+		transport http {
+			tls
+			tls_server_name {args[0]}
+			tls_trust_pool file {args[2]}
+		}
+		header_up Host {args[0]}
+	}
+}

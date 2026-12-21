@@ -2,9 +2,11 @@
 egress.toml become one."""
 
 import tomllib
+from pathlib import Path
 
 import pytest
 
+from cli import config
 from cli.commands.box import _repos, _settings
 from cli.commands.box._box import Box
 from cli.common import Fail
@@ -27,6 +29,10 @@ def load(make_box, text, name="demo"):
             "ssh://git@git.example.org:2224/g/p.git",
             ("ssh", "git.example.org", "g/p", 2224),
         ),
+        (
+            "https://git.example.org:8443/g/p.git",
+            ("https", "git.example.org", "g/p", 8443),
+        ),
     ],
 )
 def test_urls(url, parsed):
@@ -38,7 +44,6 @@ def test_urls(url, parsed):
     [
         "http://github.com/o/r.git",  # no TLS
         "https://user@github.com/o/r.git",  # credentials in the URL
-        "https://github.com:8443/o/r.git",
         "https://github.com/r.git",  # no owner
         "https://github.com/o/../r.git",
         "https://localhost/o/r.git",  # no dot
@@ -207,13 +212,114 @@ def test_a_repo_the_proxy_does_not_serve_stays_as_it_is(make_box):
     assert written["repos"] == [{"url": "git@git.example.org:g/p.git"}]
 
 
-def test_a_self_managed_gitlab_keeps_its_type(make_box):
+def test_a_self_managed_gitlab_moves_its_type_to_the_host(make_box):
     box = former(
         make_box, "", egress='[gitlab]\nhost = "git.example.org"\nrepos = ["g/p"]\n'
     )
     Box(str(box)).migrate()
     written = tomllib.loads((box / "repos.toml").read_text())
-    assert written["hosts"] == {"git.example.org": {"type": "gitlab"}}
+    assert "hosts" not in written
+    assert config.git_hosts()["git.example.org"].type == "gitlab"
+    assert Box(str(box)).repos.hosts["git.example.org"].type == "gitlab"
+
+
+# Self-managed hosts: described in config.toml
+
+
+SELF = '[[repos]]\nurl = "https://git.example.org/g/p.git"\n'
+
+
+def describe(text):
+    config.PATH.write_text(text)
+
+
+def test_a_described_host_gets_its_type_ca_and_port(make_box):
+    describe('[hosts."git.example.org"]\ntype = "gitlab"\nca = "ca.pem"\nport = 8443\n')
+    host = load(make_box, SELF).hosts["git.example.org"]
+    assert (host.type, host.ca, host.port) == (
+        "gitlab", config.PATH.parent / "ca.pem", 8443,
+    )  # fmt: skip
+    assert host.self_managed and not host.api
+
+
+def test_without_a_description_a_host_gets_no_token(make_box):
+    repos = load(make_box, SELF)
+    assert repos.way(repos.repos[0]) == "direct"
+
+
+def test_api_stays_with_the_box(make_box):
+    describe('[hosts."git.example.org"]\ntype = "gitlab"\n')
+    repos = load(make_box, SELF + '[hosts."git.example.org"]\napi = true\n')
+    assert repos.hosts["git.example.org"].api
+    assert not load(make_box, SELF, name="other").hosts["git.example.org"].api
+
+
+def test_an_https_url_names_the_hosts_port_or_none(make_box):
+    describe('[hosts."git.example.org"]\ntype = "gitlab"\nport = 8443\n')
+    good = '[[repos]]\nurl = "https://git.example.org:8443/g/p.git"\n'
+    assert load(make_box, good).repos[0].port == 8443
+    with pytest.raises(Fail, match="https port of git.example.org is 8443"):
+        load(
+            make_box,
+            '[[repos]]\nurl = "https://git.example.org:9443/g/p.git"\n',
+            name="b",
+        )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[hosts."github.com"]\ntype = "github"\n',  # built in
+        '[hosts."git.example.org"]\ntype = "github"\n',  # GitHub Enterprise
+        '[hosts."git.example.org"]\n',  # no type
+        '[hosts."git.example.org"]\ntype = "gitlab"\nport = 0\n',
+        '[hosts."git.example.org"]\ntype = "gitlab"\nport = true\n',
+        '[hosts."git.example.org"]\ntype = "gitlab"\nca = 1\n',
+        '[hosts."git.example.org"]\ntype = "gitlab"\nsecret = "x"\n',
+        '[hosts."not a host"]\ntype = "gitlab"\n',
+    ],
+)
+def test_invalid_descriptions_fail(text):
+    describe(text)
+    with pytest.raises(Fail):
+        config.git_hosts()
+
+
+def test_a_type_in_repos_toml_moves_and_the_rest_stays(make_box):
+    box = make_box(
+        repos=SELF
+        + '\n[hosts."git.example.org"]\ntype = "gitlab"\napi = true\n'
+        + '\n[hosts."gitlab.com"]\ntype = "gitlab"\n'
+    )
+    b = Box(str(box))
+    assert b.repos.hosts["git.example.org"].type == "gitlab"  # read as before
+    b.migrate()
+    written = tomllib.loads((box / "repos.toml").read_text())
+    assert written["hosts"] == {"git.example.org": {"api": True}}
+    assert list(config.git_hosts()) == ["git.example.org"]
+
+
+def test_a_type_that_contradicts_the_description_fails(make_box):
+    describe('[hosts."git.example.org"]\ntype = "gitlab"\n')
+    with pytest.raises(Fail, match="git.example.org"):
+        load(make_box, '[hosts."git.example.org"]\ntype = "gitea"\n')
+
+
+def test_set_and_remove_keep_the_rest_of_config_toml():
+    describe(
+        '[boxes]\ndir = "~/boxes"\n\n# ours\n[hosts."a.example.org"]\ntype = "gitlab"\n'
+    )
+    host = config.GitHost("b.example.org", "gitlab", None, 8443)
+    assert not config.set_git_host(host, "~/ca.pem")
+    assert config.set_git_host(config.GitHost("a.example.org", "gitlab", None, 443))
+    hosts = config.git_hosts()
+    assert (hosts["b.example.org"].port, hosts["b.example.org"].ca) == (
+        8443, Path("~/ca.pem").expanduser(),
+    )  # fmt: skip
+    assert config.remove_git_host("a.example.org")
+    assert not config.remove_git_host("a.example.org")
+    assert list(config.git_hosts()) == ["b.example.org"]
+    assert config.load()["boxes"] == {"dir": "~/boxes"}
 
 
 def test_a_box_without_repositories_gets_no_file(make_box):

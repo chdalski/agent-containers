@@ -606,8 +606,10 @@ with TLS under GitHub's own names.
   path and needs it to be deleted: after moving the driver, `podman secret
   rm` failed until a link put it back at the old path. → `box up` installs
   the driver to `~/.local/share/agent-containers/`, outside the repository.
-- **GitLab** (gitlab.com, a project access token, which the free tier
-  offers too): the same pattern under one name, `gitlab.com`, for git, the
+- **GitLab** (gitlab.com, a project access token; GitLab's documentation
+  now names project and group access tokens on gitlab.com for Premium and
+  Ultimate only, and a free account could not create one in December
+  2026): the same pattern under one name, `gitlab.com`, for git, the
   API (`/api/v4/`, `/api/graphql`) and `glab`. Git takes the token only as
   Basic auth, with any user name (`oauth2`), not as Bearer; the API takes
   Bearer. Clone with the SSH URL, push and deleting a branch work; `glab api
@@ -1098,3 +1100,27 @@ container. Podman's resolver (aardvark) and pasta's DNS forwarder
   systemd-resolved, the server the containers reach, has mDNS off
   (`-mDNS`). The proxies (musl, Caddy) ask DNS only. Not tested: whether
   resolved with `MulticastDNS=resolve` next to avahi would answer them.
+
+### A self-managed GitLab over https, with its own CA
+
+The test GitLab (`testenv/gitlab/`) with https on port 8443 and a
+certificate from a CA of its own, described with `host add --type gitlab
+--ca … --port 8443`; a throwaway box with one https project of a
+subgroup, `api = true`, a group access token (Developer) stored with `box
+token set`, next to the three SSH projects.
+
+| case | result |
+|---|---|
+| init-workspace, `https://<host>:8443/group/sub/project.git` | cloned through the egress proxy: the name from pasta's DNS forwarder, port 8443, the certificate checked against the host's CA |
+| push to `main` | refused by GitLab: a Developer may not push to a protected branch |
+| push of a new branch, and deleting it | work |
+| `curl https://<host>:8443/api/v4/user` and without the port | the token's bot user, both ways; a `PRIVATE-TOKEN` the sandbox sends is removed |
+| a project of the host that is not in `repos.toml`, over https | no token: git asks for a user name |
+| the sandbox's environment | `GITLAB_TOKEN` is the placeholder, `GITLAB_HOST=<host>:8443` |
+| MCP, `POST /api/v4/mcp` (`initialize`) with a token without the scope `mcp` | 403 `insufficient_scope`, `"scope":"mcp"` |
+| the same with the scope `mcp` | "Official GitLab MCP Server" 19.7.0 answers; `tools/list` lists its tools. GitLab CE, no license |
+
+- **Python checks certificates strictly:** a server certificate without
+  `authorityKeyIdentifier` failed in Python's `ssl` ("Missing Authority
+  Key Identifier"); curl and Caddy took it. The test CA now adds the key
+  identifiers.

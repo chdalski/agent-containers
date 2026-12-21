@@ -157,17 +157,16 @@ token in the sandbox ([how](architecture.md#egress-proxy)).
      organisation). A repository that needs other permissions or has
      another owner needs its own box, or SSH with a deploy key
      ([Git over SSH](#git-over-ssh)).
-   - GitLab: a project access token, role Developer, scopes
-     `read_repository` and `write_repository`, and `api` for `glab`. A
-     personal access token works too, but holds for all your projects.
-2. **Store it** in the host's Secret Service with the command `box up`
-   names for a missing one. It finds the entry by the box ID (`ID`, in
-   `<box>/.box-id`); `KEY` is `github` or `gitlab`, `HOST` the host
-   (`github.com`, `gitlab.com` …); the label is for you:
+   - GitLab: a project or group access token, role Developer, scopes
+     `read_repository` and `write_repository`, `api` for `glab` and the
+     API, `mcp` for its MCP server. A personal access token works too, but
+     holds for all your projects. gitlab.com's free tier has no project or
+     group access tokens.
+2. **Store it** in the host's Secret Service, under the box ID; it asks
+   for the token without echo (or reads it from stdin):
 
    ```sh
-   secret-tool store --label="agent-containers BOX KEY HOST" \
-     service agent-containers id ID key KEY host HOST
+   agent-containers box token set HOST BOX_DIR   # HOST: github.com, gitlab.com …
    ```
 
    Each entry belongs to one box: a copy of the box (`box copy`) needs
@@ -194,12 +193,9 @@ token in the sandbox ([how](architecture.md#egress-proxy)).
 Dockerfile. GitHub's MCP server for Claude Code in the sandbox needs no
 header: `claude mcp add --transport http github
 https://api.githubcopilot.com/mcp/`. GitLab's
-(`https://gitlab.com/api/v4/mcp`) answers only once it is turned on for a
+(`https://<host>/api/v4/mcp`) needs `api = true` and a token with the
+scope `mcp`; on gitlab.com it answers only once it is turned on for a
 group.
-
-When the Secret Service is locked at `box up` or at login, KeePassXC
-asks to unlock it and the proxies wait; when it is not running, they
-retry every 30 seconds.
 
 ### When git fails in the box
 
@@ -221,6 +217,51 @@ retry every 30 seconds.
 - **The proxy's log:** `journalctl --user -u
   agent-containers-<box>-egress-proxy` shows every request and whether the
   proxy started (a locked or absent Secret Service).
+
+## A self-managed git host
+
+A GitLab of your own or of your company, in the LAN, behind a VPN or on
+the internet. Describe it once; every box can then use it.
+
+1. **Describe it**, with the CA of its certificate if that is not a
+   public one, and its https port if that is not 443:
+
+   ```sh
+   agent-containers host add git.example.org --type gitlab \
+     --ca ~/company-ca.pem --port 8443
+   ```
+
+   Its name must resolve through DNS on the host: a name of a DNS server
+   in the LAN or a VPN works, a `.local` name (mDNS) does not
+   ([findings](findings.md#names-of-a-git-host-in-the-lan)).
+2. **Per box:** its repositories in `repos.toml`, https or SSH, with the
+   ports the host uses, and `api = true` if the box may use its API and
+   MCP:
+
+   ```toml
+   [[repos]]
+   url = "https://git.example.org:8443/group/project.git"
+
+   [[repos]]
+   url = "ssh://git@git.example.org:2222/group/other.git"
+   deploy_key = true
+
+   [hosts."git.example.org"]
+   api = true
+   ```
+
+3. The box's token for https (`box token set git.example.org BOX_DIR`)
+   and its keys for SSH ([Git over SSH](#git-over-ssh)), then `box up`.
+   The first `box up` with SSH asks you to confirm the host's SSH
+   fingerprints, once for every box.
+
+`host list` shows the described hosts and their CAs; `doctor` warns
+before a CA expires. A box whose `repos.toml` still has `type` for a host
+gets it moved into `config.toml` at its next `box up`.
+
+When the Secret Service is locked at `box up` or at login, KeePassXC
+asks to unlock it and the proxies wait; when it is not running, they
+retry every 30 seconds.
 
 ## API keys through the egress proxy
 
@@ -344,7 +385,8 @@ the keys and picks one per repository
 4. `agent-containers box up`, in a terminal the first time for a host
    other than GitHub: it shows the host's key fingerprints from
    `ssh-keyscan` (on the URL's port); compare them with the ones the host
-   publishes, then confirm. They stay in `<box>/ssh_known_hosts`.
+   publishes, then confirm. They stay in
+   `~/.config/agent-containers/ssh_known_hosts`, for every box.
 
 The git host's name must resolve through DNS: the SSH proxy asks the
 host's DNS server, so a name of a DNS server in the LAN or a VPN works,
