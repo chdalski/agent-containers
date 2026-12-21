@@ -168,7 +168,8 @@ files they do not need.
 ## Egress proxy
 
 **Mechanism:** a sidecar (Caddy, crun) holds the box's GitHub and GitLab
-tokens and the API keys of `box.toml` and adds them on the way out. In the sandbox the hosters' names
+tokens, the API keys of `box.toml` and the tokens of its logins, and adds
+them on the way out. In the sandbox the hosters' names
 resolve to the proxy, which answers with certificates of a CA of its own.
 The CA is valid only for the hosters' names (X.509 name constraints), and
 only the sandbox trusts it. The proxy adds the token:
@@ -181,7 +182,10 @@ only the sandbox trusts it. The proxy adds the token:
 - for `api.githubcopilot.com`, only on `/mcp`; everything else there
   gets 403;
 - an API key on every request to its host, in its header, in place of
-  the sandbox's own; other headers the sandbox sends pass.
+  the sandbox's own; other headers the sandbox sends pass;
+- a login's access token only in place of its placeholder, on the
+  login's hosts; its token endpoint answers the proxy itself, which
+  keeps the tokens and gives the sandbox placeholders.
 
 The token comes from the host's Secret Service at each start of the
 proxy and stays in its memory: a tmpfs only the proxy mounts, not its
@@ -209,10 +213,16 @@ token's permissions while the box runs, but cannot take the token away.
   token reaches.
 - **An API key:** the sandbox spends it as it likes while the box runs,
   on everything the key reaches (models, credit): its own limits at the
-  provider are the only bound. A subscription's login (`/login`) does not
-  go through the proxy: its tokens stay in the home volume, where every
+  provider are the only bound.
+- **A login:** the sandbox acts with the subscription while the box runs,
+  on every host of the login (Claude: the API, claude.ai's connectors
+  through `mcp-proxy.anthropic.com`). Remote Control gets a token of its
+  own for its session (`sk-ant-si-…`), which stays in the sandbox's
+  memory. The refresh token lies in the Secret Service, readable by every
+  process of your user on the host, and in the proxy's tmpfs. A login
+  without `logins` keeps its tokens in the home volume, where every
   process of the sandbox can read and send them away
-  ([which way](usage.md#api-keys-through-the-egress-proxy)).
+  ([which way](usage.md#subscription-logins-through-the-egress-proxy)).
 - **The CA key** lies unencrypted in `<box>/run/egress-proxy/ca/root.key`
   (mode 600), valid for 10 years; it is made again only when the names
   change. Whoever reads it can make certificates for the hosters' names

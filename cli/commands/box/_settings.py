@@ -26,6 +26,7 @@ KEYS = {
     "autostart": bool,
     "gvisor": str,
     "api_keys": dict,
+    "logins": list,
 }
 EXPECTED = {
     str: "a string",
@@ -73,6 +74,7 @@ def read(box_dir: Path) -> dict:
         "autostart": False,
         "gvisor": "pinned",
         "api_keys": {},
+        "logins": [],
     }
     for key, value in raw.items():
         kind = KEYS[key]

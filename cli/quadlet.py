@@ -26,6 +26,13 @@ ROOT = (
     / "systemd"
     / "agent-containers"
 )
+# Plain systemd units, for what Quadlet does not render (timers): named
+# agent-containers-<box>-…, so install_plain finds a box's own.
+SYSTEMD_USER = (
+    Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    / "systemd"
+    / "user"
+)
 # Present only with autostart: systemd then starts the unit at login.
 INSTALL = "\n[Install]\nWantedBy=default.target\n"
 PLACEHOLDER = re.compile(r"\$\{([A-Z_]+)\}")
@@ -85,6 +92,29 @@ def install(directory: Path, units: dict) -> None:
     for name, text in units.items():
         (directory / name).write_text(text)
     daemon_reload()
+
+
+# The plain units a box may have: agent-containers-<box>-<one of these>.
+PLAIN = ("login-sync.timer", "login-sync.service")
+
+
+def install_plain(prefix: str, units: dict) -> None:
+    """Makes SYSTEMD_USER hold exactly these of the plain units named
+    <prefix><PLAIN> (name -> text); those that go away are stopped first.
+    The caller reloads systemd."""
+    gone = [
+        SYSTEMD_USER / f"{prefix}{name}"
+        for name in PLAIN
+        if f"{prefix}{name}" not in units
+        and (SYSTEMD_USER / f"{prefix}{name}").is_file()
+    ]
+    stop([old.name for old in gone])
+    for old in gone:
+        old.unlink()
+    if units:
+        SYSTEMD_USER.mkdir(parents=True, exist_ok=True)
+    for name, text in units.items():
+        (SYSTEMD_USER / name).write_text(text)
 
 
 def uninstall(directory: Path) -> None:

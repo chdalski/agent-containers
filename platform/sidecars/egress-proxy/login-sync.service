@@ -1,0 +1,12 @@
+# The egress proxy's logins (box.toml: logins): copies a refresh token the
+# keeper got into the host's Secret Service, so a restarted proxy keeps
+# the login (platform/host/login-sync.sh). Started by the timer next to it;
+# a plain systemd unit, as Quadlet has no timers.
+
+[Unit]
+Description=agent-containers ${BOX_NAME}: the egress proxy's logins into the Secret Service
+After=${EGRESS_SERVICE}
+
+[Service]
+Type=oneshot
+${LOGIN_SYNC}

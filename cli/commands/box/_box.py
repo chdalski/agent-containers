@@ -266,7 +266,12 @@ class Box:
         # repositories and hosts of repos.toml that need a token, and for
         # the API keys of box.toml.
         self.egress = _egress.Egress.load(
-            self.dir, self.name, self.id, self.repos, settings["api_keys"]
+            self.dir,
+            self.name,
+            self.id,
+            self.repos,
+            settings["api_keys"],
+            settings["logins"],
         )
         if self.egress:
             if _egress.NAME in self.sidecars:
@@ -341,7 +346,15 @@ class Box:
             f"{r.name} {self.repos.way(r)} {r.url}\n" for r in self.repos.repos
         )
 
+    def plain_units(self) -> dict:
+        """The box's systemd units outside Quadlet (quadlet.install_plain)."""
+        return self.egress.user_units(self.unit_values()) if self.egress else {}
+
     def units(self, on: bool) -> dict:
+        values = self.unit_values()
+        return self.render_units(values, on)
+
+    def unit_values(self) -> dict:
         values = {
             "BOX_NAME": self.name,
             "BOX_ID": self.id or "",
@@ -373,6 +386,9 @@ class Box:
             values.update(self.egress.unit_values())
         if self.ssh_proxy:
             values.update(self.ssh_proxy.unit_values())
+        return values
+
+    def render_units(self, values: dict, on: bool) -> dict:
         units = {
             self.egress_unit: quadlet.render(PLATFORM / "egress.network", values),
             self.services_unit: quadlet.render(PLATFORM / "services.network", values),
@@ -464,6 +480,10 @@ def build_ssh_proxy(fresh: bool = False) -> None:
     build_image(_ssh_proxy.IMAGE, _ssh_proxy.PLATFORM, fresh=fresh, pull=fresh)
 
 
+def build_egress_proxy(fresh: bool = False) -> None:
+    build_image(_egress.IMAGE, _egress.PLATFORM, fresh=fresh, pull=fresh)
+
+
 def build_images(box: Box) -> None:
     """The bases the box's FROM lines name, the box's image on top, the
     gateway's, and the SSH proxy's if the box has one. Podman's cache makes
@@ -472,6 +492,8 @@ def build_images(box: Box) -> None:
         build_base(tag, arguments)
     build_sandbox(box)
     build_gateway()
+    if box.egress:
+        build_egress_proxy()
     if box.ssh_proxy:
         build_ssh_proxy()
 
@@ -701,6 +723,7 @@ def remove_units(name: str) -> None:
     # The network units too: they stay "active (exited)" otherwise.
     if unit_dir.is_dir():
         quadlet.stop([quadlet.service(u.name) for u in sorted(unit_dir.iterdir())])
+    quadlet.install_plain(f"{quadlet.PREFIX}{name}-", {})
     quadlet.uninstall(unit_dir)
     for network in (
         f"agent-containers-{name}-egress",

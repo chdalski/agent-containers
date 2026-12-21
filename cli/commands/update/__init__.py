@@ -25,7 +25,7 @@ from ...common import (
     run,
     warn,
 )
-from ..box import _box, _gateway, _ssh_proxy
+from ..box import _box, _egress, _gateway, _ssh_proxy
 from ..jump import _jump as jump_host
 
 
@@ -102,6 +102,11 @@ def update(_args) -> None:
         image_inspect(_ssh_proxy.IMAGE, ".Id")
     )
     names += [_ssh_proxy.IMAGE] if ssh_proxy else []
+    # The egress proxy's likewise.
+    egress_proxy = any(box.egress for box in boxes) or bool(
+        image_inspect(_egress.IMAGE, ".Id")
+    )
+    names += [_egress.IMAGE] if egress_proxy else []
     names += [jump_host.IMAGE] if jump_exists else []
     names += sidecar_images + list(bases)
     before = {name: image_inspect(name, ".Id") for name in names}
@@ -114,6 +119,8 @@ def update(_args) -> None:
         step("gateway", _box.build_gateway, fresh=True)
     if ssh_proxy:
         step("SSH proxy", _box.build_ssh_proxy, fresh=True)
+    if egress_proxy:
+        step("egress proxy", _box.build_egress_proxy, fresh=True)
     if jump_exists:
         step(
             "jump host",

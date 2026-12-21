@@ -32,7 +32,7 @@ defaults to the current directory.
 | `jump down` | Stops it and removes its units. The host key volume stays. |
 | `jump remove [--yes] [--hostkey]` | `down`, then deletes its image, `platform/jump/run/` and the network `agent-containers-ssh-access` once no box uses it. Asks about the host key (default: keep). `platform/jump/.env` stays. |
 | `jump autostart on\|off` | Starts the jump host at login, or not. Needs its units (one `jump up`). |
-| `update` | Builds every image of the host anew without the cache (bases once, every box, gateway, SSH proxy, jump host) and pulls the sidecar images. Restarts nothing; names the containers still on a previous image. Removes the previous images nothing uses. |
+| `update` | Builds every image of the host anew without the cache (bases once, every box, gateway, egress proxy, SSH proxy, jump host) and pulls the sidecar images. Restarts nothing; names the containers still on a previous image. Removes the previous images nothing uses. |
 | `box new BOX_DIR [--template NAME]` | Creates a box from `templates/box/` (default `minimal`). Asks for hostname, repository and Git identity; without a terminal it takes the defaults. Fails if `BOX_DIR` exists. |
 | `box copy SOURCE_DIR BOX_DIR` | Creates a box from the files of another box, without its `run/`, `.box-id` and a former `workspace/`: a new box ID, so empty volumes and its own Secret Service entries; asks for name and hostname (defaults: the directory's name, `<box>-<host>`) and writes them into `box.toml`. Fails if `BOX_DIR` exists. |
 | `box templates` | Lists the templates with the first comment line of their Dockerfile. |
@@ -113,6 +113,7 @@ the next `box up`. No secrets: values end up in unit files.
 | `sidecars` | `[]` | Folder names in `sidecars/`. Not `gateway`; not `egress-proxy` while the box has the egress proxy. |
 | `autostart` | `false` | Set with `box autostart`. |
 | `gvisor` | `"pinned"` | The gVisor channel of `platform/gvisor.toml`: `"pinned"`, the release every box runs, or `"candidate"`, the next release under test there (the pinned one while there is none). `box status` and `doctor` show each box's release. |
+| `logins` | `[]` | Subscription logins of coding agents whose tokens the [egress proxy](architecture.md#logins) keeps: names from `platform/sidecars/egress-proxy/logins.toml`, `"claude"` (tested), `"codex"`, `"gemini"` (untested). The sandbox gets placeholders; the host keeps the refresh token in the Secret Service under `service agent-containers id <box ID> key login host <token endpoint's host>`. No name another login, `api_keys` or `repos.toml` serves. [Usage](usage.md#subscription-logins-through-the-egress-proxy) |
 | `api_keys` | none | A table per host, at the end of the file: an API key the [egress proxy](architecture.md#egress-proxy) adds to every request to that host. Fields: `header` (default `"Authorization"`), `format` (default `"Bearer {}"`; `{}` is the key, around it only letters, digits, blanks and `_ . : = -`), `env` (optional: a variable the sandbox gets with the placeholder `replaced-by-the-egress-proxy`). The key lives in the Secret Service under `service agent-containers id <box ID> key api_key host <host>`; `box up` names the command that stores it. Not a host of `repos.toml` or one the proxy serves for it (`api.github.com` …). [Hosts and formats](usage.md#api-keys-through-the-egress-proxy) |
 
 A box created before `box.toml` has an `.env` instead (`SANDBOX_HOSTNAME`,
@@ -265,15 +266,16 @@ and boxes do not collide:
 
 | Of | Names |
 |---|---|
-| A box | Units and containers `-<box>-sandbox`, `-<box>-init-home`, `-<box>-init-workspace`, `-<box>-gateway`, `-<box>-egress-proxy`, `-<box>-ssh-proxy`, `-<box>-<sidecar>`; networks `-<box>-outbound`, `-<box>-egress`, `-<box>-services`, `-<box>-git-ssh`; image `-<box>-sandbox`; volumes `-<box ID>-home`, `-<box ID>-repos`, `-<box ID>-hostkeys`, `-<box ID>-ssh-proxy-hostkeys`; Podman secrets `-<box>-github`, `-<box>-gitlab` (a host's token), `-<box>-gitlab-<host>` (a self-managed GitLab's), `-<box>-ssh-<host>[-<name>]` (an SSH key; `<name>`, the repository's directory, for a deploy key), `-<box>-key-<host>` (an API key), labelled `agent-containers.box=<box>` |
+| A box | Units and containers `-<box>-sandbox`, `-<box>-init-home`, `-<box>-init-workspace`, `-<box>-gateway`, `-<box>-egress-proxy`, `-<box>-ssh-proxy`, `-<box>-<sidecar>`; networks `-<box>-outbound`, `-<box>-egress`, `-<box>-services`, `-<box>-git-ssh`; image `-<box>-sandbox`; volumes `-<box ID>-home`, `-<box ID>-repos`, `-<box ID>-hostkeys`, `-<box ID>-ssh-proxy-hostkeys`; Podman secrets `-<box>-github`, `-<box>-gitlab` (a host's token), `-<box>-gitlab-<host>` (a self-managed GitLab's), `-<box>-ssh-<host>[-<name>]` (an SSH key; `<name>`, the repository's directory, for a deploy key), `-<box>-key-<host>` (an API key), labelled `agent-containers.box=<box>`; plain systemd units `-<box>-login-sync.service`, `-<box>-login-sync.timer` (with `logins`) |
 | The jump host | Unit and container `agent-containers-jump`, volume `agent-containers-jump-hostkeys`, image `agent-containers-jump` |
-| Shared | Network `agent-containers-ssh-access`; images `agent-containers-base:<tag>`, `agent-containers-gateway`, `agent-containers-ssh-proxy` |
+| Shared | Network `agent-containers-ssh-access`; images `agent-containers-base:<tag>`, `agent-containers-gateway`, `agent-containers-egress-proxy`, `agent-containers-ssh-proxy` |
 
 ## Files on the host
 
 | Path | Content |
 |---|---|
 | `~/.config/containers/systemd/agent-containers/<box>/`, `…/jump/` | The generated units. Do not edit them; edit their templates. |
+| `~/.config/systemd/user/agent-containers-<box>-login-sync.*` | A box's timer for its `logins` (Quadlet has no timers); generated like the units, removed by `down` and `remove` |
 | `~/.config/agent-containers/config.toml` | Host configuration |
 | `~/.local/state/agent-containers/boxes/<box ID>` | The host's record of a box: its directory and name at its last `box new`, `box copy`, `up` or `autostart` (JSON); a cache, checked against the directory at every use ([how](architecture.md#box-identity)) |
 | `~/.local/share/agent-containers/` | The Secret Service driver and the attribute files of the Podman secrets (no values) |

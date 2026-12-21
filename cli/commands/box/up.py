@@ -62,6 +62,7 @@ def up(args) -> None:
     pull_sidecar_images(box)
     check_ssh_access()
     on = box.autostart
+    quadlet.install_plain(f"{quadlet.PREFIX}{box.name}-", box.plain_units())
     quadlet.install(box.unit_dir, box.units(on))
     quadlet.restart(box.services())
     # After the units: they name the wrappers that keep a release.

@@ -755,7 +755,7 @@ for every credential.
   user:plugins`. After a `401` Claude Code tried to refresh, and kept
   `.credentials.json` as it was when that failed.
 - **Remote Control** stopped at the profile (`/api/oauth/profile`) with
-  a placeholder; which hosts it uses with a real login is untested.
+  a placeholder; with a real login see below.
 
 An API key in the box's proxy (`box.toml` `api_keys`), one box:
 
@@ -769,6 +769,33 @@ An API key in the box's proxy (`box.toml` `api_keys`), one box:
   headers it got); the sandbox's `Authorization` passed as it was.
 - **Caddy's log** shows the request as the sandbox sent it: its own
   `x-api-key`, never the key; `Authorization` is redacted.
+
+A real `/login` (a Claude subscription) through a proxy that keeps the
+tokens, first in a harness of the same kind as `claude-code-auth.sh`, then
+in a box (`box.toml` `logins = ["claude"]`):
+
+- **The token endpoint** (`platform.claude.com/v1/oauth/token`) answers
+  the login (`authorization_code`) and each refresh with `access_token`
+  (`expires_in` 28800: 8 hours), `refresh_token`
+  (`refresh_token_expires_in` about 28 days), `scope`, `token_type`,
+  `account`, `organization`, `token_uuid`. Claude Code took placeholders
+  for both tokens and refreshed with the refresh placeholder; the proxy
+  put the kept one in.
+- **Hosts with the access token:** `api.anthropic.com`, and
+  `mcp-proxy.anthropic.com` for claude.ai's connectors, which worked with
+  the token the proxy set. The other hosts it reached
+  (`downloads.claude.ai`, `github.com`, telemetry) got no token.
+- **Remote Control** worked: `/v1/code/sessions` and `/bridge` on
+  `api.anthropic.com` with the access token; the bridge answers with a
+  session token of its own (`sk-ant-si-…`), which the session's other
+  requests carry and Claude Code holds in memory only. The proxy passes
+  it as it is.
+- **In the box:** after the login `.credentials.json` held only the
+  placeholders and no other file of the home a token. A restart of the
+  proxy, then `box down` and `box up`, needed no new `/login`: the first
+  request got a `401`, Claude Code refreshed with the placeholder, the
+  proxy used the refresh token the host had given back from the Secret
+  Service, and the host kept the new one within the minute.
 
 ## Git over SSH through an agent in a sidecar
 

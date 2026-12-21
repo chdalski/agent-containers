@@ -83,9 +83,10 @@ consists of several containers:
   here as `box-user`.
 - **Gateway:** the sandbox's route to the internet. It drops everything
   to private addresses: LAN, host, other boxes.
-- **Egress proxy** (optional): holds the GitHub and GitLab tokens and
-  the API keys of `box.toml` (for example of an LLM provider) and adds
-  them to the box's requests to those hosts. The sandbox never sees them.
+- **Egress proxy** (optional): holds the GitHub and GitLab tokens, the
+  API keys of `box.toml` (for example of an LLM provider) and the tokens
+  of a coding agent's subscription login, and adds them to the box's
+  requests to those hosts. The sandbox never sees them.
 - **SSH proxy** (optional): holds the SSH keys for git, one per
   repository, and runs git's commands at the hosts with them. The sandbox
   never sees them either.

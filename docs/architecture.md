@@ -332,8 +332,10 @@ With the egress proxy, use `ForwardAgent no` ([why](security.md#ssh-access)).
 
 | Where | What |
 |---|---|
-| `run/egress-proxy/ca/` | A CA valid only for the hosters' names (name constraints): `github.com` with its subdomains, `api.githubcopilot.com`, the GitLab host, the hosts of `api_keys`. 10 years; made again when the names change. Only the proxy mounts the key. |
-| `run/egress-proxy/Caddyfile` | `platform/sidecars/egress-proxy/Caddyfile` plus one part per hoster (`github.caddy`, `gitlab.caddy`) and one site per API key, which sets its header on every request |
+| `run/egress-proxy/ca/` | A CA valid only for the hosters' names (name constraints): `github.com` with its subdomains, `api.githubcopilot.com`, the GitLab host, the hosts of `api_keys` and `logins`. 10 years; made again when the names change. Only the proxy mounts the key. |
+| `run/egress-proxy/Caddyfile` | `platform/sidecars/egress-proxy/Caddyfile` plus one part per hoster (`github.caddy`, `gitlab.caddy`), one site per API key, which sets its header on every request, and the sites of each login |
+| `run/egress-proxy/logins.json` | With `logins`: the keeper's settings, from `platform/sidecars/egress-proxy/logins.toml` |
+| `~/.config/systemd/user/agent-containers-<box>-login-sync.{service,timer}` | With `logins`: the copy of each refresh token into the Secret Service, every minute while the proxy runs |
 | `run/egress-proxy/environment` | For the sandbox: `NODE_EXTRA_CA_CERTS`; with `api`, placeholder tokens `GH_TOKEN`, `GITLAB_TOKEN` (the CLIs need one to run; the proxy replaces it), and `GITLAB_HOST` for a self-managed GitLab; the placeholder of each API key's `env` |
 | Podman secrets `agent-containers-<box>-<hoster>`, `…-key-<host>` | Attributes of the Secret Service entry, read by `platform/host/secret-service-driver.sh`, which `box up` installs to `~/.local/share/agent-containers/`. A secret names its driver by path and needs it to be deleted again. |
 
@@ -359,6 +361,51 @@ request read it half written
 ([findings](findings.md#secrets-through-an-egress-proxy)).
 One path matcher per host in the Caddyfile holds the paths of its https
 repositories; the API gets the same token.
+
+The proxy's image (`localhost/agent-containers-egress-proxy`) is Caddy
+with Python for the keeper of logins; `box up` builds it.
+
+### Logins
+
+A coding agent's subscription login has two tokens that change: an
+access token that expires within hours, and a refresh token that gets it
+a new one and is often replaced at each refresh. So the proxy cannot get
+them once from the host like the others; it takes them out of the
+login's own exchanges:
+
+```mermaid
+%%{init: {"theme": "neutral"}}%%
+sequenceDiagram
+  participant agent as Claude Code in the sandbox
+  participant caddy as egress-proxy: Caddy
+  participant keeper as egress-proxy: keeper
+  participant provider as platform.claude.com
+  participant host as host: login-sync
+  agent->>caddy: POST /v1/oauth/token (code, or the refresh placeholder)
+  caddy->>keeper: the token endpoint goes to the keeper
+  keeper->>provider: the same, with the kept refresh token
+  provider-->>keeper: access and refresh token
+  keeper->>keeper: both into the tmpfs (rename)
+  keeper-->>agent: the answer, with placeholders
+  host->>keeper: every minute: podman exec cat
+  host->>host: a new refresh token into the Secret Service
+```
+
+- `keeper.py` listens on `127.0.0.1:8090` in the proxy. It reaches the
+  provider through a plain listener of Caddy per login (`8091`, …), as
+  the provider's name resolves to the proxy itself there. It logs grant
+  types and status, never values.
+- On the login's hosts Caddy replaces only the access placeholder
+  (`Authorization: Bearer <placeholder>`) with the content of
+  `login-<name>-access`; other credentials pass as they are (Remote
+  Control's session token).
+- A refresh the provider refuses marks the refresh token as `-`: the host
+  then keeps that too, and the agent asks for `/login`.
+- When the proxy has started (`ExecStartPost=`), `platform/host/login-sync.sh`
+  copies the Secret Service's refresh token into the empty tmpfs; while
+  it runs, the timer copies a new one out. A refresh token is so lost
+  only when the proxy stops within the minute after a refresh; the
+  agent then needs `/login`.
 
 ### A `git push` from the box
 

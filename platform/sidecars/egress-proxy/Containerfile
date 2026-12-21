@@ -1,0 +1,9 @@
+# agent-containers-egress-proxy: Caddy, and Python for keeper.py, which
+# keeps the tokens of a subscription's login (box.toml: logins). Shared by
+# all boxes; their settings come as mounts (run/egress-proxy/). See
+# README.md.
+FROM docker.io/library/caddy:2-alpine
+
+RUN apk add --no-cache python3
+
+COPY --chmod=755 keeper.py /usr/local/bin/keeper.py

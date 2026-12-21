@@ -12,9 +12,15 @@ Description=agent-containers ${BOX_NAME}: egress proxy (Caddy)
 # lookup fails at once, so retry for good instead of giving up after five
 # quick failures.
 StartLimitIntervalSec=0
+# With logins: the timer that keeps their refresh tokens in the Secret
+# Service (login-sync.timer, next to this file).
+${EGRESS_LOGIN_TIMER}
 
 [Container]
-Image=docker.io/library/caddy:2-alpine
+# Caddy and Python for the keeper of logins (Containerfile next to this
+# file); box up builds it.
+Image=localhost/agent-containers-egress-proxy
+Pull=never
 ContainerName=agent-containers-${BOX_NAME}-egress-proxy
 # services: the sandbox reaches it under the names it serves with TLS;
 # egress: its way out, the one sidecar that has one. Aliases per network:
@@ -24,6 +30,8 @@ Network=${EGRESS_NETWORK}
 Volume=${BOX_DIR}/run/egress-proxy/Caddyfile:/etc/caddy/Caddyfile:ro,z
 # The CA; only its certificate goes into the sandbox.
 Volume=${BOX_DIR}/run/egress-proxy/ca:/etc/caddy/ca:ro,z
+# With logins: the keeper's settings (keeper.py).
+${EGRESS_LOGINS_VOLUME}
 # One secret per token (TOKEN_<n>): a reference into the host's Secret
 # Service, read at each start (platform/host/secret-service-driver.sh).
 ${EGRESS_SECRETS}
@@ -55,3 +63,6 @@ RestartSec=30
 # A locked Secret Service asks to unlock and the lookup waits for the
 # answer; wait as long as it takes rather than ask again every 45 seconds.
 TimeoutStartSec=infinity
+# With logins: the Secret Service's refresh tokens go in once Caddy
+# listens (Notify=healthy); "-": a locked or empty one is no failure.
+${EGRESS_LOGIN_SYNC}

@@ -456,3 +456,119 @@ def test_the_ca_covers_the_key_hosts(make_box):
 def test_wrong_api_keys_are_refused(make_box, keys, message):
     with pytest.raises(Fail, match=message):
         keyed_box(make_box, "\n" + keys, repos=GITHUB)
+
+
+# Logins (box.toml: logins)
+
+
+def login_box(make_box, logins='logins = ["claude"]\n', repos=None, extra=""):
+    box = make_box(repos=repos)
+    with (box / "box.toml").open("a") as f:
+        f.write(logins + extra)
+    return Box(str(box))
+
+
+def test_a_login_alone_gets_the_proxy_and_its_hosts(make_box):
+    box = login_box(make_box)
+    [login] = box.egress.logins
+    assert login.attributes == [
+        "service", "agent-containers", "id", ID,
+        "key", "login", "host", "platform.claude.com",
+    ]  # fmt: skip
+    proxy = box.units(False)["agent-containers-demo-egress-proxy.container"]
+    for name in ("platform.claude.com", "api.anthropic.com", "mcp-proxy.anthropic.com"):
+        assert f"alias={name}" in proxy
+    caddyfile = box.egress.caddyfile()
+    assert leftovers(caddyfile) == []
+    endpoint = caddyfile[caddyfile.index("platform.claude.com {") :]
+    assert "handle /v1/oauth/token {\n\t\treverse_proxy 127.0.0.1:8090" in endpoint
+    assert (
+        "http://:8091 {\n\tbind 127.0.0.1\n\timport upstream platform.claude.com"
+        in (caddyfile)
+    )
+    api = caddyfile[caddyfile.index("api.anthropic.com {") :].split("\n}")[0]
+    # Only the placeholder becomes the token; other credentials pass.
+    assert '@login header Authorization "Bearer sk-ant-oat01-proxy-managed"' in api
+    assert (
+        'request_header @login Authorization "{file./run/egress-tokens/login-claude-access}"'
+        in api
+    )
+
+
+def test_a_login_gets_the_keeper_and_the_sync(make_box):
+    box = login_box(make_box)
+    proxy = box.units(False)["agent-containers-demo-egress-proxy.container"]
+    assert leftovers(proxy) == []
+    assert "Image=localhost/agent-containers-egress-proxy" in proxy
+    assert "Wants=agent-containers-demo-login-sync.timer" in proxy
+    assert "run/egress-proxy/logins.json:/etc/caddy/logins.json:ro,z" in proxy
+    assert (
+        "python3 /usr/local/bin/keeper.py /etc/caddy/logins.json & exec caddy" in proxy
+    )
+    sync = (
+        f"{_egress.SYNC} agent-containers-demo-egress-proxy "
+        "/run/egress-tokens/login-claude-refresh "
+        '"agent-containers demo login platform.claude.com" '
+        f"service agent-containers id {ID} key login host platform.claude.com"
+    )
+    assert f"ExecStartPost=-{sync}" in proxy
+    plain = box.plain_units()
+    assert sorted(plain) == [
+        "agent-containers-demo-login-sync.service",
+        "agent-containers-demo-login-sync.timer",
+    ]
+    assert f"ExecStart={sync}" in plain["agent-containers-demo-login-sync.service"]
+    timer = plain["agent-containers-demo-login-sync.timer"]
+    assert "PartOf=agent-containers-demo-egress-proxy.service" in timer
+    for text in plain.values():
+        assert leftovers(text) == []
+    [login] = box.egress.logins
+    assert login.keeper() == {
+        "name": "claude",
+        "host": "platform.claude.com",
+        "path": "/v1/oauth/token",
+        "port": 8091,
+        "access": "sk-ant-oat01-proxy-managed",
+        "refresh": "sk-ant-ort01-proxy-managed",
+        "access_file": "/run/egress-tokens/login-claude-access",
+        "refresh_file": "/run/egress-tokens/login-claude-refresh",
+    }
+
+
+def test_without_a_login_no_keeper_and_no_sync(make_box):
+    box = Box(str(make_box(repos=GITHUB)))
+    proxy = box.units(False)["agent-containers-demo-egress-proxy.container"]
+    assert leftovers(proxy) == []
+    assert "/usr/local/bin/keeper.py" not in proxy
+    assert "login-sync.sh" not in proxy
+    assert "Wants=agent-containers-demo-login-sync" not in proxy
+    assert box.plain_units() == {}
+
+
+@pytest.mark.parametrize(
+    ("logins", "extra", "message"),
+    [
+        ('logins = ["nobody"]\n', "", "unknown login 'nobody'"),
+        ('logins = ["claude", "claude"]\n', "", "twice"),
+        (
+            'logins = ["claude"]\n',
+            '\n[api_keys."api.anthropic.com"]\nheader = "x-api-key"\n',
+            "api.anthropic.com already",
+        ),
+    ],
+)
+def test_wrong_logins_are_refused(make_box, logins, extra, message):
+    with pytest.raises(Fail, match=message):
+        login_box(make_box, logins, extra=extra)
+
+
+def test_every_preset_is_complete():
+    for name, preset in _egress.login_presets().items():
+        assert set(preset) == {
+            "token_endpoint",
+            "hosts",
+            "access",
+            "refresh",
+            "tested",
+        }, name
+        assert "/" in preset["token_endpoint"]

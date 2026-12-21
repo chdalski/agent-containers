@@ -16,13 +16,19 @@ it. See platform/sidecars/egress-proxy/README.md.
 
 A box also gets one for the API keys of its box.toml (api_keys, ApiKey):
 a key per host, under `key api_key host <host>`, which the proxy adds to
-every request to that host in the header the box names.
+every request to that host in the header the box names. And for the
+logins it names (logins, Login): a coding agent's subscription login,
+whose tokens the proxy's keeper holds (keeper.py); the host keeps the
+refresh token under `key login host <token endpoint's host>` and gives it
+back after a restart (platform/host/login-sync.sh).
 """
 
+import json
 import os
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 from ... import quadlet
@@ -51,6 +57,14 @@ SANDBOX_CA = "/usr/local/share/ca-certificates/agent-containers-egress-proxy.crt
 INIT_CA = "/etc/agent-containers/egress-proxy-ca.crt"
 # The proxy's tmpfs with the Authorization values (egress-proxy.container).
 TOKENS = "/run/egress-tokens"
+KEEPER_CONFIG = "/etc/caddy/logins.json"
+IMAGE = "localhost/agent-containers-egress-proxy"
+# The logins a box can name, and the keeper's ports in the proxy: its
+# own, then one of Caddy's plain listeners per login, through which the
+# keeper reaches the provider.
+LOGINS = PLATFORM / "logins.toml"
+KEEPER_PORT = 8090
+SYNC = REPO_DIR / "platform" / "host" / "login-sync.sh"
 
 
 # The kind of a repository's own SSH key (repos.toml: deploy_key).
@@ -341,15 +355,134 @@ class ApiKey:
         return [f"{self.env}={PLACEHOLDER}"] if self.env else []
 
 
+def login_presets() -> dict:
+    return tomllib.loads(LOGINS.read_text())
+
+
+class Login:
+    """A coding agent's subscription login (box.toml: logins): the proxy
+    answers its token endpoint (keeper.py) and keeps the tokens; on its
+    hosts it replaces the access placeholder with the access token. No
+    Podman secret: the host gives the refresh token to the running proxy
+    (login-sync.sh)."""
+
+    def __init__(
+        self, box_name: str, box_id: str | None, name: str, preset: dict, index: int
+    ):
+        self.name = name
+        self.host, _, path = preset["token_endpoint"].partition("/")
+        self.path = "/" + path
+        self.hosts = list(preset["hosts"])
+        self.access = preset["access"]
+        self.refresh = preset["refresh"]
+        self.tested = preset.get("tested", False)
+        self.port = KEEPER_PORT + 1 + index
+        self.tokens = []
+        self.attributes = secret_attributes(box_id, "login", self.host)
+        self.label = secret_label(box_name, self.attributes)
+        self.container = f"{quadlet.PREFIX}{box_name}-{NAME}"
+
+    @classmethod
+    def load(cls, box_name: str, box_id: str | None, source: Path, names: list) -> list:
+        presets = login_presets()
+        logins = []
+        for name in names:
+            if name not in presets:
+                raise Fail(
+                    f"{source}: logins: unknown login {name!r} (known: "
+                    f"{', '.join(presets)}; see {LOGINS})",
+                    2,
+                )
+            if name in [g.name for g in logins]:
+                raise Fail(f"{source}: logins names {name} twice", 2)
+            logins.append(cls(box_name, box_id, name, presets[name], len(logins)))
+        return logins
+
+    @property
+    def access_file(self) -> str:
+        return f"{TOKENS}/login-{self.name}-access"
+
+    @property
+    def refresh_file(self) -> str:
+        return f"{TOKENS}/login-{self.name}-refresh"
+
+    def aliases(self) -> list:
+        return [self.host, *self.hosts]
+
+    def ca_names(self) -> list:
+        return self.aliases()
+
+    def caddy(self) -> str:
+        site = (
+            f"\n# The {self.name} login ({_settings.FILE}: logins): its token endpoint "
+            "goes to the keeper.\n"
+            f"{self.host} {{\n"
+            "\timport proxy_ca\n"
+            f"\thandle {self.path} {{\n"
+            f"\t\treverse_proxy 127.0.0.1:{KEEPER_PORT}\n"
+            "\t}\n"
+            "\thandle {\n"
+            f"\t\timport upstream {self.host}\n"
+            "\t}\n"
+            "}\n"
+            "# The keeper's way to the provider.\n"
+            f"http://:{self.port} {{\n"
+            "\tbind 127.0.0.1\n"
+            f"\timport upstream {self.host}\n"
+            "}\n"
+        )
+        for host in self.hosts:
+            # Only the placeholder: other credentials (an API key, a
+            # session's own) pass as they are.
+            site += (
+                f"{host} {{\n"
+                "\timport proxy_ca\n"
+                f'\t@login header Authorization "Bearer {self.access}"\n'
+                f'\trequest_header @login Authorization "{{file.{self.access_file}}}"\n'
+                f"\timport upstream {host}\n"
+                "}\n"
+            )
+        return site
+
+    def environment(self) -> list:
+        return []
+
+    def keeper(self) -> dict:
+        return {
+            "name": self.name,
+            "host": self.host,
+            "path": self.path,
+            "port": self.port,
+            "access": self.access,
+            "refresh": self.refresh,
+            "access_file": self.access_file,
+            "refresh_file": self.refresh_file,
+        }
+
+    def sync(self) -> str:
+        """The command that copies the refresh token between the proxy and
+        the Secret Service, for a unit's Exec line."""
+        return " ".join(
+            [
+                str(SYNC),
+                self.container,
+                self.refresh_file,
+                f'"{self.label}"',
+                *self.attributes,
+            ]
+        )
+
+
 class Egress:
     """The egress settings of one box, from its repos.toml."""
 
-    def __init__(self, box_dir: Path, box_name: str, hosters: list, keys=()):
+    def __init__(self, box_dir: Path, box_name: str, hosters: list, keys=(), logins=()):
         self.box_name = box_name
         self.hosters = hosters
         self.keys = list(keys)
-        # What the proxy serves: the hosters and the API keys.
-        self.sites = self.hosters + self.keys
+        self.logins = list(logins)
+        # What the proxy serves: the hosters, the API keys, the logins.
+        self.sites = self.hosters + self.keys + self.logins
         self.dir = box_dir / "run" / NAME
         self.ca = self.dir / "ca"
         for i, t in enumerate(self.tokens()):
@@ -363,9 +496,11 @@ class Egress:
         box_id: str | None,
         repos: Repos,
         api_keys: dict | None = None,
+        logins: list | None = None,
     ) -> "Egress | None":
         """A proxy for every host with a type and https repositories or
-        api, and for the API keys of box.toml; None if there is none."""
+        api, and for the API keys and logins of box.toml; None if there is
+        none."""
         hosters = []
         for host in repos.hosts.values():
             if not host.type:
@@ -373,17 +508,28 @@ class Egress:
             on_host = [r for r in repos.https() if r.host == host.name]
             if on_host or host.api:
                 hosters.append(HOSTERS[host.type](box_name, box_id, host, on_host))
-        keys = ApiKey.load(box_name, box_id, box_dir / _settings.FILE, api_keys or {})
-        taken = {a: h.host for h in hosters for a in h.aliases()}
-        for k in keys:
-            if k.host in taken:
-                raise Fail(
-                    f'{box_dir / _settings.FILE}: api_keys."{k.host}": the host '
-                    f"{taken[k.host]} of {_repos.FILE} has this name; its token "
-                    "goes there",
-                    2,
-                )
-        return cls(box_dir, box_name, hosters, keys) if hosters or keys else None
+        source = box_dir / _settings.FILE
+        keys = ApiKey.load(box_name, box_id, source, api_keys or {})
+        logins = Login.load(box_name, box_id, source, logins or [])
+        taken = {
+            a: f"the host {h.host} of {_repos.FILE}"
+            for h in hosters
+            for a in h.aliases()
+        }
+        for site, what in [(k, f'api_keys."{k.host}"') for k in keys] + [
+            (g, f"the login {g.name}") for g in logins
+        ]:
+            for alias in site.aliases():
+                if alias in taken:
+                    raise Fail(
+                        f"{source}: {what}: {taken[alias]} has the name {alias} "
+                        "already; the proxy serves a name one way only",
+                        2,
+                    )
+                taken[alias] = what
+        if not (hosters or keys or logins):
+            return None
+        return cls(box_dir, box_name, hosters, keys, logins)
 
     def tokens(self) -> list:
         return [t for h in self.sites for t in h.tokens]
@@ -403,7 +549,24 @@ class Egress:
             # starts.
             "EGRESS_AUTH": "umask 077; "
             + "".join(t.shell() for t in self.tokens())
-            + f"unset {' '.join(t.env for t in self.tokens())}; ",
+            + f"unset {' '.join(t.env for t in self.tokens())}; "
+            # The keeper, next to Caddy, for the logins.
+            + (
+                f"python3 /usr/local/bin/keeper.py {KEEPER_CONFIG} & "
+                if self.logins
+                else ""
+            ),
+            "EGRESS_LOGINS_VOLUME": f"Volume={self.dir}/logins.json:{KEEPER_CONFIG}:ro,z"
+            if self.logins
+            else "",
+            # The Secret Service's copy of each refresh token goes in once
+            # Caddy listens; a timer copies new ones out while it runs.
+            "EGRESS_LOGIN_SYNC": "\n".join(
+                f"ExecStartPost=-{g.sync()}" for g in self.logins
+            ),
+            "EGRESS_LOGIN_TIMER": f"Wants={self.sync_unit}.timer"
+            if self.logins
+            else "",
             "EGRESS_INIT": (
                 f"Volume={self.ca}/root.crt:{INIT_CA}:ro\n"
                 f"Environment=GIT_SSL_CAINFO={INIT_CA}"
@@ -411,6 +574,29 @@ class Egress:
             "EGRESS_SANDBOX": (
                 f"Volume={self.ca}/root.crt:{SANDBOX_CA}:ro\n"
                 f"Volume={self.dir}/environment:/etc/agent-containers/environment.d/{NAME}:ro"
+            ),
+        }
+
+    @property
+    def sync_unit(self) -> str:
+        return f"{quadlet.PREFIX}{self.box_name}-login-sync"
+
+    def user_units(self, values: dict) -> dict:
+        """The systemd units outside Quadlet (it has no timers): a timer
+        that copies the logins' new refresh tokens into the Secret Service
+        while the proxy runs."""
+        if not self.logins:
+            return {}
+        values = {
+            **values,
+            "LOGIN_SYNC": "\n".join(f"ExecStart={g.sync()}" for g in self.logins),
+        }
+        return {
+            f"{self.sync_unit}.service": quadlet.render(
+                PLATFORM / "login-sync.service", values
+            ),
+            f"{self.sync_unit}.timer": quadlet.render(
+                PLATFORM / "login-sync.timer", values
             ),
         }
 
@@ -437,6 +623,18 @@ class Egress:
         self.write_ca()
         (self.dir / "Caddyfile").write_text(self.caddyfile())
         (self.dir / "environment").write_text(self.environment())
+        keeper = self.dir / "logins.json"
+        if self.logins:
+            config = {"port": KEEPER_PORT, "logins": [g.keeper() for g in self.logins]}
+            keeper.write_text(json.dumps(config, indent=2) + "\n")
+        else:
+            keeper.unlink(missing_ok=True)
+        for g in self.logins:
+            if not succeeds(["secret-tool", "lookup", *g.attributes]):
+                info(
+                    f"box {self.box_name}: no {g.name} login kept yet; log in once "
+                    "in the box (for claude: /login), the proxy keeps it"
+                )
         for t in self.tokens():
             check_secret(self.box_name, t.attributes, t.what, t.use)
             create_secret(self.box_name, t.podman, t.attributes)

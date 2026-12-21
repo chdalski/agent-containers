@@ -1,0 +1,32 @@
+# The logins a box can name in box.toml (logins = ["claude"]): how a
+# coding agent's subscription login gets its tokens, so that the egress
+# proxy can keep them (keeper.py) and the sandbox gets placeholders.
+#
+#   token_endpoint   host and path where the agent logs in and refreshes;
+#                    the proxy answers there itself
+#   hosts            where the agent sends the access token; the proxy
+#                    replaces the placeholder there, and only it
+#   access, refresh  the placeholders the agent gets instead of the tokens
+#   tested           false: built from the provider's published flow,
+#                    not tried here (docs/usage.md)
+
+[claude]
+token_endpoint = "platform.claude.com/v1/oauth/token"
+hosts = ["api.anthropic.com", "mcp-proxy.anthropic.com"]
+access = "sk-ant-oat01-proxy-managed"
+refresh = "sk-ant-ort01-proxy-managed"
+tested = true
+
+[codex]
+token_endpoint = "auth.openai.com/oauth/token"
+hosts = ["chatgpt.com", "api.openai.com"]
+access = "oai-oat01-proxy-managed"
+refresh = "oai-ort01-proxy-managed"
+tested = false
+
+[gemini]
+token_endpoint = "oauth2.googleapis.com/token"
+hosts = ["cloudcode-pa.googleapis.com"]
+access = "ya29.proxy-managed"
+refresh = "1//proxy-managed"
+tested = false

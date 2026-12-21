@@ -1,0 +1,12 @@
+# Runs login-sync.service every minute while the egress proxy runs: the
+# proxy wants this timer, which stops with it (PartOf).
+
+[Unit]
+Description=agent-containers ${BOX_NAME}: copy the egress proxy's logins every minute
+PartOf=${EGRESS_SERVICE}
+After=${EGRESS_SERVICE}
+
+[Timer]
+OnActiveSec=1min
+OnUnitActiveSec=1min
+AccuracySec=10s

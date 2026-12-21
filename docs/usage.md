@@ -256,10 +256,43 @@ permissions and limits are the only bound while the box runs
 | `api.mistral.ai` | default | default | `MISTRAL_API_KEY` | no |
 | `generativelanguage.googleapis.com` (Gemini API) | `"x-goog-api-key"` | `"{}"` | `GEMINI_API_KEY` | no; a client that sends the key in the URL (`?key=`) gets none |
 
-Not this way: logins to a subscription whose tokens expire and are
-renewed, such as Claude Code's `/login`, ChatGPT's for Codex, or a
-Google account's for Gemini CLI and Antigravity. Their tokens stay where
-the tool keeps them, in the home volume.
+Not this way: logins to a subscription, whose tokens expire and are
+renewed; see the next section.
+
+## Subscription logins through the egress proxy
+
+A coding agent that logs in to a subscription (Claude Code's `/login`)
+keeps its tokens in the home volume, where every process in the sandbox
+can read them. With the login in `box.toml` the egress proxy keeps them
+instead: the agent gets placeholders, the proxy sets the real access
+token on the agent's requests, and the host keeps the refresh token in
+the Secret Service, so a login outlives restarts of the proxy and the box
+([how](architecture.md#logins)).
+
+1. In `box.toml` ([field](reference.md#boxtoml)):
+
+   ```toml
+   logins = ["claude"]
+   ```
+
+2. `agent-containers box up`. Until you log in it says that no login is
+   kept yet.
+3. In the box, log in as usual once (Claude Code: `/login`, then open the
+   URL in your browser and paste the code). Within a minute the host
+   keeps the refresh token; from then on `/login` is needed again only
+   when the provider ends the login (about every 28 days without use for
+   Claude) or you log out.
+
+| Login | Agent | Tested |
+|---|---|---|
+| `claude` | Claude Code with a Pro, Max, Team or Enterprise plan | yes: login, refresh, a restart of the proxy and of the box, Remote Control, claude.ai's connectors |
+| `codex` | Codex with a ChatGPT plan | no; from the provider's published flow. `codex login` waits for the browser on `localhost` in the box: forward the port (`ssh -L 1455:localhost:1455`) or use its device login |
+| `gemini` | Gemini CLI with a Google account | no; the same |
+
+Not supported: Antigravity, an editor that runs on your machine, not in
+the box. An agent that has logged in before the box got the login keeps
+its old tokens in the home volume until it logs in again: log out there
+first (Claude Code: `/logout`).
 
 ## Git over SSH
 

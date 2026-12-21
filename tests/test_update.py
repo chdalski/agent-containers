@@ -5,7 +5,7 @@ import pytest
 
 from cli import quadlet
 from cli.commands import update as update_cmd
-from cli.commands.box import _box, _ssh_proxy
+from cli.commands.box import _box, _egress, _ssh_proxy
 from cli.common import Fail
 
 
@@ -36,11 +36,18 @@ def host(make_box, monkeypatch):
     monkeypatch.setattr(
         _box, "build_ssh_proxy", lambda fresh=False: calls.append(("ssh-proxy", fresh))
     )
-    # Every image exists but the SSH proxy's, which no box here needs.
+    monkeypatch.setattr(
+        _box,
+        "build_egress_proxy",
+        lambda fresh=False: calls.append(("egress-proxy", fresh)),
+    )
+    # Every image exists but the proxies', which no box here needs.
     monkeypatch.setattr(
         update_cmd,
         "image_inspect",
-        lambda image, field: "" if image == _ssh_proxy.IMAGE else "id-" + image,
+        lambda image, field: (
+            "" if image in (_ssh_proxy.IMAGE, _egress.IMAGE) else "id-" + image
+        ),
     )
     monkeypatch.setattr(update_cmd, "_running_images", dict)
 
