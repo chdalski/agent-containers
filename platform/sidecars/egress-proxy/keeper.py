@@ -48,7 +48,8 @@ LOGINS = {}
 LOCK = threading.Lock()
 # A proxy's login: refreshed this long before its access token expires.
 EARLY = 300
-CHECK_EVERY = 15
+# Often: after a restart the proxy answers 503 until the first refresh.
+CHECK_EVERY = 2
 # A refresh token the provider refused: kept as such, so that the host's
 # copy follows and none goes back in after a restart.
 NONE = "-"

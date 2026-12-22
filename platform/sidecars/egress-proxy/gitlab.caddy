@@ -4,6 +4,9 @@
 ${SITE} {
 	import proxy_ca
 	request_header -Private-Token
+	# A login by url on this host (box.toml logins): its server's path
+	# and its login, before the rules below (named matchers keep their order).
+${LOGIN_HANDLES}
 	# Git: each of the box's projects with its token (one handle per token,
 	# rendered from repos.toml).
 ${REPO_HANDLES}

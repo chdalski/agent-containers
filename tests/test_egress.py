@@ -870,8 +870,11 @@ def test_the_proxys_login_hides_the_login_from_the_sandbox(make_box, published):
         '\t\trequest_header Authorization "{file./run/egress-tokens/login-example-access}"'
         in server
     )
-    assert "\t\t\t-WWW-Authenticate\n\t\t\tdefer" in server
-    assert "@login path /.well-known/oauth-protected-resource*" in server
+    assert "\t\t\t\t-WWW-Authenticate\n\t\t\t\tdefer" in server
+    # Without a token 503, never a request without one.
+    assert "\t\t\ttry_files /run/egress-tokens/login-example-access" in server
+    assert "has no token for example" in server
+    assert "@login_example path /.well-known/oauth-protected-resource*" in server
     assert 'agent-containers box login example" 403' in server
     # The authorization server: its endpoints blocked, no token set.
     auth = caddyfile[caddyfile.index("auth.example.com {") :].split("\n}\n")[0]
@@ -914,3 +917,110 @@ def test_a_login_found_by_an_older_box_up_is_found_again(make_box, published):
         '{"token_endpoint": "auth.example.com/tenant/token", "hosts": ["mcp.example.com"]}'
     )
     assert Box(str(box.dir)).egress.logins == []
+
+
+# A login by url on a hoster's host: GitLab's MCP server on gitlab.com
+
+GITLAB_MCP = {
+    "https://gitlab.com/.well-known/oauth-protected-resource/api/v4/mcp": {
+        "resource": "https://gitlab.com/api/v4/mcp",
+        "authorization_servers": ["https://gitlab.com"],
+        "scopes_supported": ["mcp"],
+    },
+    "https://gitlab.com/.well-known/oauth-authorization-server": {
+        "issuer": "https://gitlab.com",
+        "authorization_endpoint": "https://gitlab.com/oauth/authorize",
+        "token_endpoint": "https://gitlab.com/oauth/token",
+        "registration_endpoint": "https://gitlab.com/oauth/register",
+    },
+}
+BY_GITLAB = '\n[custom_logins.gitlab-mcp]\nurl = "https://gitlab.com/api/v4/mcp"\n'
+GITLAB_REPO = '[[repos]]\nurl = "https://gitlab.com/group/project.git"\n'
+
+
+@pytest.fixture
+def gitlab_published(published):
+    documents, _ = published
+    documents.clear()
+    documents.update(GITLAB_MCP)
+    return published
+
+
+def gitlab_box(make_box, repos=None):
+    box = login_box(make_box, 'logins = ["gitlab-mcp"]\n', repos=repos, extra=BY_GITLAB)
+    box.egress.discover_logins()
+    return box
+
+
+def site_of(caddyfile, name):
+    return caddyfile[caddyfile.index(f"\n{name} {{") :].split("\n}\n")[0]
+
+
+def test_the_token_goes_only_to_the_servers_path(make_box, gitlab_published):
+    box = gitlab_box(make_box)
+    [login] = box.egress.logins
+    assert login.server_path == "/api/v4/mcp"
+    caddyfile = box.egress.caddyfile()
+    assert leftovers(caddyfile) == []
+    site = site_of(caddyfile, "gitlab.com")
+    assert "@login_gitlab_mcp_server path /api/v4/mcp /api/v4/mcp/*" in site
+    assert "/oauth/token /oauth/authorize /oauth/register" in site
+    # Everything else passes as the sandbox sends it, without the token.
+    rest = site[site.rindex("\thandle {") :]
+    assert "request_header" not in rest
+
+
+def test_a_login_shares_the_hosters_site(make_box, gitlab_published):
+    box = gitlab_box(make_box, repos=GITLAB_REPO)
+    caddyfile = box.egress.caddyfile()
+    assert leftovers(caddyfile) == []
+    assert caddyfile.count("\ngitlab.com {") == 1
+    site = site_of(caddyfile, "gitlab.com")
+    # The login's rules first, then the repository's, then the API's.
+    order = [
+        site.index("@login_gitlab_mcp path"),
+        site.index("@login_gitlab_mcp_server path /api/v4/mcp"),
+        site.index("@repo_0 path /group/project.git"),
+        site.index("@api path /api/v4/*"),
+    ]
+    assert order == sorted(order)
+    # The keeper still reaches gitlab.com through its own listener.
+    [login] = box.egress.logins
+    port = login.ports["gitlab.com"]
+    assert (
+        f"http://:{port} {{\n\tbind 127.0.0.1\n\timport upstream gitlab.com"
+        in caddyfile
+    )
+    proxy = box.units(False)["agent-containers-demo-egress-proxy.container"]
+    assert proxy.count("alias=gitlab.com") == 1
+
+
+def test_a_login_for_the_whole_host_does_not_share_it(make_box, published):
+    documents, _ = published
+    documents.clear()
+    documents.update(
+        {
+            "https://gitlab.com/.well-known/oauth-protected-resource": {
+                "resource": "https://gitlab.com/",
+                "authorization_servers": ["https://gitlab.com"],
+            },
+            **{k: v for k, v in GITLAB_MCP.items() if "authorization-server" in k},
+        }
+    )
+    whole = '\n[custom_logins.gitlab-mcp]\nurl = "https://gitlab.com/"\n'
+    # Refused already when reading the box: its url names the whole host.
+    with pytest.raises(Fail, match="one way only"):
+        login_box(make_box, 'logins = ["gitlab-mcp"]\n', repos=GITLAB_REPO, extra=whole)
+
+
+def test_a_login_not_found_yet_blocks_only_its_path(make_box, published):
+    published[0].clear()
+    box = gitlab_box(make_box, repos=GITLAB_REPO)
+    assert box.egress.logins == []
+    caddyfile = box.egress.caddyfile()
+    assert leftovers(caddyfile) == []
+    assert caddyfile.count("\ngitlab.com {") == 1
+    site = site_of(caddyfile, "gitlab.com")
+    assert "/api/v4/mcp /api/v4/mcp/*" in site
+    assert "has not found the login gitlab-mcp yet" in site
+    assert "@repo_0 path /group/project.git" in site

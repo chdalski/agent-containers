@@ -471,12 +471,18 @@ sequenceDiagram
   `127.0.0.1` for the browser's way back and runs the keeper with
   `podman exec`. The code alone is of no use: the PKCE verifier stays in
   the proxy (`login-<name>-pending`).
-- On the server's host Caddy sets `Authorization` from
-  `login-<name>-access` on every request, whatever the sandbox sends,
-  and removes `WWW-Authenticate` from the answers. On every host of the
-  login it answers `403` to the OAuth metadata and to the token,
-  authorization and registration endpoints. So the agent sees a server
-  without a login and never starts one.
+- On the server's path (the resource of its metadata, and below; the
+  whole host when that is `/`) Caddy sets `Authorization` from
+  `login-<name>-access`, whatever the sandbox sends, and removes
+  `WWW-Authenticate` from the answers; without that file (just after a
+  restart, or after a refused refresh) it answers `503`, as a `401` would
+  make the agent try to log in itself. On every host of the login it
+  answers `403` to the OAuth metadata and to the token, authorization and
+  registration endpoints. So the agent sees a server without a login and
+  never starts one.
+- On a host of a git hoster (`gitlab.com`, `github.com`) these rules go
+  into the hoster's site, before its own (Caddy keeps the order of named
+  matchers): one site for the name, as Caddy has one per name.
 - The keeper refreshes the access token itself, 5 minutes before it
   expires and at once when it has none (after a restart). Its refresh
   file holds JSON: the refresh token, the registered client, the expiry.

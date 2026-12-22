@@ -4,6 +4,9 @@
 # clones, release downloads) passes without one.
 github.com {
 	import proxy_ca
+	# A login by url on this host (box.toml logins): its server's path
+	# and its login, before the rules below (named matchers keep their order).
+${LOGIN_HANDLES}
 ${REPO_HANDLES}
 	handle {
 		request_header -Authorization

@@ -206,8 +206,9 @@ class Hoster:
             self.host if self.port == 443 else f"{self.host}, {self.host}:{self.port}"
         )
 
-    def caddy(self) -> str:
-        """This hoster's part of the Caddyfile."""
+    def caddy(self, login_handles: str = "") -> str:
+        """This hoster's part of the Caddyfile; login_handles: those of a
+        login by url on the hoster's host (Login.handles), first."""
         handles = ""
         for t in self.tokens:
             if not t.paths:
@@ -225,6 +226,7 @@ class Hoster:
             "SITE": self.site,
             "UPSTREAM": self.upstream,
             "REPO_HANDLES": handles.rstrip("\n"),
+            "LOGIN_HANDLES": login_handles.rstrip("\n"),
             # Without api the sandbox's own header goes too: nothing it sends
             # passes as a login.
             "API_AUTHORIZATION": f'request_header Authorization "{{file.{token.bearer}}}"'
@@ -393,14 +395,19 @@ class ApiKey:
 
 
 def check_names(source: Path, hosters: list, keys: list, logins: list) -> None:
-    """The proxy serves a name one way only."""
+    """The proxy serves a name one way only; except a login by url on a
+    hoster's own host, limited to its server's path: its rules go into the
+    hoster's site (Login.handles)."""
     taken = {
         a: f"the host {h.host} of {_repos.FILE}" for h in hosters for a in h.aliases()
     }
+    shared = {h.host for h in hosters if not h.self_managed}
     for site, what in [(k, f'api_keys."{k.host}"') for k in keys] + [
         (g, f"the login {g.name}") for g in logins
     ]:
         for alias in site.aliases():
+            if alias in shared and isinstance(site, Login) and site.shares(alias):
+                continue
             if alias in taken:
                 raise Fail(
                     f"{source}: {what}: {taken[alias]} has the name {alias} "
@@ -671,6 +678,84 @@ class Login:
             return [urlsplit(self.url).netloc]
         return list(dict.fromkeys([self.host, *self.hosts]))
 
+    @property
+    def server_path(self) -> str:
+        """The path the access token goes to: the resource the server names
+        (RFC 9728) on the url's host, or the url's; "" for the whole host."""
+        url = urlsplit(self.url)
+        if not self.ready:
+            return url.path.rstrip("/")
+        resource = urlsplit(self.resource)
+        path = resource.path if resource.netloc == url.netloc else url.path
+        return path.rstrip("/")
+
+    def shares(self, host: str) -> bool:
+        """Whether this login's rules can go into another site of the
+        host: a proxy's login whose token goes to a path, not the host."""
+        if not self.ready:
+            return bool(self.url and self.server_path)
+        return bool(self.proxy and (host not in self.hosts or self.server_path))
+
+    def handles(self, host: str, upstream: str) -> str:
+        """A proxy's login on one host: 403 to the login (the OAuth
+        metadata, the login's endpoints on this host), and on the server's
+        path the access token, without the server's WWW-Authenticate.
+        Named matchers: Caddy keeps their order, so these go first."""
+        tag = "login_" + self.name.replace("-", "_")
+        if not self.ready:
+            # Not found yet: blocked, not passed (see caddy()).
+            path = self.server_path
+            return (
+                f"\t@{tag} path {' '.join(f'{p}*' for p in METADATA)} {path} {path}/*\n"
+                f"\thandle @{tag} {{\n"
+                f'\t\trespond "the egress proxy has not found the login {self.name} '
+                'yet: agent-containers box up" 503\n'
+                "\t}\n"
+            )
+        hidden = [f"{p}*" for p in METADATA] + [
+            path for on, path in self.endpoints() if on == host
+        ]
+        text = (
+            f"\t@{tag} path {' '.join(hidden)}\n"
+            f"\thandle @{tag} {{\n"
+            f'\t\trespond "the egress proxy keeps the login {self.name}: '
+            f'agent-containers box login {self.name}" 403\n'
+            "\t}\n"
+        )
+        if host in self.hosts and self.server_path:
+            path = self.server_path
+            text += (
+                f"\t@{tag}_server path {path} {path}/*\n"
+                f"\thandle @{tag}_server {{\n" + self.to_server(upstream) + "\t}\n"
+            )
+        return text
+
+    def to_server(self, upstream: str) -> str:
+        """The inside of the handle that reaches the server: the access
+        token, the server's WWW-Authenticate removed. Without a token (just
+        after a restart, or after a refused refresh) 503, not a request
+        without one: its 401 would make the agent try to log in itself,
+        and a client such as Claude Code then gives the server up."""
+        tag = "login_" + self.name.replace("-", "_")
+        return (
+            f"\t\t@{tag}_none not file {{\n"
+            "\t\t\troot /\n"
+            f"\t\t\ttry_files {self.access_file}\n"
+            "\t\t}\n"
+            f"\t\thandle @{tag}_none {{\n"
+            f'\t\t\trespond "the egress proxy has no token for {self.name}: try '
+            f'again in a moment, or agent-containers box login {self.name}" 503\n'
+            "\t\t}\n"
+            "\t\thandle {\n"
+            f'\t\t\trequest_header Authorization "{{file.{self.access_file}}}"\n'
+            "\t\t\theader {\n"
+            "\t\t\t\t-WWW-Authenticate\n"
+            "\t\t\t\tdefer\n"
+            "\t\t\t}\n"
+            f"\t\t\timport {upstream}\n"
+            "\t\t}\n"
+        )
+
     def endpoints(self) -> list:
         """(host, path) of a proxy's login that the sandbox must not reach:
         with them the agent could log in past the proxy."""
@@ -692,7 +777,7 @@ class Login:
             f'\trequest_header @login Authorization "{{file.{self.access_file}}}"\n'
         )
 
-    def caddy(self) -> str:
+    def caddy(self, shared: tuple = ()) -> str:
         """A site per host: its OAuth metadata to the keeper, which checks
         that it names no token endpoint past the proxy; the token endpoint
         to the keeper; the rest upstream, the placeholder replaced on the
@@ -701,6 +786,8 @@ class Login:
         if not self.ready:
             # Blocked, not passed: the agent would log in past the proxy.
             [host] = self.aliases()
+            if host in shared:
+                return ""
             return (
                 f"\n# The {self.name} login ({_settings.FILE}: logins), not found yet.\n"
                 f"{host} {{\n"
@@ -710,7 +797,7 @@ class Login:
                 "}\n"
             )
         if self.proxy:
-            return self.proxy_caddy()
+            return self.proxy_caddy(shared)
         paths = " ".join(f"{p}*" for p in METADATA)
         site = f"\n# The {self.name} login ({_settings.FILE}: logins).\n"
         for host in self.aliases():
@@ -741,40 +828,32 @@ class Login:
             )
         return site
 
-    def proxy_caddy(self) -> str:
+    def proxy_caddy(self, shared: tuple = ()) -> str:
         """The proxy logs in: the sandbox gets no way to the login (the
         metadata, the login's endpoints, the server's WWW-Authenticate),
-        and every request to the server the access token."""
+        and the server's path the access token. A host in shared is a
+        hoster's: these rules go into its site (Egress.caddyfile)."""
         site = (
             f"\n# The {self.name} login ({_settings.FILE}: logins), kept by the "
             "proxy.\n"
         )
         for host in self.aliases():
-            hidden = [f"{p}*" for p in METADATA] + [
-                path for on, path in self.endpoints() if on == host
-            ]
-            site += (
-                f"{host} {{\n"
-                "\timport proxy_ca\n"
-                f"\t@login path {' '.join(hidden)}\n"
-                "\thandle @login {\n"
-                f'\t\trespond "the egress proxy keeps the login {self.name}: '
-                f'agent-containers box login {self.name}" 403\n'
-                "\t}\n"
-                "\thandle {\n"
-            )
-            if host in self.hosts:
+            if host not in shared:
+                whole = host in self.hosts and not self.server_path
                 site += (
-                    f'\t\trequest_header Authorization "{{file.{self.access_file}}}"\n'
-                    "\t\theader {\n"
-                    "\t\t\t-WWW-Authenticate\n"
-                    "\t\t\tdefer\n"
-                    "\t\t}\n"
+                    f"{host} {{\n"
+                    "\timport proxy_ca\n"
+                    + self.handles(host, f"upstream {host}")
+                    + "\thandle {\n"
+                    + (
+                        self.to_server(f"upstream {host}")
+                        if whole
+                        else f"\t\timport upstream {host}\n"
+                    )
+                    + "\t}\n"
+                    "}\n"
                 )
             site += (
-                f"\t\timport upstream {host}\n"
-                "\t}\n"
-                "}\n"
                 f"http://:{self.ports[host]} {{\n"
                 "\tbind 127.0.0.1\n"
                 f"\timport upstream {host}\n"
@@ -900,7 +979,12 @@ class Egress:
 
     def unit_values(self) -> dict:
         """The values the proxy's and the sandbox's units need."""
-        aliases = ["egress-proxy"] + [a for h in self.sites for a in h.aliases()]
+        # A login may share a hoster's host: each name once.
+        aliases = list(
+            dict.fromkeys(
+                ["egress-proxy"] + [a for h in self.sites for a in h.aliases()]
+            )
+        )
         return {
             "EGRESS_ALIASES": ",".join(f"alias={a}" for a in aliases),
             "EGRESS_SECRETS": "\n".join(
@@ -975,7 +1059,25 @@ class Egress:
             lambda m: {"BOX_NAME": self.box_name}.get(m.group(1), m.group(0)),
             (PLATFORM / "Caddyfile").read_text(),
         )
-        return base + "".join(h.caddy() for h in self.sites)
+        # A login by url on a hoster's host: its rules in the hoster's site.
+        shared = {h.host: h for h in self.hosters if not h.self_managed}
+        extra = {
+            host: "".join(
+                g.handles(host, f"upstream {host}")
+                for g in self.all_logins
+                if g.url and host in g.aliases()
+            )
+            for host in shared
+        }
+        parts = []
+        for h in self.sites:
+            if h in self.hosters:
+                parts.append(h.caddy(extra.get(h.host, "")))
+            elif isinstance(h, Login):
+                parts.append(h.caddy(tuple(shared)))
+            else:
+                parts.append(h.caddy())
+        return base + "".join(parts)
 
     def environment(self) -> str:
         """Variables for SSH sessions in the sandbox (pam_env). Nothing

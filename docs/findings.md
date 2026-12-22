@@ -841,10 +841,19 @@ A remote MCP server with a login of its own (Miro's,
   a group on the Free tier with "MCP client access" on): `box up` found
   `gitlab.com/oauth/token` and `/oauth/register`, scope `mcp`; `box login`
   worked; Claude Code listed the group's projects through it, with no
-  GitLab token in the box. The proxy then serves all of `gitlab.com`:
-  other paths passed (`/explore` `200`), git over SSH to gitlab.com
-  still worked (the SSH proxy, not the name), and every request to
-  gitlab.com got the MCP token, which reaches nothing but MCP.
+  GitLab token in the box. The token goes only to `/api/v4/mcp` (the
+  resource of the metadata): `/api/v4/user` got `401`, `/explore` `200`;
+  git over SSH to gitlab.com still worked (the SSH proxy, not the name).
+  With https repositories on gitlab.com the proxy renders one site:
+  `caddy adapt` keeps the login's rules before the repositories' and the
+  API's.
+- **Just after a restart of the proxy** the access token is missing until
+  the keeper refreshes. A request then went out without one, got `401`,
+  and Claude Code tried its own login (metadata `403`, `/register` `404`),
+  marked the server as needing a login (`~/.claude/mcp-needs-auth-cache.json`)
+  and gave it up for that session. With `503` in that window and the
+  keeper checking every 2 seconds, requests right after a restart got
+  `503` for about 2 seconds, then `200`, and Claude Code used the server.
 - **The Claude hosts** (`platform.claude.com`, `api.anthropic.com`,
   `mcp-proxy.anthropic.com`, `claude.ai`) publish no OAuth metadata
   (`404`), so the check passes them as they are.
