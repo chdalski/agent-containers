@@ -380,11 +380,20 @@ with Python for the keeper of logins; `box up` builds it.
 
 ### Logins
 
-A coding agent's subscription login has two tokens that change: an
-access token that expires within hours, and a refresh token that gets it
-a new one and is often replaced at each refresh. So the proxy cannot get
-them once from the host like the others; it takes them out of the
-login's own exchanges:
+A login has two tokens that change: an access token that expires
+within hours, and a refresh token that gets it a new one and is often
+replaced at each refresh. So the proxy cannot get them once from the host
+like the others. Two kinds:
+
+- **The agent's** (`claude`, `codex`, `gemini`, a `custom_logins` entry
+  with `token_endpoint`): the agent logs in itself, and the proxy takes
+  the tokens out of the login's own exchanges (below).
+- **The proxy's** (a login by `url`, a remote MCP server such as `miro`):
+  the agent never logs in. `box login` has the keeper log in, Caddy sets
+  the access token on every request to the server, and the sandbox gets
+  no way to the login at all ([below](#the-proxys-login)).
+
+The agent's login:
 
 ```mermaid
 %%{init: {"theme": "neutral"}}%%
@@ -412,13 +421,9 @@ sequenceDiagram
   to the keeper; the rest upstream, the placeholder replaced on the
   login's hosts. The keeper reaches each host through a plain listener
   of Caddy (`8091`, …).
-- A login by `url` (`custom_logins`): `box up` reads the MCP server's
-  protected-resource metadata, then its authorization server's, and
-  keeps the token endpoint in `run/egress-proxy/logins/<name>.json`;
-  other commands read only that file. Never found: the proxy answers the
-  server's host with `503`. The keeper
-  passes the client's own `Authorization` at the token endpoint (its
-  client secret, if it has one) and keeps only the tokens of the answer.
+- The keeper passes the client's own `Authorization` at the token
+  endpoint (its client secret, if it has one) and keeps only the tokens
+  of the answer.
 - `keeper.py` listens on `127.0.0.1:8090` in the proxy; the provider's
   names resolve to the proxy itself there, hence Caddy's listeners. It logs grant
   types and status, never values.
@@ -430,9 +435,53 @@ sequenceDiagram
   then keeps that too, and the agent asks for `/login`.
 - When the proxy has started (`ExecStartPost=`), `platform/host/login-sync.sh`
   copies the Secret Service's refresh token into the empty tmpfs; while
-  it runs, the timer copies a new one out. A refresh token is so lost
-  only when the proxy stops within the minute after a refresh; the
-  agent then needs `/login`.
+  it runs, the timer copies a new one out every minute, and the proxy's
+  `ExecStop=` once more before the container goes (Quadlet's own stop
+  runs after it). A refresh token is so lost only when the proxy ends
+  without a stop (a crash, a power cut) within the minute after a
+  refresh.
+
+#### The proxy's login
+
+```mermaid
+%%{init: {"theme": "neutral"}}%%
+sequenceDiagram
+  participant cli as box login (host)
+  participant keeper as egress-proxy: keeper
+  participant server as mcp.miro.com
+  participant browser as browser (host)
+  cli->>keeper: podman exec: start miro http://127.0.0.1:<port>/callback
+  keeper->>server: register a client
+  keeper-->>cli: the URL for the browser (PKCE, state)
+  browser->>server: log in
+  server-->>browser: back to 127.0.0.1:<port>/callback?code=…
+  browser->>cli: the code
+  cli->>keeper: podman exec: finish miro <code> <state>
+  keeper->>server: the code and the verifier
+  server-->>keeper: access and refresh token, kept in the tmpfs
+```
+
+- `box up` reads the MCP server's protected-resource metadata, then its
+  authorization server's (no token), and keeps the token, authorization
+  and registration endpoints in `run/egress-proxy/logins/<name>.json`;
+  other commands read only that file. When the server does not answer,
+  it uses what it found last; never found, the proxy answers the
+  server's host with `503`.
+- `box login` reaches no server: it opens a port on the host's
+  `127.0.0.1` for the browser's way back and runs the keeper with
+  `podman exec`. The code alone is of no use: the PKCE verifier stays in
+  the proxy (`login-<name>-pending`).
+- On the server's host Caddy sets `Authorization` from
+  `login-<name>-access` on every request, whatever the sandbox sends,
+  and removes `WWW-Authenticate` from the answers. On every host of the
+  login it answers `403` to the OAuth metadata and to the token,
+  authorization and registration endpoints. So the agent sees a server
+  without a login and never starts one.
+- The keeper refreshes the access token itself, 5 minutes before it
+  expires and at once when it has none (after a restart). Its refresh
+  file holds JSON: the refresh token, the registered client, the expiry.
+  A refused refresh token: the access token goes too, and the log says
+  `log in again: agent-containers box login <box> <name>`.
 
 ### A `git push` from the box
 

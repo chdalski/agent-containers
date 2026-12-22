@@ -1,36 +1,54 @@
 #!/usr/bin/env python3
-"""The egress proxy's keeper of subscription logins (box.toml: logins).
+"""The egress proxy's keeper of logins (box.toml: logins).
 
-Caddy sends each login's token endpoint here (login and refresh). The
-keeper passes the request on to the provider, through Caddy's plain
-listener for that login (Caddy resolves the real address; in the proxy the
-provider's names point to the proxy itself), and keeps the tokens of the
-answer: the access token in <tokens>/login-<name>-access as "Bearer
-<token>", which Caddy sets on the login's hosts in place of the
-placeholder; the refresh token in <tokens>/login-<name>-refresh, which
-the host copies into its Secret Service and back after a restart
-(platform/host/login-sync.sh). The sandbox gets the answer with
-placeholders instead of both tokens.
+Two kinds of login:
 
-A refresh with the refresh placeholder gets the real refresh token from
-its file. Files are replaced by rename: Caddy and the host read them while
-the keeper writes. Logs name grant types and status, never values.
+- The agent's (claude, a login with token_endpoint): the agent logs in
+  itself. Caddy sends the login's token endpoint here; the keeper passes
+  the request on to the provider and keeps the tokens of the answer: the
+  access token in <tokens>/login-<name>-access as "Bearer <token>", which
+  Caddy sets on the login's hosts in place of the placeholder; the
+  refresh token in <tokens>/login-<name>-refresh. The sandbox gets the
+  answer with placeholders. A refresh with the refresh placeholder gets
+  the real refresh token from its file. The keeper also checks the OAuth
+  metadata on the login's hosts: none may send the agent to a token
+  endpoint past the proxy.
+- The proxy's (a login by an MCP server's url): the agent never logs in.
+  `agent-containers box login` runs `keeper.py <config> start <name>
+  <redirect>` and `… finish <name> <code> <state>` in the proxy: the
+  keeper registers a client (dynamic client registration), gives the URL
+  for the browser and exchanges the code (PKCE). Caddy sets the access
+  token on every request to the server and hides the login from the
+  sandbox; the keeper refreshes the token before it expires. Its refresh
+  file holds JSON: the refresh token, the client and the expiry.
+
+The host copies each refresh file into its Secret Service and back after
+a restart (platform/host/login-sync.sh). The keeper reaches a provider
+through Caddy's plain listener for the host (in the proxy the provider's
+names point to the proxy itself), other hosts directly. Files are
+replaced by rename: Caddy and the host read them while the keeper
+writes. Logs name grant types and status, never values.
 """
 
+import base64
+import hashlib
 import http.client
 import json
 import os
+import secrets
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-CONFIG = sys.argv[1] if len(sys.argv) > 1 else "/etc/caddy/logins.json"
-with open(CONFIG) as f:
-    SETTINGS = json.load(f)
+SETTINGS = {"port": 0, "logins": []}
 # Every host of a login: its token endpoint's and those of its hosts.
-LOGINS = {host: entry for entry in SETTINGS["logins"] for host in entry["upstreams"]}
+LOGINS = {}
 LOCK = threading.Lock()
+# A proxy's login: refreshed this long before its access token expires.
+EARLY = 300
+CHECK_EVERY = 15
 # A refresh token the provider refused: kept as such, so that the host's
 # copy follows and none goes back in after a restart.
 NONE = "-"
@@ -55,6 +73,244 @@ def read(path):
 
 def log(login, text):
     print(f"keeper: {login['name']}: {text}", flush=True)
+
+
+def load(path):
+    with open(path) as f:
+        SETTINGS.update(json.load(f))
+    LOGINS.clear()
+    LOGINS.update(
+        {host: entry for entry in SETTINGS["logins"] for host in entry["upstreams"]}
+    )
+
+
+def request(login, url, body, headers):
+    """POST to the provider; (status, parsed JSON or None). Through
+    Caddy's plain listener for a host of the login, otherwise directly."""
+    parts = urlsplit(url)
+    host = parts.hostname
+    path = parts.path or "/"
+    if parts.query:
+        path += "?" + parts.query
+    if host in login["upstreams"]:
+        connection = http.client.HTTPConnection(
+            "127.0.0.1", login["upstreams"][host], timeout=60
+        )
+    else:
+        connection = http.client.HTTPSConnection(host, parts.port or 443, timeout=60)
+    try:
+        connection.request(
+            "POST",
+            path,
+            body,
+            {"Host": host, "Accept": "application/json", **headers},
+        )
+        response = connection.getresponse()
+        status, answer = response.status, response.read()
+    finally:
+        connection.close()
+    try:
+        data = json.loads(answer)
+    except ValueError:
+        data = None
+    return status, data if isinstance(data, dict) else None
+
+
+def form(login, url, fields):
+    return request(
+        login,
+        url,
+        urlencode({k: v for k, v in fields.items() if v}).encode(),
+        {"Content-Type": "application/x-www-form-urlencoded"},
+    )
+
+
+# A proxy's login
+
+
+def state(login):
+    """The kept refresh token, client and expiry, or None."""
+    try:
+        data = json.loads(read(login["refresh_file"]) or "null")
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) and data.get("refresh_token") else None
+
+
+def keep(login, tokens, client, now=None):
+    """Keeps the tokens of a token endpoint's answer; the old refresh token
+    if the answer has none."""
+    now = time.time() if now is None else now
+    old = state(login) or {}
+    write(login["access_file"], "Bearer " + tokens["access_token"])
+    write(
+        login["refresh_file"],
+        json.dumps(
+            {
+                "refresh_token": tokens.get("refresh_token")
+                or old.get("refresh_token"),
+                "client": client,
+                "expires_at": int(now + int(tokens.get("expires_in") or 3600)),
+            }
+        ),
+    )
+
+
+def client_fields(client):
+    return {
+        "client_id": client["client_id"],
+        "client_secret": client.get("client_secret", ""),
+    }
+
+
+def refresh(login, now=None):
+    """Refreshes a proxy's login when its access token is missing (after a
+    restart) or expires soon. Returns what it did, for the log."""
+    now = time.time() if now is None else now
+    kept = state(login)
+    if kept is None:
+        return None
+    if os.path.exists(login["access_file"]) and now < kept["expires_at"] - EARLY:
+        return None
+    with LOCK:
+        try:
+            status, tokens = form(
+                login,
+                login["token_endpoint"],
+                {
+                    "grant_type": "refresh_token",
+                    "refresh_token": kept["refresh_token"],
+                    "resource": login.get("resource", ""),
+                    **client_fields(kept["client"]),
+                },
+            )
+        except OSError as e:
+            return f"refresh_token: provider unreachable: {e}"
+        if tokens and tokens.get("access_token"):
+            keep(login, tokens, kept["client"], now)
+            return f"refresh_token: provider {status}, tokens kept: True"
+        if status in (400, 401):
+            write(login["refresh_file"], NONE)
+            try:
+                os.unlink(login["access_file"])
+            except FileNotFoundError:
+                pass
+            return (
+                f"refresh_token: provider {status}; log in again: "
+                f"agent-containers box login <box> {login['name']}"
+            )
+        return f"refresh_token: provider {status}, tokens kept: False"
+
+
+def refresher():
+    while True:
+        for login in SETTINGS["logins"]:
+            if login.get("proxy"):
+                try:
+                    done = refresh(login)
+                except Exception as e:  # noqa: BLE001 - keep refreshing the others
+                    done = f"refresh failed: {e!r}"
+                if done:
+                    log(login, done)
+        time.sleep(CHECK_EVERY)
+
+
+def by_name(name):
+    for login in SETTINGS["logins"]:
+        if login["name"] == name and login.get("proxy"):
+            return login
+    sys.exit(f"keeper: no login {name} kept by the proxy")
+
+
+def start(name, redirect):
+    """Registers a client and prints the URL for the browser; keeps what
+    finish needs in <tokens>/login-<name>-pending."""
+    login = by_name(name)
+    registration = {
+        "client_name": "agent-containers",
+        "redirect_uris": [redirect],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+    }
+    if not login.get("registration_endpoint"):
+        sys.exit(f"keeper: {name}: the server offers no client registration")
+    client = None
+    # A public client first; a server that wants a secret gets asked again.
+    for method in ("none", "client_secret_post"):
+        status, client = request(
+            login,
+            login["registration_endpoint"],
+            json.dumps({**registration, "token_endpoint_auth_method": method}).encode(),
+            {"Content-Type": "application/json"},
+        )
+        if client and client.get("client_id"):
+            break
+    else:
+        sys.exit(
+            f"keeper: {name}: the server refused the client registration ({status})"
+        )
+    client = {k: client[k] for k in ("client_id", "client_secret") if client.get(k)}
+    verifier = secrets.token_urlsafe(48)
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+        .rstrip(b"=")
+        .decode()
+    )
+    nonce = secrets.token_urlsafe(16)
+    write(
+        login["pending_file"],
+        json.dumps(
+            {
+                "client": client,
+                "verifier": verifier,
+                "state": nonce,
+                "redirect": redirect,
+            }
+        ),
+    )
+    query = {
+        "response_type": "code",
+        "client_id": client["client_id"],
+        "redirect_uri": redirect,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "state": nonce,
+        "scope": login.get("scope", ""),
+        "resource": login.get("resource", ""),
+    }
+    print(
+        login["authorization_endpoint"]
+        + "?"
+        + urlencode({k: v for k, v in query.items() if v})
+    )
+
+
+def finish(name, code, nonce):
+    login = by_name(name)
+    try:
+        pending = json.loads(read(login["pending_file"]))
+    except ValueError:
+        sys.exit(f"keeper: {name}: no login started")
+    if not secrets.compare_digest(pending["state"], nonce):
+        sys.exit(f"keeper: {name}: the browser's answer belongs to another login")
+    status, tokens = form(
+        login,
+        login["token_endpoint"],
+        {
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": pending["redirect"],
+            "code_verifier": pending["verifier"],
+            "resource": login.get("resource", ""),
+            **client_fields(pending["client"]),
+        },
+    )
+    os.unlink(login["pending_file"])
+    if not (tokens and tokens.get("access_token")):
+        error = (tokens or {}).get("error", "")
+        sys.exit(f"keeper: {name}: the server refused the code ({status} {error})")
+    keep(login, tokens, pending["client"])
+    log(login, f"authorization_code: provider {status}, tokens kept: True")
 
 
 def check(login, metadata):
@@ -209,4 +465,19 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-ThreadingHTTPServer(("127.0.0.1", SETTINGS["port"]), Handler).serve_forever()
+def main(argv):
+    load(argv[1] if len(argv) > 1 else "/etc/caddy/logins.json")
+    if len(argv) > 2:
+        if argv[2] == "start" and len(argv) == 5:
+            return start(argv[3], argv[4])
+        if argv[2] == "finish" and len(argv) == 6:
+            return finish(argv[3], argv[4], argv[5])
+        sys.exit(
+            "usage: keeper.py CONFIG [start NAME REDIRECT | finish NAME CODE STATE]"
+        )
+    threading.Thread(target=refresher, daemon=True).start()
+    ThreadingHTTPServer(("127.0.0.1", SETTINGS["port"]), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main(sys.argv)

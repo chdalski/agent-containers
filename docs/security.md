@@ -218,11 +218,15 @@ token's permissions while the box runs, but cannot take the token away.
   on every host of the login (Claude: the API, claude.ai's connectors
   through `mcp-proxy.anthropic.com`). Remote Control gets a token of its
   own for its session (`sk-ant-si-…`), which stays in the sandbox's
-  memory. A login's tokens stay out of the sandbox only while the agent
-  logs in through the proxy: the proxy blocks a server's metadata that
-  names a token endpoint or authorization server outside the login. Not
-  checked: metadata the server places on another host (`resource_metadata`
-  in its `401`), which the agent fetches past the proxy. The refresh token lies in the Secret Service, readable by every
+  memory. A login the proxy keeps (a remote MCP server's, by `url`)
+  gives the sandbox no way to log in: the proxy logs in, hides the
+  server's login, and sets the token itself. An agent's own login (Claude,
+  a `token_endpoint` entry) keeps its tokens out of the sandbox only while
+  the agent logs in through the proxy: the proxy blocks a server's
+  metadata that names a token endpoint or authorization server outside
+  the login; not checked is metadata the server places on another host
+  (`resource_metadata` in its `401`), which the agent fetches past the
+  proxy. The refresh token lies in the Secret Service, readable by every
   process of your user on the host, and in the proxy's tmpfs. A login
   without `logins` keeps its tokens in the home volume, where every
   process of the sandbox can read and send them away

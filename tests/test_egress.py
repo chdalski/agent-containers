@@ -591,6 +591,7 @@ def test_a_login_gets_the_keeper_and_the_sync(make_box):
         f"service agent-containers id {ID} key login host platform.claude.com"
     )
     assert f"ExecStartPost=-{sync}" in proxy
+    assert f"ExecStop=-{sync}" in proxy
     plain = box.plain_units()
     assert sorted(plain) == [
         "agent-containers-demo-login-sync.service",
@@ -647,28 +648,27 @@ def test_wrong_logins_are_refused(make_box, logins, extra, message):
 
 
 def test_every_preset_is_complete():
+    agents = {"token_endpoint", "hosts", "access", "refresh", "tested"}
     for name, preset in _egress.login_presets().items():
-        assert set(preset) == {
-            "token_endpoint",
-            "hosts",
-            "access",
-            "refresh",
-            "tested",
-        }, name
-        assert "/" in preset["token_endpoint"]
+        assert set(preset) in ({"url", "tested"}, agents), name
+        assert "url" in preset or "/" in preset["token_endpoint"]
 
 
 def test_a_login_on_its_own_token_host_is_one_site(make_box):
-    # An MCP server that is its own authorization server (Miro).
-    box = login_box(make_box, 'logins = ["miro"]\n')
+    # A server that is its own authorization server.
+    own = (
+        '\n[custom_logins.own]\ntoken_endpoint = "mcp.own.example/token"\n'
+        'hosts = ["mcp.own.example"]\n'
+    )
+    box = login_box(make_box, 'logins = ["own"]\n', extra=own)
     caddyfile = box.egress.caddyfile()
     assert leftovers(caddyfile) == []
-    assert caddyfile.count("mcp.miro.com {") == 1
-    site = caddyfile[caddyfile.index("mcp.miro.com {") :].split("\n}\n")[0]
+    assert caddyfile.count("mcp.own.example {") == 1
+    site = caddyfile[caddyfile.index("mcp.own.example {") :].split("\n}\n")[0]
     assert "handle /token {\n\t\treverse_proxy 127.0.0.1:8090" in site
-    assert '\t\t@login header Authorization "Bearer miro-proxy-managed-access"' in site
+    assert '\t\t@login header Authorization "Bearer own-proxy-managed-access"' in site
     proxy = box.units(False)["agent-containers-demo-egress-proxy.container"]
-    assert proxy.count("alias=mcp.miro.com") == 1
+    assert proxy.count("alias=mcp.own.example") == 1
 
 
 CUSTOM = """
@@ -730,6 +730,9 @@ MIRO_LIKE = {
     "https://auth.example.com/.well-known/oauth-authorization-server/tenant": {
         "issuer": "https://auth.example.com/tenant",
         "token_endpoint": "https://auth.example.com/tenant/token",
+        "authorization_endpoint": "https://auth.example.com/tenant/authorize",
+        "registration_endpoint": "https://auth.example.com/tenant/register",
+        "scopes_supported": ["read", "write"],
     },
 }
 BY_URL = '\n[custom_logins.example]\nurl = "https://mcp.example.com/mcp"\n'
@@ -753,6 +756,10 @@ def test_discover_follows_the_metadata(published):
     assert _egress.discover("https://mcp.example.com/mcp") == {
         "token_endpoint": "auth.example.com/tenant/token",
         "hosts": ["mcp.example.com"],
+        "authorization_endpoint": "https://auth.example.com/tenant/authorize",
+        "registration_endpoint": "https://auth.example.com/tenant/register",
+        "scope": "read write",
+        "resource": "https://mcp.example.com/",
     }
     # The path's own document first (RFC 9728), then the host's.
     assert asked[:2] == [
@@ -794,7 +801,7 @@ def test_box_up_looks_the_login_up_and_keeps_it(make_box, published):
     assert login.attributes[-2:] == ["host", "auth.example.com"]
     caddyfile = box.egress.caddyfile()
     assert leftovers(caddyfile) == []
-    assert "handle /tenant/token {" in caddyfile
+    assert "/tenant/token /tenant/authorize /tenant/register" in caddyfile
     # The next read takes what box up found, without asking.
     documents, asked = published
     documents.clear()
@@ -836,8 +843,74 @@ def test_a_login_found_before_stays_when_the_server_is_away(
     [
         ('url = "http://mcp.example.com/"\n', "url"),
         ('url = "https://mcp.example.com/"\nhosts = ["a.example"]\n', "not both"),
+        (
+            'url = "https://mcp.example.com/"\naccess = "abcdefghij"\n',
+            "no placeholders",
+        ),
     ],
 )
 def test_wrong_urls_are_refused(make_box, entry, message):
     with pytest.raises(Fail, match=message):
         login_box(make_box, 'logins = ["x"]\n', extra="\n[custom_logins.x]\n" + entry)
+
+
+def found_box(make_box, published):
+    box = login_box(make_box, 'logins = ["example"]\n', extra=BY_URL)
+    box.egress.discover_logins()
+    return box
+
+
+def test_the_proxys_login_hides_the_login_from_the_sandbox(make_box, published):
+    box = found_box(make_box, published)
+    caddyfile = box.egress.caddyfile()
+    assert leftovers(caddyfile) == []
+    server = caddyfile[caddyfile.index("mcp.example.com {") :].split("\n}\n")[0]
+    # The server: always the access token, no WWW-Authenticate, no metadata.
+    assert (
+        '\t\trequest_header Authorization "{file./run/egress-tokens/login-example-access}"'
+        in server
+    )
+    assert "\t\t\t-WWW-Authenticate\n\t\t\tdefer" in server
+    assert "@login path /.well-known/oauth-protected-resource*" in server
+    assert 'agent-containers box login example" 403' in server
+    # The authorization server: its endpoints blocked, no token set.
+    auth = caddyfile[caddyfile.index("auth.example.com {") :].split("\n}\n")[0]
+    assert "/tenant/token /tenant/authorize /tenant/register" in auth
+    assert "request_header" not in auth
+    # The keeper reaches both through Caddy.
+    [login] = box.egress.logins
+    assert sorted(login.ports) == ["auth.example.com", "mcp.example.com"]
+    for host, port in login.ports.items():
+        assert (
+            f"http://:{port} {{\n\tbind 127.0.0.1\n\timport upstream {host}"
+            in caddyfile
+        )
+
+
+def test_the_proxys_login_tells_the_keeper_how_to_log_in(make_box, published):
+    box = found_box(make_box, published)
+    [login] = box.egress.logins
+    keeper = login.keeper()
+    assert keeper["proxy"] is True
+    assert keeper["token_endpoint"] == "https://auth.example.com/tenant/token"
+    assert (
+        keeper["authorization_endpoint"] == "https://auth.example.com/tenant/authorize"
+    )
+    assert keeper["registration_endpoint"] == "https://auth.example.com/tenant/register"
+    assert (keeper["scope"], keeper["resource"]) == (
+        "read write",
+        "https://mcp.example.com/",
+    )
+    assert keeper["pending_file"] == "/run/egress-tokens/login-example-pending"
+    # The sandbox gets no placeholder: the agent never sees a token.
+    assert "example" not in box.egress.environment()
+
+
+def test_a_login_found_by_an_older_box_up_is_found_again(make_box, published):
+    box = login_box(make_box, 'logins = ["example"]\n', extra=BY_URL)
+    found = box.dir / "run" / "egress-proxy" / "logins" / "example.json"
+    found.parent.mkdir(parents=True)
+    found.write_text(
+        '{"token_endpoint": "auth.example.com/tenant/token", "hosts": ["mcp.example.com"]}'
+    )
+    assert Box(str(box.dir)).egress.logins == []

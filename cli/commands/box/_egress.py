@@ -431,6 +431,20 @@ def custom_login(source: Path, name: str, entry) -> dict:
     unknown = set(entry) - {"url", "token_endpoint", "hosts", "access", "refresh"}
     if unknown:
         raise Fail(f"{where}: unknown key {', '.join(sorted(unknown))}", 2)
+    if "url" in entry:
+        if {"token_endpoint", "hosts"} & set(entry):
+            raise Fail(f"{where}: url, or token_endpoint and hosts; not both", 2)
+        if {"access", "refresh"} & set(entry):
+            raise Fail(
+                f"{where}: a login by url has no placeholders: the proxy logs in, "
+                "the agent never sees a token",
+                2,
+            )
+        url = entry["url"]
+        parts = urlsplit(url) if isinstance(url, str) else None
+        if not (parts and parts.scheme == "https" and HOST.fullmatch(parts.netloc)):
+            raise Fail(f'{where}: url "https://<host>/…", the MCP server\'s', 2)
+        return {"url": url, "tested": False}
     placeholders = {
         "access": entry.get("access", f"{name}-proxy-managed-access"),
         "refresh": entry.get("refresh", f"{name}-proxy-managed-refresh"),
@@ -438,14 +452,6 @@ def custom_login(source: Path, name: str, entry) -> dict:
     for key, value in placeholders.items():
         if not (isinstance(value, str) and LOGIN_PLACEHOLDER.fullmatch(value)):
             raise Fail(f"{where}: {key}: at least 8 of A-Z, a-z, 0-9, . _ / -", 2)
-    if "url" in entry:
-        if {"token_endpoint", "hosts"} & set(entry):
-            raise Fail(f"{where}: url, or token_endpoint and hosts; not both", 2)
-        url = entry["url"]
-        parts = urlsplit(url) if isinstance(url, str) else None
-        if not (parts and parts.scheme == "https" and HOST.fullmatch(parts.netloc)):
-            raise Fail(f'{where}: url "https://<host>/…", the MCP server\'s', 2)
-        return {"url": url, **placeholders, "tested": False}
     endpoint = entry.get("token_endpoint")
     host, _, path = (
         endpoint.partition("/") if isinstance(endpoint, str) else ("", "", "")
@@ -520,21 +526,36 @@ def discover(url: str) -> dict:
             break
     else:
         raise Fail(f"{url}: no metadata of its authorization server {at}")
-    token = urlsplit(str(metadata["token_endpoint"]))
-    if token.scheme != "https" or not HOST.fullmatch(token.netloc):
-        raise Fail(f"{url}: its token endpoint is no https URL")
+    endpoints = {}
+    for key in ("token_endpoint", "authorization_endpoint", "registration_endpoint"):
+        value = metadata.get(key)
+        if value is None and key == "registration_endpoint":
+            continue
+        parts = urlsplit(str(value))
+        if parts.scheme != "https" or not HOST.fullmatch(parts.netloc):
+            raise Fail(f"{url}: its {key.replace('_', ' ')} is no https URL")
+        endpoints[key] = str(value)
+    token = urlsplit(endpoints["token_endpoint"])
+    scopes = resource.get("scopes_supported") or metadata.get("scopes_supported") or []
     return {
         "token_endpoint": token.netloc + (token.path or "/"),
         "hosts": [server.netloc],
+        # What the proxy's keeper needs to log in itself.
+        "authorization_endpoint": endpoints["authorization_endpoint"],
+        "registration_endpoint": endpoints.get("registration_endpoint", ""),
+        "scope": " ".join(str(s) for s in scopes),
+        "resource": str(resource.get("resource") or url),
     }
 
 
 class Login:
-    """A coding agent's subscription login (box.toml: logins): the proxy
-    answers its token endpoint (keeper.py) and keeps the tokens; on its
-    hosts it replaces the access placeholder with the access token. No
-    Podman secret: the host gives the refresh token to the running proxy
-    (login-sync.sh)."""
+    """A login whose tokens the proxy keeps (box.toml: logins; keeper.py).
+    The agent's (claude, one with token_endpoint): the agent logs in, the
+    proxy answers its token endpoint and replaces the access placeholder
+    on its hosts. The proxy's (one by url, an MCP server): the proxy logs
+    in (box login), sets the token on every request to the server and
+    hides the login from the sandbox. No Podman secret: the host gives the
+    refresh token to the running proxy (login-sync.sh)."""
 
     def __init__(
         self,
@@ -546,8 +567,8 @@ class Login:
     ):
         self.name = name
         self.box_name, self.box_id = box_name, box_id
-        self.access = preset["access"]
-        self.refresh = preset["refresh"]
+        self.access = preset.get("access", "")
+        self.refresh = preset.get("refresh", "")
         self.tested = preset.get("tested", False)
         # Set by Egress: the port of Caddy's plain listener per host.
         self.ports = {}
@@ -558,13 +579,24 @@ class Login:
         self.found = (
             box_dir / "run" / NAME / "logins" / f"{name}.json" if self.url else None
         )
+        # The proxy logs in itself: a login by url.
+        self.proxy = bool(self.url)
         self.host = None
         if self.url and self.found and self.found.is_file():
-            self.take(json.loads(self.found.read_text()))
+            try:
+                self.take(json.loads(self.found.read_text()))
+            except (KeyError, ValueError):
+                # Found by an older box up: found again at the next.
+                self.host = None
         elif not self.url:
             self.take(preset)
 
     def take(self, found: dict) -> None:
+        if self.proxy:
+            self.authorization_endpoint = found["authorization_endpoint"]
+            self.registration_endpoint = found["registration_endpoint"]
+            self.scope = found["scope"]
+            self.resource = found["resource"]
         self.host, _, path = found["token_endpoint"].partition("/")
         self.path = "/" + path
         self.hosts = list(found["hosts"])
@@ -639,6 +671,16 @@ class Login:
             return [urlsplit(self.url).netloc]
         return list(dict.fromkeys([self.host, *self.hosts]))
 
+    def endpoints(self) -> list:
+        """(host, path) of a proxy's login that the sandbox must not reach:
+        with them the agent could log in past the proxy."""
+        found = [(self.host, self.path)]
+        for url in (self.authorization_endpoint, self.registration_endpoint):
+            if url:
+                parts = urlsplit(url)
+                found.append((parts.netloc, parts.path or "/"))
+        return found
+
     def ca_names(self) -> list:
         return self.aliases()
 
@@ -667,6 +709,8 @@ class Login:
                 'agent-containers box up" 503\n'
                 "}\n"
             )
+        if self.proxy:
+            return self.proxy_caddy()
         paths = " ".join(f"{p}*" for p in METADATA)
         site = f"\n# The {self.name} login ({_settings.FILE}: logins).\n"
         for host in self.aliases():
@@ -697,6 +741,51 @@ class Login:
             )
         return site
 
+    def proxy_caddy(self) -> str:
+        """The proxy logs in: the sandbox gets no way to the login (the
+        metadata, the login's endpoints, the server's WWW-Authenticate),
+        and every request to the server the access token."""
+        site = (
+            f"\n# The {self.name} login ({_settings.FILE}: logins), kept by the "
+            "proxy.\n"
+        )
+        for host in self.aliases():
+            hidden = [f"{p}*" for p in METADATA] + [
+                path for on, path in self.endpoints() if on == host
+            ]
+            site += (
+                f"{host} {{\n"
+                "\timport proxy_ca\n"
+                f"\t@login path {' '.join(hidden)}\n"
+                "\thandle @login {\n"
+                f'\t\trespond "the egress proxy keeps the login {self.name}: '
+                f'agent-containers box login {self.name}" 403\n'
+                "\t}\n"
+                "\thandle {\n"
+            )
+            if host in self.hosts:
+                site += (
+                    f'\t\trequest_header Authorization "{{file.{self.access_file}}}"\n'
+                    "\t\theader {\n"
+                    "\t\t\t-WWW-Authenticate\n"
+                    "\t\t\tdefer\n"
+                    "\t\t}\n"
+                )
+            site += (
+                f"\t\timport upstream {host}\n"
+                "\t}\n"
+                "}\n"
+                f"http://:{self.ports[host]} {{\n"
+                "\tbind 127.0.0.1\n"
+                f"\timport upstream {host}\n"
+                "}\n"
+            )
+        return site
+
+    @property
+    def pending_file(self) -> str:
+        return f"{TOKENS}/login-{self.name}-pending"
+
     def environment(self) -> list:
         return []
 
@@ -708,6 +797,19 @@ class Login:
             "hosts": self.hosts,
             # Caddy's plain listener per host, the keeper's way upstream.
             "upstreams": self.ports,
+            **(
+                {
+                    "proxy": True,
+                    "token_endpoint": f"https://{self.host}{self.path}",
+                    "authorization_endpoint": self.authorization_endpoint,
+                    "registration_endpoint": self.registration_endpoint,
+                    "scope": self.scope,
+                    "resource": self.resource,
+                    "pending_file": self.pending_file,
+                }
+                if self.proxy
+                else {}
+            ),
             "access": self.access,
             "refresh": self.refresh,
             "access_file": self.access_file,
@@ -822,9 +924,14 @@ class Egress:
             if self.logins
             else "",
             # The Secret Service's copy of each refresh token goes in once
-            # Caddy listens; a timer copies new ones out while it runs.
+            # Caddy listens; a timer copies new ones out while it runs, and
+            # the stop before the container goes (Quadlet's own ExecStop
+            # runs after these): a refresh shortly before a restart would
+            # otherwise be lost, and with it a login whose refresh token
+            # the provider replaces at each refresh.
             "EGRESS_LOGIN_SYNC": "\n".join(
-                f"ExecStartPost=-{g.sync()}" for g in self.logins
+                [f"ExecStartPost=-{g.sync()}" for g in self.logins]
+                + [f"ExecStop=-{g.sync()}" for g in self.logins]
             ),
             "EGRESS_LOGIN_TIMER": f"Wants={self.sync_unit}.timer"
             if self.logins

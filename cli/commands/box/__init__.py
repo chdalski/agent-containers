@@ -33,6 +33,10 @@ with rootless Podman and systemd (Quadlet).
   box repo list [BOX_DIR]
                        the repositories of repos.toml and of the repos
                        volume: cloned, not cloned yet, not in repos.toml
+  box login NAME [BOX_DIR]
+                       log in to a login the egress proxy keeps itself (a
+                       remote MCP server's, box.toml logins); the browser
+                       comes back to 127.0.0.1
   box token set HOST [BOX_DIR]
                        store the box's token for a git host, or its key for
                        an API, in the Secret Service (asks, or reads stdin)
@@ -71,6 +75,7 @@ from . import (
     copy,
     down,
     file,
+    login,
     new,
     remove,
     repo,
@@ -183,6 +188,12 @@ def register(commands) -> None:
         help=f"the tmux session's name (default: {attach.SESSION})",
     )
     p.set_defaults(func=attach.attach)
+    p = actions.add_parser(
+        "login", help="log in to a login the egress proxy keeps (a browser login)"
+    )
+    p.add_argument("name", metavar="NAME", help="a login of box.toml's logins")
+    p.add_argument("box_dir", metavar="BOX_DIR", nargs="?", default=".")
+    p.set_defaults(func=login.login)
     p = actions.add_parser("repo", help="add or list the box's repositories")
     verbs = p.add_subparsers(dest="verb", required=True, metavar="add|list")
     v = verbs.add_parser("add", help="add a repository to repos.toml")

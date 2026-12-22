@@ -822,6 +822,21 @@ A remote MCP server with a login of its own (Miro's,
   without a new login. With a wrong `token_endpoint` the proxy blocked
   Miro's metadata (`502`, the reason in its log); a server that never
   answered got `503` from the proxy, and `box up` a warning.
+- **The proxy logs in** (`logins = ["miro"]`, `box login miro`): the
+  keeper registered a client (Miro took `token_endpoint_auth_method
+  none`), the browser came back to `127.0.0.1:<port>`, and Miro took the
+  code with PKCE. Claude Code with the server added without a login
+  showed it connected; in the box no file named Miro or held a token.
+  From the sandbox the metadata and `/register` got `403`, and Miro's
+  `401` came without `WWW-Authenticate`.
+- **A refresh right before a restart:** Miro replaces the refresh token
+  at each refresh, and so does Claude. A `box up` 23 seconds after a
+  refresh of Claude's, before the timer's minute, started the proxy with
+  the old refresh token from the Secret Service; Claude refused it
+  (`400`) and wanted a new `/login`. With the proxy's `ExecStop=` copying
+  the refresh token out first, a forced refresh of Miro's followed at
+  once by a restart kept the login: the Secret Service held the new
+  token, and the keeper refreshed with it.
 - **The Claude hosts** (`platform.claude.com`, `api.anthropic.com`,
   `mcp-proxy.anthropic.com`, `claude.ai`) publish no OAuth metadata
   (`404`), so the check passes them as they are.

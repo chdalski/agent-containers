@@ -7,6 +7,8 @@
 #   hosts            where the agent sends the access token; the proxy
 #                    replaces the placeholder there, and only it
 #   access, refresh  the placeholders the agent gets instead of the tokens
+#   url              instead of the others: an MCP server; the proxy logs
+#                    in itself and the agent never sees a token
 #   tested           false: built from the provider's published flow,
 #                    not tried here (docs/usage.md)
 
@@ -31,11 +33,9 @@ access = "ya29.proxy-managed"
 refresh = "1//proxy-managed"
 tested = false
 
-# MCP servers with a login of their own (claude mcp add --transport http).
-# One not here: box.toml custom_logins.
+# MCP servers with a login of their own, by their url: the proxy logs in
+# (agent-containers box login), box up reads the rest from the server's
+# published metadata. One not here: box.toml custom_logins.
 [miro]
-token_endpoint = "mcp.miro.com/token"
-hosts = ["mcp.miro.com"]
-access = "miro-proxy-managed-access"
-refresh = "miro-proxy-managed-refresh"
+url = "https://mcp.miro.com/"
 tested = true

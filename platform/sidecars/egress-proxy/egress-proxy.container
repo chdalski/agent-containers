@@ -66,5 +66,6 @@ RestartSec=30
 # answer; wait as long as it takes rather than ask again every 45 seconds.
 TimeoutStartSec=infinity
 # With logins: the Secret Service's refresh tokens go in once Caddy
-# listens (Notify=healthy); "-": a locked or empty one is no failure.
+# listens (Notify=healthy), and the proxy's come out before it stops;
+# "-": a locked or empty one is no failure.
 ${EGRESS_LOGIN_SYNC}

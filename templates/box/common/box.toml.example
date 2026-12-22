@@ -35,7 +35,8 @@ gvisor = "pinned"
 
 # Subscription logins of coding agents whose tokens the egress proxy
 # keeps (platform/sidecars/egress-proxy/logins.toml): the sandbox gets
-# placeholders; log in once in the box (Claude Code: /login), the host
+# placeholders; log in once in the box (Claude Code: /login; a login by
+# url on the host: agent-containers box login <name>), the host
 # keeps the refresh token in its Secret Service. Known: "claude", "miro"
 # (tested), "codex", "gemini" (untested), and those of custom_logins;
 # docs/usage.md.
@@ -57,8 +58,9 @@ logins = []
 # env = "ANTHROPIC_API_KEY"
 
 # A login logins.toml has not, such as a remote MCP server's; active when
-# logins names it. box up reads the token endpoint from the server's
-# published metadata; for a server without, name token_endpoint
-# ("<host>/<path>") and hosts instead of url.
+# logins names it. By url the proxy logs in (agent-containers box login)
+# and box up reads the endpoints from the server's published metadata;
+# for a server without, name token_endpoint ("<host>/<path>") and hosts
+# instead of url, and the agent logs in itself.
 # [custom_logins.example]
 # url = "https://mcp.example.com/mcp"

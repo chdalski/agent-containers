@@ -327,7 +327,7 @@ the Secret Service, so a login outlives restarts of the proxy and the box
 | Login | Agent | Tested |
 |---|---|---|
 | `claude` | Claude Code with a Pro, Max, Team or Enterprise plan | yes: login, refresh, a restart of the proxy and of the box, Remote Control, claude.ai's connectors |
-| `miro` | Miro's MCP server (`https://mcp.miro.com/`), see below | yes: login with a team's account, refresh, a restart of the proxy |
+| `miro` | Miro's MCP server (`https://mcp.miro.com/`), kept by the proxy (see below) | yes: login with a team's account, refresh, a restart of the proxy |
 | `codex` | Codex with a ChatGPT plan | no; from the provider's published flow. `codex login` waits for the browser on `localhost` in the box: forward the port (`ssh -L 1455:localhost:1455`) or use its device login |
 | `gemini` | Gemini CLI with a Google account | no; the same |
 
@@ -338,12 +338,13 @@ first (Claude Code: `/logout`).
 
 ### Remote MCP servers with a login
 
-A remote MCP server that wants a browser login (OAuth) gives the agent
-tokens of its own, kept like a subscription's. A login for the server
-keeps them in the proxy instead:
+A remote MCP server that wants a browser login (OAuth) would give the
+agent tokens of its own. With a login by its URL the egress proxy logs
+in instead and sets the token on every request; the agent sees a server
+without a login ([how](architecture.md#the-proxys-login)).
 
-1. The login in `box.toml`: one of `logins.toml` (`logins = ["miro"]`), or
-   your own for another server by its URL ([fields](reference.md#boxtoml)):
+1. The login in `box.toml`: one of `logins.toml` (`logins = ["miro"]`),
+   or your own by the server's URL ([fields](reference.md#boxtoml)):
 
    ```toml
    logins = ["claude", "example"]
@@ -353,31 +354,38 @@ keeps them in the proxy instead:
    ```
 
 2. `agent-containers box up`. It reads the server's published metadata
-   (no token) for its token endpoint and keeps what it found in
-   `run/egress-proxy/logins/`. When the server does not answer, it uses
-   what it found last; if it never found it, the proxy answers the
-   server's host with `503` until a `box up` finds it.
-3. In the box, add the server with a fixed port for the browser's return
-   (Claude Code):
+   (no token) and keeps what it found in `run/egress-proxy/logins/`. When
+   the server does not answer, it uses what it found last; if it never
+   found it, the proxy answers the server's host with `503` until a
+   `box up` finds it.
+3. On the host, with a browser on the same machine:
 
    ```sh
-   claude mcp add -s user --transport http --callback-port 33418 example https://mcp.example.com/
+   agent-containers box login example ~/boxes/demo
    ```
 
-4. Connect with that port forwarded, then log in (Claude Code: `/mcp`,
-   the server, "Authenticate", open the URL in your browser):
+   Open the URL it prints and log in; the browser comes back to a port
+   on `127.0.0.1`, and the command ends with `logged in`. The server
+   needs dynamic client registration (most MCP servers have it).
+4. In the box, add the server without a login (Claude Code):
 
    ```sh
-   ssh -J jump@127.0.0.1:2222 -L 33418:localhost:33418 box-user@<hostname>
+   claude mcp add -s user --transport http example https://mcp.example.com/mcp
    ```
+
+The proxy refreshes the token itself and keeps the login across
+restarts; `box login` again only when its log says `log in again`
+(`journalctl --user -u agent-containers-<box>-egress-proxy`, lines
+`keeper: <login>: …`).
 
 For a server without published metadata, name its token endpoint and
-hosts yourself (`token_endpoint`, `hosts`) instead of `url`. Either way
-the proxy checks the metadata the server shows the agent: if it names a
-token endpoint the login does not, the proxy blocks it (`502`) and the
-proxy's log says what to fix (`journalctl --user -u
-agent-containers-<box>-egress-proxy`, lines `keeper: <login>: …`). The
-login then fails instead of going past the proxy.
+hosts (`token_endpoint`, `hosts`) instead of `url`: then the agent logs
+in itself, as for Claude (`/mcp`, "Authenticate"), with a fixed port
+for the browser's way back (`claude mcp add --callback-port 33418 …`)
+forwarded by your SSH connection (`ssh -L 33418:localhost:33418 …`). The
+proxy checks the metadata the server shows the agent: if it names a
+token endpoint the login does not, it blocks it (`502`), and its log
+says what to fix.
 
 ## Git over SSH
 
