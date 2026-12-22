@@ -798,8 +798,10 @@ def test_box_up_looks_the_login_up_and_keeps_it(make_box, published):
     # The next read takes what box up found, without asking.
     documents, asked = published
     documents.clear()
+    count = len(asked)
     again = Box(str(box.dir))
     assert [g.host for g in again.egress.logins] == ["auth.example.com"]
+    assert len(asked) == count
 
 
 def test_a_login_never_found_blocks_its_host(make_box, published, capsys):
