@@ -734,6 +734,7 @@ MIRO_LIKE = {
         "authorization_endpoint": "https://auth.example.com/tenant/authorize",
         "registration_endpoint": "https://auth.example.com/tenant/register",
         "scopes_supported": ["read", "write"],
+        "code_challenge_methods_supported": ["S256"],
     },
 }
 BY_URL = '\n[custom_logins.example]\nurl = "https://mcp.example.com/mcp"\n'
@@ -768,6 +769,8 @@ def test_discover_follows_the_metadata(published):
         "registration_endpoint": "https://auth.example.com/tenant/register",
         "scope": "read write",
         "resource": "https://mcp.example.com/",
+        "issuer": "https://auth.example.com/tenant",
+        "iss_required": False,
     }
     # The path's own document first (RFC 9728), then the host's.
     assert asked[:2] == [
@@ -940,6 +943,7 @@ GITLAB_MCP = {
         "authorization_endpoint": "https://gitlab.com/oauth/authorize",
         "token_endpoint": "https://gitlab.com/oauth/token",
         "registration_endpoint": "https://gitlab.com/oauth/register",
+        "code_challenge_methods_supported": ["plain", "S256"],
     },
 }
 BY_GITLAB = '\n[custom_logins.gitlab-mcp]\nurl = "https://gitlab.com/api/v4/mcp"\n'
@@ -1048,6 +1052,7 @@ SELF_MCP = {
         "authorization_endpoint": f"{SM}/oauth/authorize",
         "token_endpoint": f"{SM}/oauth/token",
         "registration_endpoint": f"{SM}/oauth/register",
+        "code_challenge_methods_supported": ["S256"],
     },
 }
 BY_SELF = (
@@ -1174,3 +1179,55 @@ def test_discover_ignores_metadata_on_another_host(published):
     documents["401 https://mcp.example.com/mcp"] = named
     with pytest.raises(Fail, match="nor named by its 401"):
         _egress.discover("https://mcp.example.com/mcp")
+
+
+AS = "https://auth.example.com/.well-known/oauth-authorization-server/tenant"
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ({"issuer": "https://auth.example.com/tenant/"}, "names the issuer"),
+        ({"issuer": None}, "names the issuer"),
+        ({"code_challenge_methods_supported": None}, "no PKCE with S256"),
+        ({"code_challenge_methods_supported": ["plain"]}, "no PKCE with S256"),
+    ],
+)
+def test_discover_refuses_what_the_spec_forbids(published, change, error):
+    documents, _ = published
+    documents[AS] = {**documents[AS], **change}
+    with pytest.raises(Fail, match=error):
+        _egress.discover("https://mcp.example.com/mcp")
+
+
+@pytest.mark.parametrize(
+    ("got", "required", "error"),
+    [
+        ({"code": "c", "state": "s"}, False, None),
+        ({"code": "c", "iss": "https://auth.example.com/tenant"}, True, None),
+        ({"code": "c", "iss": "https://evil.example.net"}, False, "another server"),
+        ({"code": "c", "iss": "https://auth.example.com/tenant/"}, False, "another"),
+        ({"code": "c"}, True, "names no issuer"),
+        # An error from another server: refused, its text not shown.
+        (
+            {"error": "go to evil.example.net", "iss": "https://x.example"},
+            False,
+            "another",
+        ),
+        ({"error": "access_denied"}, False, "no login: access_denied"),
+    ],
+)
+def test_box_login_checks_the_browsers_answer(got, required, error):
+    from types import SimpleNamespace
+
+    from cli.commands.box.login import check_answer
+
+    target = SimpleNamespace(
+        name="example", issuer="https://auth.example.com/tenant", iss_required=required
+    )
+    if error is None:
+        check_answer(target, got)
+        return
+    with pytest.raises(Fail, match=error) as e:
+        check_answer(target, got)
+    assert "evil" not in str(e.value)

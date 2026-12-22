@@ -470,11 +470,17 @@ sequenceDiagram
   and registration endpoints in `run/egress-proxy/logins/<name>.json`;
   other commands read only that file. When the server does not answer,
   it uses what it found last; never found, the proxy answers the
-  server's host with `503`.
+  server's host with `503`. It refuses, as the MCP spec requires,
+  metadata whose `issuer` is not the authorization server named
+  character for character (RFC 8414), and an authorization server
+  without PKCE (`S256` in `code_challenge_methods_supported`).
 - `box login` reaches no server: it opens a port on the host's
   `127.0.0.1` for the browser's way back and runs the keeper with
   `podman exec`. The code alone is of no use: the PKCE verifier stays in
-  the proxy (`login-<name>-pending`).
+  the proxy (`login-<name>-pending`). Before the code goes to the keeper
+  it checks the answer's `iss` (RFC 9207): one that names another issuer
+  is refused, its error not shown; none is refused only where the server
+  says it sends one (`authorization_response_iss_parameter_supported`).
 - On the server's path (the resource of its metadata, and below; the
   whole host when that is `/`) Caddy sets `Authorization` from
   `login-<name>-access`, whatever the sandbox sends, and removes

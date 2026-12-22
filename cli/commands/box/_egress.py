@@ -613,7 +613,8 @@ def discover(url: str, ca: Path | None = None) -> dict:
             f"{url}: no metadata of a login, neither at {origin}{METADATA[0]} "
             "nor named by its 401"
         )
-    issuer = urlsplit(str(resource["authorization_servers"][0]))
+    named_issuer = str(resource["authorization_servers"][0])
+    issuer = urlsplit(named_issuer)
     if not https(issuer):
         raise Fail(f"{url}: its authorization server is no https URL")
     at = f"https://{issuer.netloc}"
@@ -630,6 +631,16 @@ def discover(url: str, ca: Path | None = None) -> dict:
             break
     else:
         raise Fail(f"{url}: no metadata of its authorization server {at}")
+    # RFC 8414 3.3: the metadata is that of the server named, character
+    # for character; otherwise it may send the login elsewhere.
+    if metadata.get("issuer") != named_issuer:
+        raise Fail(
+            f"{url}: its authorization server's metadata names the issuer "
+            f"{metadata.get('issuer')!r}, not {named_issuer!r}"
+        )
+    # PKCE (MCP spec: the client refuses without it); the keeper uses S256.
+    if "S256" not in (metadata.get("code_challenge_methods_supported") or []):
+        raise Fail(f"{url}: its authorization server names no PKCE with S256")
     endpoints = {}
     for key in ("token_endpoint", "authorization_endpoint", "registration_endpoint"):
         value = metadata.get(key)
@@ -650,6 +661,10 @@ def discover(url: str, ca: Path | None = None) -> dict:
         "registration_endpoint": endpoints.get("registration_endpoint", ""),
         "scope": " ".join(str(s) for s in scopes),
         "resource": str(resource.get("resource") or url),
+        # For the browser's answer (RFC 9207): box login checks its iss.
+        "issuer": named_issuer,
+        "iss_required": metadata.get("authorization_response_iss_parameter_supported")
+        is True,
     }
 
 
@@ -707,6 +722,8 @@ class Login:
             self.registration_endpoint = found["registration_endpoint"]
             self.scope = found["scope"]
             self.resource = found["resource"]
+            self.issuer = found["issuer"]
+            self.iss_required = found["iss_required"]
         self.host, _, path = found["token_endpoint"].partition("/")
         self.path = "/" + path
         self.hosts = list(found["hosts"])

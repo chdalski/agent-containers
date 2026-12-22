@@ -82,6 +82,18 @@ def answer_from_browser(server: HTTPServer) -> dict:
     return got
 
 
+def check_answer(target, got: dict) -> None:
+    """The browser's answer, before its code goes anywhere (RFC 9207, as
+    the MCP spec requires): one from another server (a mix-up) is
+    refused, and what its error says is not shown."""
+    if "iss" in got and got["iss"] != target.issuer:
+        raise Fail(f"{target.name}: the browser's answer comes from another server")
+    if "iss" not in got and target.iss_required:
+        raise Fail(f"{target.name}: the server's answer names no issuer (iss)")
+    if "code" not in got:
+        raise Fail(f"{target.name}: no login: {got.get('error', 'no code')}")
+
+
 def login(args) -> None:
     box = Box(args.box_dir)
     target = find(box, args.name)
@@ -102,8 +114,7 @@ def login(args) -> None:
     info(f"Open this URL in a browser on this machine and log in to {target.name}:")
     print(url.strip(), flush=True)
     got = answer_from_browser(server)
-    if "code" not in got:
-        raise Fail(f"{target.name}: no login: {got.get('error', 'no code')}")
+    check_answer(target, got)
     run(
         [*exec_, "finish", target.name, got["code"], got.get("state", "")],
         env=host_env(),
