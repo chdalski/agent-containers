@@ -1002,10 +1002,12 @@ class Egress:
             keeper.unlink(missing_ok=True)
         for g in self.logins:
             if not succeeds(["secret-tool", "lookup", *g.attributes]):
-                info(
-                    f"box {self.box_name}: no {g.name} login kept yet; log in once "
-                    "in the box (for claude: /login), the proxy keeps it"
+                how = (
+                    f"{PROG} box login {g.name} {self.dir.parent.parent}"
+                    if g.proxy
+                    else "log in once in the box (for claude: /login)"
                 )
+                info(f"box {self.box_name}: no {g.name} login kept yet; {how}")
         box_dir = self.dir.parent.parent
         for t in self.tokens():
             check_secret(

@@ -837,6 +837,14 @@ A remote MCP server with a login of its own (Miro's,
   the refresh token out first, a forced refresh of Miro's followed at
   once by a restart kept the login: the Secret Service held the new
   token, and the keeper refreshed with it.
+- **GitLab's MCP server on gitlab.com** (`url = "https://gitlab.com/api/v4/mcp"`,
+  a group on the Free tier with "MCP client access" on): `box up` found
+  `gitlab.com/oauth/token` and `/oauth/register`, scope `mcp`; `box login`
+  worked; Claude Code listed the group's projects through it, with no
+  GitLab token in the box. The proxy then serves all of `gitlab.com`:
+  other paths passed (`/explore` `200`), git over SSH to gitlab.com
+  still worked (the SSH proxy, not the name), and every request to
+  gitlab.com got the MCP token, which reaches nothing but MCP.
 - **The Claude hosts** (`platform.claude.com`, `api.anthropic.com`,
   `mcp-proxy.anthropic.com`, `claude.ai`) publish no OAuth metadata
   (`404`), so the check passes them as they are.

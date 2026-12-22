@@ -373,6 +373,12 @@ without a login ([how](architecture.md#the-proxys-login)).
    claude mcp add -s user --transport http example https://mcp.example.com/mcp
    ```
 
+The proxy serves the server's whole host: on a host that also serves
+other things (GitLab's MCP server, `https://gitlab.com/api/v4/mcp`) every
+request to it gets the login's token, and a box whose `repos.toml` has
+https repositories on that host cannot have the login (`box up` refuses
+it); git over SSH is not affected.
+
 The proxy refreshes the token itself and keeps the login across
 restarts; `box login` again only when its log says `log in again`
 (`journalctl --user -u agent-containers-<box>-egress-proxy`, lines
