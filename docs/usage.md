@@ -343,22 +343,20 @@ tokens of its own, kept like a subscription's. A login for the server
 keeps them in the proxy instead:
 
 1. The login in `box.toml`: one of `logins.toml` (`logins = ["miro"]`), or
-   your own for another server ([fields](reference.md#boxtoml)). Its
-   token endpoint is in the server's metadata, which anyone may read:
-
-   ```sh
-   curl -s https://mcp.example.com/.well-known/oauth-authorization-server
-   ```
+   your own for another server by its URL ([fields](reference.md#boxtoml)):
 
    ```toml
    logins = ["claude", "example"]
 
    [custom_logins.example]
-   token_endpoint = "mcp.example.com/token"
-   hosts = ["mcp.example.com"]
+   url = "https://mcp.example.com/mcp"
    ```
 
-2. `agent-containers box up`.
+2. `agent-containers box up`. It reads the server's published metadata
+   (no token) for its token endpoint and keeps what it found in
+   `run/egress-proxy/logins/`. When the server does not answer, it uses
+   what it found last; if it never found it, the proxy answers the
+   server's host with `503` until a `box up` finds it.
 3. In the box, add the server with a fixed port for the browser's return
    (Claude Code):
 
@@ -373,9 +371,13 @@ keeps them in the proxy instead:
    ssh -J jump@127.0.0.1:2222 -L 33418:localhost:33418 box-user@<hostname>
    ```
 
-A server whose token endpoint is on a host the login does not name sends
-the agent past the proxy: the agent then gets the real tokens. Check that
-the login's token endpoint is the one of the server's metadata.
+For a server without published metadata, name its token endpoint and
+hosts yourself (`token_endpoint`, `hosts`) instead of `url`. Either way
+the proxy checks the metadata the server shows the agent: if it names a
+token endpoint the login does not, the proxy blocks it (`502`) and the
+proxy's log says what to fix (`journalctl --user -u
+agent-containers-<box>-egress-proxy`, lines `keeper: <login>: …`). The
+login then fails instead of going past the proxy.
 
 ## Git over SSH
 

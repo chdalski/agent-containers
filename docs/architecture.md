@@ -404,14 +404,23 @@ sequenceDiagram
   host->>host: a new refresh token into the Secret Service
 ```
 
-- A token endpoint on a host of the login (an MCP server that is its own
-  authorization server, as Miro's) gets one site: the endpoint's path
-  to the keeper, the rest with the placeholder replaced. The keeper
+- Each host of a login is a site: its OAuth metadata
+  (`/.well-known/oauth-protected-resource*`,
+  `oauth-authorization-server*`, `openid-configuration*`) to the keeper,
+  which fetches it and blocks it (`502`) if it names an authorization
+  server or token endpoint outside the login; the token endpoint's path
+  to the keeper; the rest upstream, the placeholder replaced on the
+  login's hosts. The keeper reaches each host through a plain listener
+  of Caddy (`8091`, …).
+- A login by `url` (`custom_logins`): `box up` reads the MCP server's
+  protected-resource metadata, then its authorization server's, and
+  keeps the token endpoint in `run/egress-proxy/logins/<name>.json`;
+  other commands read only that file. Never found: the proxy answers the
+  server's host with `503`. The keeper
   passes the client's own `Authorization` at the token endpoint (its
   client secret, if it has one) and keeps only the tokens of the answer.
-- `keeper.py` listens on `127.0.0.1:8090` in the proxy. It reaches the
-  provider through a plain listener of Caddy per login (`8091`, …), as
-  the provider's name resolves to the proxy itself there. It logs grant
+- `keeper.py` listens on `127.0.0.1:8090` in the proxy; the provider's
+  names resolve to the proxy itself there, hence Caddy's listeners. It logs grant
   types and status, never values.
 - On the login's hosts Caddy replaces only the access placeholder
   (`Authorization: Bearer <placeholder>`) with the content of

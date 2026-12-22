@@ -57,8 +57,8 @@ logins = []
 # env = "ANTHROPIC_API_KEY"
 
 # A login logins.toml has not, such as a remote MCP server's; active when
-# logins names it. Its token endpoint is in the server's
-# /.well-known/oauth-authorization-server.
+# logins names it. box up reads the token endpoint from the server's
+# published metadata; for a server without, name token_endpoint
+# ("<host>/<path>") and hosts instead of url.
 # [custom_logins.example]
-# token_endpoint = "mcp.example.com/token"
-# hosts = ["mcp.example.com"]
+# url = "https://mcp.example.com/mcp"

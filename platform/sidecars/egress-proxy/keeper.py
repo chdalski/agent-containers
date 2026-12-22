@@ -23,12 +23,13 @@ import os
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qsl, urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 CONFIG = sys.argv[1] if len(sys.argv) > 1 else "/etc/caddy/logins.json"
 with open(CONFIG) as f:
     SETTINGS = json.load(f)
-LOGINS = {entry["host"]: entry for entry in SETTINGS["logins"]}
+# Every host of a login: its token endpoint's and those of its hosts.
+LOGINS = {host: entry for entry in SETTINGS["logins"] for host in entry["upstreams"]}
 LOCK = threading.Lock()
 # A refresh token the provider refused: kept as such, so that the host's
 # copy follows and none goes back in after a restart.
@@ -56,11 +57,78 @@ def log(login, text):
     print(f"keeper: {login['name']}: {text}", flush=True)
 
 
+def check(login, metadata):
+    """What in a server's metadata sends the agent past the proxy, or None."""
+    for server in metadata.get("authorization_servers") or []:
+        host = urlsplit(str(server)).hostname
+        if host not in login["upstreams"]:
+            return (
+                f"it names the authorization server {server}, which is not a host "
+                f"of the login {login['name']}; fix the login in box.toml"
+            )
+    endpoint = metadata.get("token_endpoint")
+    if endpoint is not None:
+        parts = urlsplit(str(endpoint))
+        expected = (login["host"], login["path"].rstrip("/"))
+        if (parts.hostname, parts.path.rstrip("/")) != expected:
+            return (
+                f"it names the token endpoint {endpoint}, not the login's "
+                f"{login['host']}{login['path']}; fix the login in box.toml"
+            )
+    return None
+
+
 class Handler(BaseHTTPRequestHandler):
-    def do_POST(self):
+    def do_GET(self):
+        """A server's OAuth metadata, checked: it must not send the agent
+        to a token endpoint the proxy does not answer, where the agent
+        would get the real tokens."""
         host = self.headers.get("Host", "").split(":")[0]
         login = LOGINS.get(host)
         if login is None:
+            return self.answer(404, b'{"error":"not_found"}', "application/json")
+        status, answer, kind = self.upstream(login, host, "GET", self.path, None, {})
+        if status is None:
+            return
+        try:
+            metadata = json.loads(answer)
+        except ValueError:
+            metadata = None
+        problem = check(login, metadata) if isinstance(metadata, dict) else None
+        if problem:
+            log(login, f"{host}{self.path}: blocked: {problem}")
+            body = json.dumps(
+                {"error": "login_not_kept_by_the_proxy", "error_description": problem}
+            ).encode()
+            return self.answer(502, body, "application/json")
+        self.answer(status, answer, kind)
+
+    def upstream(self, login, host, method, path, body, headers):
+        """The request to the provider through Caddy's plain listener for
+        the host; (None, …) after answering 502 itself."""
+        headers = {**headers, "Host": host}
+        connection = http.client.HTTPConnection(
+            "127.0.0.1", login["upstreams"][host], timeout=60
+        )
+        try:
+            connection.request(method, path, body, headers)
+            response = connection.getresponse()
+            return (
+                response.status,
+                response.read(),
+                response.headers.get("Content-Type", "application/json"),
+            )
+        except OSError as e:
+            log(login, f"{host}: provider unreachable: {e}")
+            self.answer(502, b'{"error":"bad_gateway"}', "application/json")
+            return None, None, None
+        finally:
+            connection.close()
+
+    def do_POST(self):
+        host = self.headers.get("Host", "").split(":")[0]
+        login = LOGINS.get(host)
+        if login is None or host != login["host"]:
             return self.answer(404, b'{"error":"not_found"}', "application/json")
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         as_json = "json" in self.headers.get("Content-Type", "")
@@ -104,18 +172,11 @@ class Handler(BaseHTTPRequestHandler):
                 "authorization",
             )
         }
-        headers["Host"] = login["host"]
-        upstream = http.client.HTTPConnection("127.0.0.1", login["port"], timeout=60)
-        try:
-            upstream.request("POST", login["path"], body, headers)
-            response = upstream.getresponse()
-            status, answer = response.status, response.read()
-            kind = response.headers.get("Content-Type", "application/json")
-        except OSError as e:
-            log(login, f"{grant}: provider unreachable: {e}")
-            return self.answer(502, b'{"error":"bad_gateway"}', "application/json")
-        finally:
-            upstream.close()
+        status, answer, kind = self.upstream(
+            login, login["host"], "POST", login["path"], body, headers
+        )
+        if status is None:
+            return
         kept = False
         try:
             tokens = json.loads(answer)

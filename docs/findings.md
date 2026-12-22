@@ -817,6 +817,14 @@ A remote MCP server with a login of its own (Miro's,
   token. The access token lasts about an hour.
 - **A restart of the proxy** needed no new login: the host gave the
   refresh token back, as for Claude.
+- **By its URL** (`custom_logins` with `url`, the placeholders of the
+  login before): `box up` found `mcp.miro.com/token`; Claude Code went on
+  without a new login. With a wrong `token_endpoint` the proxy blocked
+  Miro's metadata (`502`, the reason in its log); a server that never
+  answered got `503` from the proxy, and `box up` a warning.
+- **The Claude hosts** (`platform.claude.com`, `api.anthropic.com`,
+  `mcp-proxy.anthropic.com`, `claude.ai`) publish no OAuth metadata
+  (`404`), so the check passes them as they are.
 
 ## Git over SSH through an agent in a sidecar
 

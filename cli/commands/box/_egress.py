@@ -29,7 +29,10 @@ import re
 import shutil
 import subprocess
 import tomllib
+import urllib.error
+import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from ... import config, quadlet
 from ...common import PROG, REPO_DIR, Fail, host_env, info, run, succeeds, warn
@@ -389,6 +392,24 @@ class ApiKey:
         return [f"{self.env}={PLACEHOLDER}"] if self.env else []
 
 
+def check_names(source: Path, hosters: list, keys: list, logins: list) -> None:
+    """The proxy serves a name one way only."""
+    taken = {
+        a: f"the host {h.host} of {_repos.FILE}" for h in hosters for a in h.aliases()
+    }
+    for site, what in [(k, f'api_keys."{k.host}"') for k in keys] + [
+        (g, f"the login {g.name}") for g in logins
+    ]:
+        for alias in site.aliases():
+            if alias in taken:
+                raise Fail(
+                    f"{source}: {what}: {taken[alias]} has the name {alias} "
+                    "already; the proxy serves a name one way only",
+                    2,
+                )
+            taken[alias] = what
+
+
 def login_presets() -> dict:
     return tomllib.loads(LOGINS.read_text())
 
@@ -406,10 +427,25 @@ def custom_login(source: Path, name: str, entry) -> dict:
     if not LOGIN_NAME.fullmatch(name):
         raise Fail(f"{where}: a name of a-z, 0-9 and -", 2)
     if not isinstance(entry, dict):
-        raise Fail(f"{where}: a table (token_endpoint, hosts)", 2)
-    unknown = set(entry) - {"token_endpoint", "hosts", "access", "refresh"}
+        raise Fail(f"{where}: a table (url, or token_endpoint and hosts)", 2)
+    unknown = set(entry) - {"url", "token_endpoint", "hosts", "access", "refresh"}
     if unknown:
         raise Fail(f"{where}: unknown key {', '.join(sorted(unknown))}", 2)
+    placeholders = {
+        "access": entry.get("access", f"{name}-proxy-managed-access"),
+        "refresh": entry.get("refresh", f"{name}-proxy-managed-refresh"),
+    }
+    for key, value in placeholders.items():
+        if not (isinstance(value, str) and LOGIN_PLACEHOLDER.fullmatch(value)):
+            raise Fail(f"{where}: {key}: at least 8 of A-Z, a-z, 0-9, . _ / -", 2)
+    if "url" in entry:
+        if {"token_endpoint", "hosts"} & set(entry):
+            raise Fail(f"{where}: url, or token_endpoint and hosts; not both", 2)
+        url = entry["url"]
+        parts = urlsplit(url) if isinstance(url, str) else None
+        if not (parts and parts.scheme == "https" and HOST.fullmatch(parts.netloc)):
+            raise Fail(f'{where}: url "https://<host>/…", the MCP server\'s', 2)
+        return {"url": url, **placeholders, "tested": False}
     endpoint = entry.get("token_endpoint")
     host, _, path = (
         endpoint.partition("/") if isinstance(endpoint, str) else ("", "", "")
@@ -426,19 +462,71 @@ def custom_login(source: Path, name: str, entry) -> dict:
         and all(isinstance(h, str) and HOST.fullmatch(h) for h in hosts)
     ):
         raise Fail(f"{where}: hosts, a list of host names", 2)
-    login = {
-        "token_endpoint": endpoint,
-        "hosts": hosts,
-        "access": entry.get("access", f"{name}-proxy-managed-access"),
-        "refresh": entry.get("refresh", f"{name}-proxy-managed-refresh"),
-        "tested": False,
+    return {"token_endpoint": endpoint, "hosts": hosts, **placeholders, "tested": False}
+
+
+# The paths of a server's published OAuth metadata (RFC 9728, RFC 8414,
+# OpenID Connect): the keeper checks them on a login's hosts.
+METADATA = (
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-authorization-server",
+    "/.well-known/openid-configuration",
+)
+
+
+def fetch_json(url: str) -> dict | None:
+    """A public JSON document, without a token; None if there is none."""
+    request = urllib.request.Request(
+        url, headers={"Accept": "application/json", "User-Agent": "agent-containers"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            data = json.loads(response.read(1 << 20))
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def discover(url: str) -> dict:
+    """The token endpoint and hosts of an MCP server's login, from its
+    published metadata: the protected resource names its authorization
+    server, whose metadata names the token endpoint. Raises Fail."""
+    server = urlsplit(url)
+    origin = f"https://{server.netloc}"
+    path = server.path.rstrip("/")
+    resource = None
+    for candidate in dict.fromkeys(
+        [f"{origin}{METADATA[0]}{path}", f"{origin}{METADATA[0]}"]
+    ):
+        resource = fetch_json(candidate)
+        if resource and resource.get("authorization_servers"):
+            break
+    else:
+        raise Fail(f"{url}: no metadata of a login at {origin}{METADATA[0]}")
+    issuer = urlsplit(str(resource["authorization_servers"][0]))
+    if issuer.scheme != "https" or not HOST.fullmatch(issuer.netloc):
+        raise Fail(f"{url}: its authorization server is no https URL")
+    at = f"https://{issuer.netloc}"
+    ipath = issuer.path.rstrip("/")
+    for candidate in dict.fromkeys(
+        [
+            f"{at}{METADATA[1]}{ipath}",
+            f"{at}{METADATA[2]}{ipath}",
+            f"{at}{ipath}{METADATA[2]}",
+        ]
+    ):
+        metadata = fetch_json(candidate)
+        if metadata and metadata.get("token_endpoint"):
+            break
+    else:
+        raise Fail(f"{url}: no metadata of its authorization server {at}")
+    token = urlsplit(str(metadata["token_endpoint"]))
+    if token.scheme != "https" or not HOST.fullmatch(token.netloc):
+        raise Fail(f"{url}: its token endpoint is no https URL")
+    return {
+        "token_endpoint": token.netloc + (token.path or "/"),
+        "hosts": [server.netloc],
     }
-    for key in ("access", "refresh"):
-        if not (
-            isinstance(login[key], str) and LOGIN_PLACEHOLDER.fullmatch(login[key])
-        ):
-            raise Fail(f"{where}: {key}: at least 8 of A-Z, a-z, 0-9, . _ / -", 2)
-    return login
 
 
 class Login:
@@ -449,20 +537,63 @@ class Login:
     (login-sync.sh)."""
 
     def __init__(
-        self, box_name: str, box_id: str | None, name: str, preset: dict, index: int
+        self,
+        box_name: str,
+        box_id: str | None,
+        name: str,
+        preset: dict,
+        box_dir: Path | None = None,
     ):
         self.name = name
-        self.host, _, path = preset["token_endpoint"].partition("/")
-        self.path = "/" + path
-        self.hosts = list(preset["hosts"])
+        self.box_name, self.box_id = box_name, box_id
         self.access = preset["access"]
         self.refresh = preset["refresh"]
         self.tested = preset.get("tested", False)
-        self.port = KEEPER_PORT + 1 + index
+        # Set by Egress: the port of Caddy's plain listener per host.
+        self.ports = {}
         self.tokens = []
-        self.attributes = secret_attributes(box_id, "login", self.host)
-        self.label = secret_label(box_name, self.attributes)
         self.container = f"{quadlet.PREFIX}{box_name}-{NAME}"
+        # A login by its MCP server's url: what box up found last.
+        self.url = preset.get("url")
+        self.found = (
+            box_dir / "run" / NAME / "logins" / f"{name}.json" if self.url else None
+        )
+        self.host = None
+        if self.url and self.found and self.found.is_file():
+            self.take(json.loads(self.found.read_text()))
+        elif not self.url:
+            self.take(preset)
+
+    def take(self, found: dict) -> None:
+        self.host, _, path = found["token_endpoint"].partition("/")
+        self.path = "/" + path
+        self.hosts = list(found["hosts"])
+        self.attributes = secret_attributes(self.box_id, "login", self.host)
+        self.label = secret_label(self.box_name, self.attributes)
+
+    @property
+    def ready(self) -> bool:
+        """False for a login by url that box up has not looked up yet."""
+        return self.host is not None
+
+    def discover(self) -> None:
+        """Looks the login up at its MCP server (box up only); keeps what it
+        found last when the server does not answer."""
+        try:
+            found = discover(self.url)
+        except Fail as e:
+            if self.ready:
+                # Safe: the keeper blocks metadata that has changed since.
+                warn(f"custom_logins.{self.name}: {e}; using what box up found last")
+            else:
+                warn(
+                    f"custom_logins.{self.name}: {e}; the proxy blocks "
+                    f"{urlsplit(self.url).netloc} until a box up finds the login"
+                )
+            return
+        self.found.parent.mkdir(parents=True, exist_ok=True)
+        self.found.write_text(json.dumps(found, indent=2) + "\n")
+        self.take(found)
 
     @classmethod
     def load(
@@ -492,7 +623,7 @@ class Login:
                 )
             if name in [g.name for g in logins]:
                 raise Fail(f"{source}: logins names {name} twice", 2)
-            logins.append(cls(box_name, box_id, name, presets[name], len(logins)))
+            logins.append(cls(box_name, box_id, name, presets[name], source.parent))
         return logins
 
     @property
@@ -504,6 +635,8 @@ class Login:
         return f"{TOKENS}/login-{self.name}-refresh"
 
     def aliases(self) -> list:
+        if not self.ready:
+            return [urlsplit(self.url).netloc]
         return list(dict.fromkeys([self.host, *self.hosts]))
 
     def ca_names(self) -> list:
@@ -518,35 +651,50 @@ class Login:
         )
 
     def caddy(self) -> str:
-        # A token endpoint on a host of the login (an MCP server that is
-        # its own authorization server): one site does both.
-        own = self.host in self.hosts
-        site = (
-            f"\n# The {self.name} login ({_settings.FILE}: logins): its token endpoint "
-            "goes to the keeper.\n"
-            f"{self.host} {{\n"
-            "\timport proxy_ca\n"
-            f"\thandle {self.path} {{\n"
-            f"\t\treverse_proxy 127.0.0.1:{KEEPER_PORT}\n"
-            "\t}\n"
-            "\thandle {\n"
-            + (self.swap().replace("\t", "\t\t") if own else "")
-            + f"\t\timport upstream {self.host}\n"
-            "\t}\n"
-            "}\n"
-            "# The keeper's way to the provider.\n"
-            f"http://:{self.port} {{\n"
-            "\tbind 127.0.0.1\n"
-            f"\timport upstream {self.host}\n"
-            "}\n"
-        )
-        for host in self.hosts:
-            if host != self.host:
+        """A site per host: its OAuth metadata to the keeper, which checks
+        that it names no token endpoint past the proxy; the token endpoint
+        to the keeper; the rest upstream, the placeholder replaced on the
+        login's hosts. And a plain listener per host, the keeper's way to
+        the provider."""
+        if not self.ready:
+            # Blocked, not passed: the agent would log in past the proxy.
+            [host] = self.aliases()
+            return (
+                f"\n# The {self.name} login ({_settings.FILE}: logins), not found yet.\n"
+                f"{host} {{\n"
+                "\timport proxy_ca\n"
+                f'\trespond "the egress proxy has not found the login {self.name} yet: '
+                'agent-containers box up" 503\n'
+                "}\n"
+            )
+        paths = " ".join(f"{p}*" for p in METADATA)
+        site = f"\n# The {self.name} login ({_settings.FILE}: logins).\n"
+        for host in self.aliases():
+            site += (
+                f"{host} {{\n"
+                "\timport proxy_ca\n"
+                f"\t@metadata path {paths}\n"
+                "\thandle @metadata {\n"
+                f"\t\treverse_proxy 127.0.0.1:{KEEPER_PORT}\n"
+                "\t}\n"
+            )
+            if host == self.host:
                 site += (
-                    f"{host} {{\n\timport proxy_ca\n"
-                    + self.swap()
-                    + f"\timport upstream {host}\n}}\n"
+                    f"\thandle {self.path} {{\n"
+                    f"\t\treverse_proxy 127.0.0.1:{KEEPER_PORT}\n"
+                    "\t}\n"
                 )
+            site += (
+                "\thandle {\n"
+                + (self.swap().replace("\t", "\t\t") if host in self.hosts else "")
+                + f"\t\timport upstream {host}\n"
+                "\t}\n"
+                "}\n"
+                f"http://:{self.ports[host]} {{\n"
+                "\tbind 127.0.0.1\n"
+                f"\timport upstream {host}\n"
+                "}\n"
+            )
         return site
 
     def environment(self) -> list:
@@ -557,7 +705,9 @@ class Login:
             "name": self.name,
             "host": self.host,
             "path": self.path,
-            "port": self.port,
+            "hosts": self.hosts,
+            # Caddy's plain listener per host, the keeper's way upstream.
+            "upstreams": self.ports,
             "access": self.access,
             "refresh": self.refresh,
             "access_file": self.access_file,
@@ -585,9 +735,10 @@ class Egress:
         self.box_name = box_name
         self.hosters = hosters
         self.keys = list(keys)
-        self.logins = list(logins)
-        # What the proxy serves: the hosters, the API keys, the logins.
-        self.sites = self.hosters + self.keys + self.logins
+        self.source = box_dir / _settings.FILE
+        # A login by url that box up has not looked up yet waits for it.
+        self.all_logins = list(logins)
+        self.take_logins()
         self.dir = box_dir / "run" / NAME
         self.ca = self.dir / "ca"
         for i, t in enumerate(self.tokens()):
@@ -617,25 +768,30 @@ class Egress:
         source = box_dir / _settings.FILE
         keys = ApiKey.load(box_name, box_id, source, api_keys or {})
         logins = Login.load(box_name, box_id, source, logins or [], custom_logins)
-        taken = {
-            a: f"the host {h.host} of {_repos.FILE}"
-            for h in hosters
-            for a in h.aliases()
-        }
-        for site, what in [(k, f'api_keys."{k.host}"') for k in keys] + [
-            (g, f"the login {g.name}") for g in logins
-        ]:
-            for alias in site.aliases():
-                if alias in taken:
-                    raise Fail(
-                        f"{source}: {what}: {taken[alias]} has the name {alias} "
-                        "already; the proxy serves a name one way only",
-                        2,
-                    )
-                taken[alias] = what
         if not (hosters or keys or logins):
             return None
         return cls(box_dir, box_name, hosters, keys, logins)
+
+    def take_logins(self) -> None:
+        self.logins = [g for g in self.all_logins if g.ready]
+        blocked = [g for g in self.all_logins if not g.ready]
+        # What the proxy serves: the hosters, the API keys, the logins, and
+        # the hosts of logins not found yet, which it blocks.
+        self.sites = self.hosters + self.keys + self.logins + blocked
+        check_names(self.source, self.hosters, self.keys, self.logins + blocked)
+        port = KEEPER_PORT
+        for g in self.logins:
+            g.ports = {}
+            for host in g.aliases():
+                port += 1
+                g.ports[host] = port
+
+    def discover_logins(self) -> None:
+        """Looks up the logins by url (box up only: it asks their servers)."""
+        for g in self.all_logins:
+            if g.url:
+                g.discover()
+        self.take_logins()
 
     def tokens(self) -> list:
         return [t for h in self.sites for t in h.tokens]
@@ -726,6 +882,7 @@ class Egress:
     def prepare(self) -> None:
         """Everything the units need before they start; leaves what exists."""
         self.dir.mkdir(exist_ok=True)
+        self.discover_logins()
         self.write_ca()
         self.write_upstream_cas()
         (self.dir / "Caddyfile").write_text(self.caddyfile())

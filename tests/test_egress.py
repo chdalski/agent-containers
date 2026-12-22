@@ -606,7 +606,12 @@ def test_a_login_gets_the_keeper_and_the_sync(make_box):
         "name": "claude",
         "host": "platform.claude.com",
         "path": "/v1/oauth/token",
-        "port": 8091,
+        "hosts": ["api.anthropic.com", "mcp-proxy.anthropic.com"],
+        "upstreams": {
+            "platform.claude.com": 8091,
+            "api.anthropic.com": 8092,
+            "mcp-proxy.anthropic.com": 8093,
+        },
         "access": "sk-ant-oat01-proxy-managed",
         "refresh": "sk-ant-ort01-proxy-managed",
         "access_file": "/run/egress-tokens/login-claude-access",
@@ -675,7 +680,7 @@ hosts = ["mcp.notes.example"]
 
 def test_a_custom_login_gets_placeholders_of_its_own(make_box):
     box = login_box(make_box, 'logins = ["claude", "notes"]\n', extra=CUSTOM)
-    claude, notes = box.egress.logins
+    _, notes = box.egress.logins
     assert (notes.host, notes.path, notes.hosts) == (
         "auth.notes.example",
         "/oauth/token",
@@ -685,7 +690,7 @@ def test_a_custom_login_gets_placeholders_of_its_own(make_box):
         "notes-proxy-managed-access",
         "notes-proxy-managed-refresh",
     )
-    assert (claude.port, notes.port) == (8091, 8092)
+    assert notes.ports == {"auth.notes.example": 8094, "mcp.notes.example": 8095}
     assert leftovers(box.egress.caddyfile()) == []
 
 
@@ -712,3 +717,125 @@ ENTRY = '[custom_logins.x]\ntoken_endpoint = "a.example/t"\nhosts = ["a.example"
 def test_wrong_custom_logins_are_refused(make_box, entry, message):
     with pytest.raises(Fail, match=message):
         login_box(make_box, 'logins = ["x"]\n', extra="\n" + entry)
+
+
+# Logins by an MCP server's url: box up looks them up
+
+
+MIRO_LIKE = {
+    "https://mcp.example.com/.well-known/oauth-protected-resource": {
+        "resource": "https://mcp.example.com/",
+        "authorization_servers": ["https://auth.example.com/tenant"],
+    },
+    "https://auth.example.com/.well-known/oauth-authorization-server/tenant": {
+        "issuer": "https://auth.example.com/tenant",
+        "token_endpoint": "https://auth.example.com/tenant/token",
+    },
+}
+BY_URL = '\n[custom_logins.example]\nurl = "https://mcp.example.com/mcp"\n'
+
+
+@pytest.fixture
+def published(monkeypatch):
+    """The servers' published metadata; records what was asked."""
+    documents, asked = dict(MIRO_LIKE), []
+
+    def fetch(url):
+        asked.append(url)
+        return documents.get(url)
+
+    monkeypatch.setattr(_egress, "fetch_json", fetch)
+    return documents, asked
+
+
+def test_discover_follows_the_metadata(published):
+    _, asked = published
+    assert _egress.discover("https://mcp.example.com/mcp") == {
+        "token_endpoint": "auth.example.com/tenant/token",
+        "hosts": ["mcp.example.com"],
+    }
+    # The path's own document first (RFC 9728), then the host's.
+    assert asked[:2] == [
+        "https://mcp.example.com/.well-known/oauth-protected-resource/mcp",
+        "https://mcp.example.com/.well-known/oauth-protected-resource",
+    ]
+
+
+def test_discover_takes_openid_configuration(published):
+    documents, _ = published
+    documents["https://auth.example.com/tenant/.well-known/openid-configuration"] = (
+        documents.pop(
+            "https://auth.example.com/.well-known/oauth-authorization-server/tenant"
+        )
+    )
+    found = _egress.discover("https://mcp.example.com/mcp")
+    assert found["token_endpoint"] == "auth.example.com/tenant/token"
+
+
+def test_reading_a_box_asks_no_server(make_box, monkeypatch):
+    def refuse(url):
+        raise AssertionError(f"asked {url}")
+
+    monkeypatch.setattr(_egress, "fetch_json", refuse)
+    box = login_box(make_box, 'logins = ["example"]\n', extra=BY_URL)
+    box.units(False)
+    box.egress.caddyfile()
+
+
+def test_box_up_looks_the_login_up_and_keeps_it(make_box, published):
+    box = login_box(make_box, 'logins = ["example"]\n', extra=BY_URL)
+    box.egress.discover_logins()
+    [login] = box.egress.logins
+    assert (login.host, login.path, login.hosts) == (
+        "auth.example.com",
+        "/tenant/token",
+        ["mcp.example.com"],
+    )
+    assert login.attributes[-2:] == ["host", "auth.example.com"]
+    caddyfile = box.egress.caddyfile()
+    assert leftovers(caddyfile) == []
+    assert "handle /tenant/token {" in caddyfile
+    # The next read takes what box up found, without asking.
+    documents, asked = published
+    documents.clear()
+    again = Box(str(box.dir))
+    assert [g.host for g in again.egress.logins] == ["auth.example.com"]
+
+
+def test_a_login_never_found_blocks_its_host(make_box, published, capsys):
+    published[0].clear()
+    box = login_box(make_box, 'logins = ["example"]\n', extra=BY_URL)
+    box.egress.discover_logins()
+    assert box.egress.logins == []
+    assert "blocks mcp.example.com" in capsys.readouterr().err
+    caddyfile = box.egress.caddyfile()
+    site = caddyfile[caddyfile.index("mcp.example.com {") :]
+    assert 'respond "the egress proxy has not found the login example yet' in site
+    proxy = box.units(False)["agent-containers-demo-egress-proxy.container"]
+    assert "alias=mcp.example.com" in proxy
+    assert "keeper.py" not in proxy.split("Exec=")[1]
+    assert box.plain_units() == {}
+
+
+def test_a_login_found_before_stays_when_the_server_is_away(
+    make_box, published, capsys
+):
+    box = login_box(make_box, 'logins = ["example"]\n', extra=BY_URL)
+    box.egress.discover_logins()
+    published[0].clear()
+    box = Box(str(box.dir))
+    box.egress.discover_logins()
+    assert [g.host for g in box.egress.logins] == ["auth.example.com"]
+    assert "using what box up found last" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        ('url = "http://mcp.example.com/"\n', "url"),
+        ('url = "https://mcp.example.com/"\nhosts = ["a.example"]\n', "not both"),
+    ],
+)
+def test_wrong_urls_are_refused(make_box, entry, message):
+    with pytest.raises(Fail, match=message):
+        login_box(make_box, 'logins = ["x"]\n', extra="\n[custom_logins.x]\n" + entry)

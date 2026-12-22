@@ -39,6 +39,12 @@ class Provider(BaseHTTPRequestHandler):
         self.answer(200, {"access_token": f"access-{n}", "refresh_token": f"refresh-{n}",
                           "expires_in": 28800})  # fmt: skip
 
+    metadata: ClassVar[dict] = {}
+
+    def do_GET(self):
+        Provider.requests.append((self.headers["Host"], self.path))
+        self.answer(200, Provider.metadata)
+
     def answer(self, status, data):
         body = json.dumps(data).encode()
         self.send_response(status)
@@ -65,7 +71,9 @@ def keeper(tmp_path):
     port = free_port()
     login = {
         "name": "demo", "host": "auth.example.com", "path": "/token",
-        "port": provider.server_address[1], "access": ACCESS, "refresh": REFRESH,
+        "hosts": ["mcp.example.com"], "access": ACCESS, "refresh": REFRESH,
+        "upstreams": {"auth.example.com": provider.server_address[1],
+                      "mcp.example.com": provider.server_address[1]},
         "access_file": str(tmp_path / "access"), "refresh_file": str(tmp_path / "refresh"),
     }  # fmt: skip
     config = tmp_path / "logins.json"
@@ -86,6 +94,13 @@ def keeper(tmp_path):
         r = c.getresponse()
         return r.status, json.loads(r.read())
 
+    def get(host, path):
+        c = HTTPConnection("127.0.0.1", port)
+        c.request("GET", path, headers={"Host": host})
+        r = c.getresponse()
+        return r.status, json.loads(r.read())
+
+    post.get = get
     yield post, tmp_path
     process.terminate()
     process.wait()
@@ -151,3 +166,41 @@ def test_the_clients_own_credentials_pass(keeper):
         {"Authorization": "Basic Y2xpZW50"},
     )
     assert Provider.authorization == "Basic Y2xpZW50"
+
+
+GOOD = {
+    "resource": "https://mcp.example.com/",
+    "authorization_servers": ["https://auth.example.com/"],
+    "token_endpoint": "https://auth.example.com/token",
+}
+
+
+@pytest.mark.parametrize("path", ["/.well-known/oauth-protected-resource",
+                                  "/.well-known/oauth-authorization-server"])  # fmt: skip
+def test_metadata_within_the_login_passes(keeper, path):
+    post, _ = keeper
+    Provider.metadata = GOOD
+    assert post.get("mcp.example.com", path) == (200, GOOD)
+    assert Provider.requests[-1] == ("mcp.example.com", path)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (
+            {"authorization_servers": ["https://elsewhere.example/"]},
+            "elsewhere.example",
+        ),
+        ({"token_endpoint": "https://elsewhere.example/token"}, "elsewhere.example"),
+        ({"token_endpoint": "https://auth.example.com/v2/token"}, "/v2/token"),
+    ],
+)
+def test_metadata_past_the_proxy_is_blocked(keeper, change, message):
+    post, _ = keeper
+    Provider.metadata = {**GOOD, **change}
+    status, answer = post.get(
+        "mcp.example.com", "/.well-known/oauth-authorization-server"
+    )
+    assert status == 502
+    assert answer["error"] == "login_not_kept_by_the_proxy"
+    assert message in answer["error_description"]
