@@ -327,7 +327,6 @@ the Secret Service, so a login outlives restarts of the proxy and the box
 | Login | Agent | Tested |
 |---|---|---|
 | `claude` | Claude Code with a Pro, Max, Team or Enterprise plan | yes: login, refresh, a restart of the proxy and of the box, Remote Control, claude.ai's connectors |
-| `miro` | Miro's MCP server (`https://mcp.miro.com/`), kept by the proxy (see below) | yes: login with a team's account, refresh, a restart of the proxy |
 | `codex` | Codex with a ChatGPT plan | no; from the provider's published flow. `codex login` waits for the browser on `localhost` in the box: forward the port (`ssh -L 1455:localhost:1455`) or use its device login |
 | `gemini` | Gemini CLI with a Google account | no; the same |
 
@@ -343,8 +342,8 @@ agent tokens of its own. With a login by its URL the egress proxy logs
 in instead and sets the token on every request; the agent sees a server
 without a login ([how](architecture.md#the-proxys-login)).
 
-1. The login in `box.toml`: one of `logins.toml` (`logins = ["miro"]`),
-   or your own by the server's URL ([fields](reference.md#boxtoml)):
+1. The login in `box.toml`, by the server's URL
+   ([fields](reference.md#boxtoml)):
 
    ```toml
    logins = ["claude", "example"]

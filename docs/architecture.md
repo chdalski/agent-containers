@@ -388,7 +388,7 @@ like the others. Two kinds:
 - **The agent's** (`claude`, `codex`, `gemini`, a `custom_logins` entry
   with `token_endpoint`): the agent logs in itself, and the proxy takes
   the tokens out of the login's own exchanges (below).
-- **The proxy's** (a login by `url`, a remote MCP server such as `miro`):
+- **The proxy's** (a login by `url` of `custom_logins`, a remote MCP server such as Miro's):
   the agent never logs in. `box login` has the keeper log in, Caddy sets
   the access token on every request to the server, and the sandbox gets
   no way to the login at all ([below](#the-proxys-login)).

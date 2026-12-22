@@ -651,8 +651,8 @@ def test_wrong_logins_are_refused(make_box, logins, extra, message):
 def test_every_preset_is_complete():
     agents = {"token_endpoint", "hosts", "access", "refresh", "tested"}
     for name, preset in _egress.login_presets().items():
-        assert set(preset) in ({"url", "tested"}, agents), name
-        assert "url" in preset or "/" in preset["token_endpoint"]
+        assert set(preset) == agents, name
+        assert "/" in preset["token_endpoint"]
 
 
 def test_a_login_on_its_own_token_host_is_one_site(make_box):
