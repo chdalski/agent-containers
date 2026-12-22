@@ -393,6 +393,54 @@ def login_presets() -> dict:
     return tomllib.loads(LOGINS.read_text())
 
 
+LOGIN_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+# Placeholders go into the Caddyfile in quotes and into the keeper's JSON.
+LOGIN_PLACEHOLDER = re.compile(r"[A-Za-z0-9._/-]{8,}")
+
+
+def custom_login(source: Path, name: str, entry) -> dict:
+    """A login of box.toml's custom_logins, in the form of logins.toml;
+    placeholders <name>-proxy-managed-access/-refresh unless it names
+    them (an agent that checks a token's form needs its own)."""
+    where = f"{source}: custom_logins.{name}"
+    if not LOGIN_NAME.fullmatch(name):
+        raise Fail(f"{where}: a name of a-z, 0-9 and -", 2)
+    if not isinstance(entry, dict):
+        raise Fail(f"{where}: a table (token_endpoint, hosts)", 2)
+    unknown = set(entry) - {"token_endpoint", "hosts", "access", "refresh"}
+    if unknown:
+        raise Fail(f"{where}: unknown key {', '.join(sorted(unknown))}", 2)
+    endpoint = entry.get("token_endpoint")
+    host, _, path = (
+        endpoint.partition("/") if isinstance(endpoint, str) else ("", "", "")
+    )
+    if not (HOST.fullmatch(host) and re.fullmatch(r"[A-Za-z0-9._~/-]+", path)):
+        raise Fail(
+            f'{where}: token_endpoint "<host>/<path>", such as "mcp.example.com/token"',
+            2,
+        )
+    hosts = entry.get("hosts")
+    if not (
+        isinstance(hosts, list)
+        and hosts
+        and all(isinstance(h, str) and HOST.fullmatch(h) for h in hosts)
+    ):
+        raise Fail(f"{where}: hosts, a list of host names", 2)
+    login = {
+        "token_endpoint": endpoint,
+        "hosts": hosts,
+        "access": entry.get("access", f"{name}-proxy-managed-access"),
+        "refresh": entry.get("refresh", f"{name}-proxy-managed-refresh"),
+        "tested": False,
+    }
+    for key in ("access", "refresh"):
+        if not (
+            isinstance(login[key], str) and LOGIN_PLACEHOLDER.fullmatch(login[key])
+        ):
+            raise Fail(f"{where}: {key}: at least 8 of A-Z, a-z, 0-9, . _ / -", 2)
+    return login
+
+
 class Login:
     """A coding agent's subscription login (box.toml: logins): the proxy
     answers its token endpoint (keeper.py) and keeps the tokens; on its
@@ -417,8 +465,23 @@ class Login:
         self.container = f"{quadlet.PREFIX}{box_name}-{NAME}"
 
     @classmethod
-    def load(cls, box_name: str, box_id: str | None, source: Path, names: list) -> list:
+    def load(
+        cls,
+        box_name: str,
+        box_id: str | None,
+        source: Path,
+        names: list,
+        custom: dict | None = None,
+    ) -> list:
         presets = login_presets()
+        for name, entry in (custom or {}).items():
+            if name in presets:
+                raise Fail(
+                    f"{source}: custom_logins.{name}: {LOGINS} has a login of this "
+                    "name; name yours otherwise",
+                    2,
+                )
+            presets[name] = custom_login(source, name, entry)
         logins = []
         for name in names:
             if name not in presets:
@@ -441,12 +504,23 @@ class Login:
         return f"{TOKENS}/login-{self.name}-refresh"
 
     def aliases(self) -> list:
-        return [self.host, *self.hosts]
+        return list(dict.fromkeys([self.host, *self.hosts]))
 
     def ca_names(self) -> list:
         return self.aliases()
 
+    def swap(self) -> str:
+        """Only the placeholder becomes the access token: other credentials
+        (an API key, a session's own) pass as they are."""
+        return (
+            f'\t@login header Authorization "Bearer {self.access}"\n'
+            f'\trequest_header @login Authorization "{{file.{self.access_file}}}"\n'
+        )
+
     def caddy(self) -> str:
+        # A token endpoint on a host of the login (an MCP server that is
+        # its own authorization server): one site does both.
+        own = self.host in self.hosts
         site = (
             f"\n# The {self.name} login ({_settings.FILE}: logins): its token endpoint "
             "goes to the keeper.\n"
@@ -456,7 +530,8 @@ class Login:
             f"\t\treverse_proxy 127.0.0.1:{KEEPER_PORT}\n"
             "\t}\n"
             "\thandle {\n"
-            f"\t\timport upstream {self.host}\n"
+            + (self.swap().replace("\t", "\t\t") if own else "")
+            + f"\t\timport upstream {self.host}\n"
             "\t}\n"
             "}\n"
             "# The keeper's way to the provider.\n"
@@ -466,16 +541,12 @@ class Login:
             "}\n"
         )
         for host in self.hosts:
-            # Only the placeholder: other credentials (an API key, a
-            # session's own) pass as they are.
-            site += (
-                f"{host} {{\n"
-                "\timport proxy_ca\n"
-                f'\t@login header Authorization "Bearer {self.access}"\n'
-                f'\trequest_header @login Authorization "{{file.{self.access_file}}}"\n'
-                f"\timport upstream {host}\n"
-                "}\n"
-            )
+            if host != self.host:
+                site += (
+                    f"{host} {{\n\timport proxy_ca\n"
+                    + self.swap()
+                    + f"\timport upstream {host}\n}}\n"
+                )
         return site
 
     def environment(self) -> list:
@@ -531,6 +602,7 @@ class Egress:
         repos: Repos,
         api_keys: dict | None = None,
         logins: list | None = None,
+        custom_logins: dict | None = None,
     ) -> "Egress | None":
         """A proxy for every host with a type and https repositories or
         api, and for the API keys and logins of box.toml; None if there is
@@ -544,7 +616,7 @@ class Egress:
                 hosters.append(HOSTERS[host.type](box_name, box_id, host, on_host))
         source = box_dir / _settings.FILE
         keys = ApiKey.load(box_name, box_id, source, api_keys or {})
-        logins = Login.load(box_name, box_id, source, logins or [])
+        logins = Login.load(box_name, box_id, source, logins or [], custom_logins)
         taken = {
             a: f"the host {h.host} of {_repos.FILE}"
             for h in hosters

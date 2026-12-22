@@ -272,6 +272,7 @@ class Box:
             self.repos,
             settings["api_keys"],
             settings["logins"],
+            settings["custom_logins"],
         )
         if self.egress:
             if _egress.NAME in self.sidecars:

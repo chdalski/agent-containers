@@ -651,3 +651,64 @@ def test_every_preset_is_complete():
             "tested",
         }, name
         assert "/" in preset["token_endpoint"]
+
+
+def test_a_login_on_its_own_token_host_is_one_site(make_box):
+    # An MCP server that is its own authorization server (Miro).
+    box = login_box(make_box, 'logins = ["miro"]\n')
+    caddyfile = box.egress.caddyfile()
+    assert leftovers(caddyfile) == []
+    assert caddyfile.count("mcp.miro.com {") == 1
+    site = caddyfile[caddyfile.index("mcp.miro.com {") :].split("\n}\n")[0]
+    assert "handle /token {\n\t\treverse_proxy 127.0.0.1:8090" in site
+    assert '\t\t@login header Authorization "Bearer miro-proxy-managed-access"' in site
+    proxy = box.units(False)["agent-containers-demo-egress-proxy.container"]
+    assert proxy.count("alias=mcp.miro.com") == 1
+
+
+CUSTOM = """
+[custom_logins.notes]
+token_endpoint = "auth.notes.example/oauth/token"
+hosts = ["mcp.notes.example"]
+"""
+
+
+def test_a_custom_login_gets_placeholders_of_its_own(make_box):
+    box = login_box(make_box, 'logins = ["claude", "notes"]\n', extra=CUSTOM)
+    claude, notes = box.egress.logins
+    assert (notes.host, notes.path, notes.hosts) == (
+        "auth.notes.example",
+        "/oauth/token",
+        ["mcp.notes.example"],
+    )
+    assert (notes.access, notes.refresh) == (
+        "notes-proxy-managed-access",
+        "notes-proxy-managed-refresh",
+    )
+    assert (claude.port, notes.port) == (8091, 8092)
+    assert leftovers(box.egress.caddyfile()) == []
+
+
+def test_a_custom_login_is_off_until_logins_names_it(make_box):
+    box = login_box(make_box, 'logins = ["claude"]\n', extra=CUSTOM)
+    assert [g.name for g in box.egress.logins] == ["claude"]
+
+
+ENTRY = '[custom_logins.x]\ntoken_endpoint = "a.example/t"\nhosts = ["a.example"]\n'
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        (ENTRY.replace(".x]", ".claude]"), "has a login of this name"),
+        (ENTRY.replace("a.example/t", "a.example"), "token_endpoint"),
+        (ENTRY.replace('["a.example"]', "[]"), "hosts"),
+        (ENTRY.replace('["a.example"]', '["a b"]'), "hosts"),
+        (ENTRY + 'access = "a\\"b"\n', "access"),
+        (ENTRY + 'scope = "all"\n', "unknown key scope"),
+        (ENTRY.replace(".x]", ".X]"), "a name of"),
+    ],
+)
+def test_wrong_custom_logins_are_refused(make_box, entry, message):
+    with pytest.raises(Fail, match=message):
+        login_box(make_box, 'logins = ["x"]\n', extra="\n" + entry)

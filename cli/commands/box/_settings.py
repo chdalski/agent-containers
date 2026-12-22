@@ -27,6 +27,7 @@ KEYS = {
     "gvisor": str,
     "api_keys": dict,
     "logins": list,
+    "custom_logins": dict,
 }
 EXPECTED = {
     str: "a string",
@@ -75,6 +76,7 @@ def read(box_dir: Path) -> dict:
         "gvisor": "pinned",
         "api_keys": {},
         "logins": [],
+        "custom_logins": {},
     }
     for key, value in raw.items():
         kind = KEYS[key]

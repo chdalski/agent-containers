@@ -29,6 +29,7 @@ class Provider(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         Provider.requests.append((self.headers["Host"], body))
+        Provider.authorization = self.headers.get("Authorization")
         if body["grant_type"] == "refresh_token" and body["refresh_token"] != (
             f"refresh-{Provider.issued}"
         ):
@@ -77,10 +78,11 @@ def keeper(tmp_path):
         except OSError:
             time.sleep(0.05)
 
-    def post(body):
+    def post(body, headers=()):
         c = HTTPConnection("127.0.0.1", port)
         c.request("POST", "/token", json.dumps(body),
-                  {"Host": "auth.example.com", "Content-Type": "application/json"})  # fmt: skip
+                  {"Host": "auth.example.com", "Content-Type": "application/json",
+                   **dict(headers)})  # fmt: skip
         r = c.getresponse()
         return r.status, json.loads(r.read())
 
@@ -139,3 +141,13 @@ def test_a_refused_refresh_token_is_marked(keeper):
     count = len(Provider.requests)
     assert post({"grant_type": "refresh_token", "refresh_token": REFRESH})[0] == 400
     assert len(Provider.requests) == count
+
+
+def test_the_clients_own_credentials_pass(keeper):
+    # client_secret_basic: the client's credentials from its registration.
+    post, _ = keeper
+    post(
+        {"grant_type": "authorization_code", "code": "c"},
+        {"Authorization": "Basic Y2xpZW50"},
+    )
+    assert Provider.authorization == "Basic Y2xpZW50"

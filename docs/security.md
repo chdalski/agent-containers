@@ -218,7 +218,9 @@ token's permissions while the box runs, but cannot take the token away.
   on every host of the login (Claude: the API, claude.ai's connectors
   through `mcp-proxy.anthropic.com`). Remote Control gets a token of its
   own for its session (`sk-ant-si-…`), which stays in the sandbox's
-  memory. The refresh token lies in the Secret Service, readable by every
+  memory. A login of `custom_logins` protects its tokens only as far as
+  its `token_endpoint` and `hosts` are right: a token endpoint it misses
+  gives the sandbox the real tokens. The refresh token lies in the Secret Service, readable by every
   process of your user on the host, and in the proxy's tmpfs. A login
   without `logins` keeps its tokens in the home volume, where every
   process of the sandbox can read and send them away

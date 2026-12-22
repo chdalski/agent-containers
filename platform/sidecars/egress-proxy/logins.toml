@@ -30,3 +30,12 @@ hosts = ["cloudcode-pa.googleapis.com"]
 access = "ya29.proxy-managed"
 refresh = "1//proxy-managed"
 tested = false
+
+# MCP servers with a login of their own (claude mcp add --transport http).
+# One not here: box.toml custom_logins.
+[miro]
+token_endpoint = "mcp.miro.com/token"
+hosts = ["mcp.miro.com"]
+access = "miro-proxy-managed-access"
+refresh = "miro-proxy-managed-refresh"
+tested = true

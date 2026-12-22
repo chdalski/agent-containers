@@ -799,6 +799,25 @@ in a box (`box.toml` `logins = ["claude"]`):
   proxy used the refresh token the host had given back from the Secret
   Service, and the host kept the new one within the minute.
 
+A remote MCP server with a login of its own (Miro's,
+`https://mcp.miro.com/`, Claude Code 2.1.353, `box.toml`
+`logins = ["miro"]`):
+
+- **One host for everything:** the server answers `401` with
+  `resource_metadata`; its metadata names itself as the authorization
+  server, with `/authorize`, `/token` and `/register` (dynamic client
+  registration) on `mcp.miro.com`.
+- **The login:** `claude mcp add --callback-port 33418`, `/mcp`,
+  "Authenticate"; the browser came back over a forwarded port
+  (`ssh -L`). With a team's account it worked; with a personal one Miro
+  refused (why is untested). `.credentials.json` holds the placeholders
+  under `mcpOAuth` and no client secret.
+- **Refresh:** with the access token made to look expired, Claude Code
+  refreshed with the placeholder; Miro answered `200` to the kept refresh
+  token. The access token lasts about an hour.
+- **A restart of the proxy** needed no new login: the host gave the
+  refresh token back, as for Claude.
+
 ## Git over SSH through an agent in a sidecar
 
 For hosters that take git only over SSH, and for deploy keys: can the

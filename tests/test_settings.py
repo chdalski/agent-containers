@@ -85,6 +85,7 @@ def test_values_survive_writing_and_reading(tmp_path):
         "gvisor": "candidate",
         "api_keys": {},
         "logins": ["claude"],
+        "custom_logins": {},
     }
     _settings.write(tmp_path, settings)
     assert "\napi_keys" not in (tmp_path / "box.toml").read_text()

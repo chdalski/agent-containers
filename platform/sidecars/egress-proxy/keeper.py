@@ -93,7 +93,16 @@ class Handler(BaseHTTPRequestHandler):
         headers = {
             k: v
             for k, v in self.headers.items()
-            if k.lower() in ("content-type", "user-agent", "accept", "anthropic-beta")
+            # authorization: a client's own credentials at the token
+            # endpoint (client_secret_basic), never a token the keeper keeps.
+            if k.lower()
+            in (
+                "content-type",
+                "user-agent",
+                "accept",
+                "anthropic-beta",
+                "authorization",
+            )
         }
         headers["Host"] = login["host"]
         upstream = http.client.HTTPConnection("127.0.0.1", login["port"], timeout=60)

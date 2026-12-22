@@ -327,6 +327,7 @@ the Secret Service, so a login outlives restarts of the proxy and the box
 | Login | Agent | Tested |
 |---|---|---|
 | `claude` | Claude Code with a Pro, Max, Team or Enterprise plan | yes: login, refresh, a restart of the proxy and of the box, Remote Control, claude.ai's connectors |
+| `miro` | Miro's MCP server (`https://mcp.miro.com/`), see below | yes: login with a team's account, refresh, a restart of the proxy |
 | `codex` | Codex with a ChatGPT plan | no; from the provider's published flow. `codex login` waits for the browser on `localhost` in the box: forward the port (`ssh -L 1455:localhost:1455`) or use its device login |
 | `gemini` | Gemini CLI with a Google account | no; the same |
 
@@ -334,6 +335,47 @@ Not supported: Antigravity, an editor that runs on your machine, not in
 the box. An agent that has logged in before the box got the login keeps
 its old tokens in the home volume until it logs in again: log out there
 first (Claude Code: `/logout`).
+
+### Remote MCP servers with a login
+
+A remote MCP server that wants a browser login (OAuth) gives the agent
+tokens of its own, kept like a subscription's. A login for the server
+keeps them in the proxy instead:
+
+1. The login in `box.toml`: one of `logins.toml` (`logins = ["miro"]`), or
+   your own for another server ([fields](reference.md#boxtoml)). Its
+   token endpoint is in the server's metadata, which anyone may read:
+
+   ```sh
+   curl -s https://mcp.example.com/.well-known/oauth-authorization-server
+   ```
+
+   ```toml
+   logins = ["claude", "example"]
+
+   [custom_logins.example]
+   token_endpoint = "mcp.example.com/token"
+   hosts = ["mcp.example.com"]
+   ```
+
+2. `agent-containers box up`.
+3. In the box, add the server with a fixed port for the browser's return
+   (Claude Code):
+
+   ```sh
+   claude mcp add -s user --transport http --callback-port 33418 example https://mcp.example.com/
+   ```
+
+4. Connect with that port forwarded, then log in (Claude Code: `/mcp`,
+   the server, "Authenticate", open the URL in your browser):
+
+   ```sh
+   ssh -J jump@127.0.0.1:2222 -L 33418:localhost:33418 box-user@<hostname>
+   ```
+
+A server whose token endpoint is on a host the login does not name sends
+the agent past the proxy: the agent then gets the real tokens. Check that
+the login's token endpoint is the one of the server's metadata.
 
 ## Git over SSH
 

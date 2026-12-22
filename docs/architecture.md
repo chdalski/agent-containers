@@ -404,6 +404,11 @@ sequenceDiagram
   host->>host: a new refresh token into the Secret Service
 ```
 
+- A token endpoint on a host of the login (an MCP server that is its own
+  authorization server, as Miro's) gets one site: the endpoint's path
+  to the keeper, the rest with the placeholder replaced. The keeper
+  passes the client's own `Authorization` at the token endpoint (its
+  client secret, if it has one) and keeps only the tokens of the answer.
 - `keeper.py` listens on `127.0.0.1:8090` in the proxy. It reaches the
   provider through a plain listener of Caddy per login (`8091`, …), as
   the provider's name resolves to the proxy itself there. It logs grant
