@@ -864,6 +864,17 @@ A remote MCP server with a login of its own (Miro's,
   `discover()` read through the host's address into
   `run/egress-proxy/logins/<name>.json`. A GitLab in the LAN has no such
   gap.
+- **A server's step-up in Caddy** (v2.11.9, in the proxy image, against a
+  made-up server answering `403` with `insufficient_scope` and the real
+  keeper): `handle_response` with a matcher on `status 403` and the
+  header, then `forward_auth` to the keeper, passed the challenge and
+  gave the agent the keeper's `403`; other answers passed unchanged. The
+  placeholder needs Go's spelling, `{rp.header.Www-Authenticate}`
+  (`WWW-Authenticate` stays empty). A `reverse_proxy` to the keeper in
+  `handle_response` failed with `502` ("ContentLength=7 with Body length
+  0": the request's body was read already), also with `request_body`
+  `set ""`, `request_header -Content-Length` or `request_buffers`;
+  `forward_auth` sends none. Neither Miro nor GitLab asked for a step-up.
 - **Just after a restart of the proxy** the access token is missing until
   the keeper refreshes. A request then went out without one, got `401`,
   and Claude Code tried its own login (metadata `403`, `/register` `404`),

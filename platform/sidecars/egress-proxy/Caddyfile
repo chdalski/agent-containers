@@ -36,18 +36,22 @@
 # (request_header).
 (upstream) {
 	reverse_proxy {
-		dynamic a {
-			name {args[0]}
-			port 443
-			resolvers 9.9.9.9 1.1.1.1
-			versions ipv4
-		}
-		transport http {
-			tls
-			tls_server_name {args[0]}
-		}
-		header_up Host {args[0]}
+		import public_upstream {args[0]}
 	}
+}
+
+(public_upstream) {
+	dynamic a {
+		name {args[0]}
+		port 443
+		resolvers 9.9.9.9 1.1.1.1
+		versions ipv4
+	}
+	transport http {
+		tls
+		tls_server_name {args[0]}
+	}
+	header_up Host {args[0]}
 }
 
 # A self-managed host (config.toml): looked up like the host does, through
@@ -58,17 +62,40 @@
 # that CA decides whether the token goes out.
 (upstream_host) {
 	reverse_proxy {
-		dynamic a {
-			name {args[0]}
-			port {args[1]}
-			resolvers 169.254.1.1
-			versions ipv4
+		import lan_upstream {args[0]} {args[1]} {args[2]}
+	}
+}
+
+(lan_upstream) {
+	dynamic a {
+		name {args[0]}
+		port {args[1]}
+		resolvers 169.254.1.1
+		versions ipv4
+	}
+	transport http {
+		tls
+		tls_server_name {args[0]}
+		tls_trust_pool file {args[2]}
+	}
+	header_up Host {args[0]}
+}
+
+# Inside the reverse_proxy of a login the proxy keeps (args[0]: its
+# name): a server's 403 insufficient_scope goes to the keeper, which keeps
+# the scope for the next box login and answers the agent. forward_auth,
+# not reverse_proxy: it sends no body, and the request's was read already
+# (reverse_proxy sent its length without it: 502). Go names the header
+# Www-Authenticate in the placeholder.
+(step_up) {
+	@step_up {
+		status 403
+		header WWW-Authenticate *insufficient_scope*
+	}
+	handle_response @step_up {
+		forward_auth 127.0.0.1:8090 {
+			uri /step-up/{args[0]}
+			header_up X-Challenge "{rp.header.Www-Authenticate}"
 		}
-		transport http {
-			tls
-			tls_server_name {args[0]}
-			tls_trust_pool file {args[2]}
-		}
-		header_up Host {args[0]}
 	}
 }

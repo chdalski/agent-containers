@@ -81,6 +81,7 @@ def keeper(tmp_path):
         "scope": "read write", "resource": "https://mcp.example.com/",
         "access_file": str(tmp_path / "access"), "refresh_file": str(tmp_path / "refresh"),
         "pending_file": str(tmp_path / "pending"),
+        "step_up_file": str(tmp_path / "step-up"),
     }  # fmt: skip
     config = tmp_path / "logins.json"
     config.write_text(json.dumps({"port": 0, "logins": [login]}))
@@ -166,3 +167,59 @@ def test_a_refused_refresh_token_asks_for_a_new_login(keeper, capsys):
     assert "log in again: agent-containers box login <box> demo" in done
     assert (files / "refresh").read_text() == "-"
     assert module.refresh(login) is None
+
+
+CHALLENGE = (
+    'Bearer error="insufficient_scope", scope="read admin", '
+    'resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"'
+)
+
+
+def test_step_up_keeps_the_scope_for_the_next_login(keeper, capsys):
+    module, login, files = keeper
+    log_in(module, capsys)
+    status, text = module.step_up(login, CHALLENGE)
+    assert status == 403
+    assert "needs more rights (read admin)" in text
+    assert "box login <box> demo" in text
+    assert (files / "step-up").read_text() == "admin"
+    assert "asks for scope admin" in capsys.readouterr().out
+    # The next login asks for the union (MCP spec), then forgets the step-up.
+    _, query = log_in(module, capsys)
+    assert query["scope"] == "read write admin"
+    assert not (files / "step-up").exists()
+    # It stays with the refresh token (synced to the Secret Service): the
+    # login after a restart asks for it again, refreshes keep it.
+    assert json.loads((files / "refresh").read_text())["scope"] == "read write admin"
+    (files / "access").unlink()
+    module.refresh(login)
+    assert json.loads((files / "refresh").read_text())["scope"] == "read write admin"
+    _, query = log_in(module, capsys)
+    assert query["scope"] == "read write admin"
+
+
+def test_step_up_for_a_scope_it_has_asks_nothing_new(keeper, capsys):
+    module, login, files = keeper
+    log_in(module, capsys)
+    capsys.readouterr()
+    status, _ = module.step_up(login, CHALLENGE.replace("read admin", "read"))
+    assert status == 403
+    assert not (files / "step-up").exists()
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    "challenge",
+    [
+        None,
+        'Bearer error="insufficient_scope"',
+        'Bearer error="insufficient_scope", scope="a\\b"',
+        'Bearer error="insufficient_scope", scope="' + "x " * 60 + '"',
+    ],
+)
+def test_step_up_takes_only_a_usable_scope(keeper, capsys, challenge):
+    module, login, files = keeper
+    status, text = module.step_up(login, challenge)
+    assert status == 403
+    assert "lacks rights" in text
+    assert not (files / "step-up").exists()

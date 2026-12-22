@@ -490,6 +490,16 @@ sequenceDiagram
   answers `403` to the OAuth metadata and to the token, authorization and
   registration endpoints. So the agent sees a server without a login and
   never starts one.
+- When the server answers `403` with `insufficient_scope` (step-up),
+  Caddy sends its `WWW-Authenticate` to the keeper (`step_up` snippet,
+  `forward_auth` to `/step-up/<name>`), which keeps the scope it asks
+  for in `login-<name>-step-up` and answers the agent `403` with a
+  pointer to `box login`. A user acts in the browser for every step-up,
+  so the proxy asks for nothing itself; the next `box login` asks for
+  the published scopes, the last login's and the new ones together (the
+  MCP spec's union). The scope asked for stays in `login-<name>-refresh`,
+  which the Secret Service keeps, so a login after a restart asks for it
+  again.
 - On a host of a git hoster (`gitlab.com`, `github.com`) these rules go
   into the hoster's site, before its own (Caddy keeps the order of named
   matchers): one site for the name, as Caddy has one per name.

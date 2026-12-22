@@ -668,6 +668,16 @@ def discover(url: str, ca: Path | None = None) -> dict:
     }
 
 
+def inner_upstream(upstream: str) -> str:
+    """The inside of an upstream snippet (Caddyfile: upstream ->
+    public_upstream, upstream_host -> lan_upstream), for a reverse_proxy
+    with more in it."""
+    snippet, _, args = upstream.partition(" ")
+    return {"upstream": "public_upstream", "upstream_host": "lan_upstream"}[
+        snippet
+    ] + f" {args}"
+
+
 class Login:
     """A login whose tokens the proxy keeps (box.toml: logins; keeper.py).
     The agent's (claude, one with token_endpoint): the agent logs in, the
@@ -888,7 +898,10 @@ class Login:
             "\t\t\t\t-WWW-Authenticate\n"
             "\t\t\t\tdefer\n"
             "\t\t\t}\n"
-            f"\t\t\timport {upstream}\n"
+            "\t\t\treverse_proxy {\n"
+            f"\t\t\t\timport {inner_upstream(upstream)}\n"
+            f"\t\t\t\timport step_up {self.name}\n"
+            "\t\t\t}\n"
             "\t\t}\n"
         )
 
@@ -1023,6 +1036,7 @@ class Login:
                     "scope": self.scope,
                     "resource": self.resource,
                     "pending_file": self.pending_file,
+                    "step_up_file": f"{TOKENS}/login-{self.name}-step-up",
                 }
                 if self.proxy
                 else {}

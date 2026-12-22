@@ -35,6 +35,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import secrets
 import sys
 import threading
@@ -138,9 +139,10 @@ def state(login):
     return data if isinstance(data, dict) and data.get("refresh_token") else None
 
 
-def keep(login, tokens, client, now=None):
+def keep(login, tokens, client, now=None, scope=None):
     """Keeps the tokens of a token endpoint's answer; the old refresh token
-    if the answer has none."""
+    if the answer has none. scope: what the login asked for (the next
+    login asks for it again); None keeps the old."""
     now = time.time() if now is None else now
     old = state(login) or {}
     write(login["access_file"], "Bearer " + tokens["access_token"])
@@ -152,8 +154,52 @@ def keep(login, tokens, client, now=None):
                 or old.get("refresh_token"),
                 "client": client,
                 "expires_at": int(now + int(tokens.get("expires_in") or 3600)),
+                "scope": old.get("scope", "") if scope is None else scope,
             }
         ),
+    )
+
+
+# A scope token (RFC 6749 3.3), and how many the server may ask for.
+SCOPE_TOKEN = re.compile(r"[\x21\x23-\x5b\x5d-\x7e]{1,200}")
+STEP_UP_MOST = 50
+
+
+def wanted_scope(login):
+    """What the next login asks for: the server's published scopes, what
+    the last login asked for, and what the server asked for since (its 403
+    insufficient_scope; MCP spec: the union of them)."""
+    kept = (state(login) or {}).get("scope", "")
+    asked = read(login.get("step_up_file", "")) if login.get("step_up_file") else ""
+    tokens = " ".join([login.get("scope", ""), kept, asked or ""]).split()
+    return list(dict.fromkeys(tokens))
+
+
+def step_up(login, challenge):
+    """A server's 403 insufficient_scope (Caddy: step_up): keeps the scope
+    it asks for, for the next box login; (status, text) for the agent."""
+    found = re.search(r'scope="([^"]*)"', challenge or "")
+    asked = found.group(1).split() if found else []
+    if (
+        not asked
+        or len(asked) > STEP_UP_MOST
+        or not all(SCOPE_TOKEN.fullmatch(t) for t in asked)
+    ):
+        log(login, "403 insufficient_scope without a usable scope")
+        return 403, f"the server refused: the login {login['name']} lacks rights\n"
+    have = wanted_scope(login)
+    new = [t for t in asked if t not in have]
+    if new:
+        earlier = (read(login["step_up_file"]) or "").split()
+        write(login["step_up_file"], " ".join(dict.fromkeys(earlier + new)))
+        log(
+            login,
+            f"the server asks for scope {' '.join(new)}: log in again: "
+            f"agent-containers box login <box> {login['name']}",
+        )
+    return 403, (
+        f"the login {login['name']} needs more rights ({' '.join(asked)}): "
+        f"log in again on the host: agent-containers box login <box> {login['name']}\n"
     )
 
 
@@ -258,6 +304,7 @@ def start(name, redirect):
         .decode()
     )
     nonce = secrets.token_urlsafe(16)
+    scope = " ".join(wanted_scope(login))
     write(
         login["pending_file"],
         json.dumps(
@@ -266,6 +313,7 @@ def start(name, redirect):
                 "verifier": verifier,
                 "state": nonce,
                 "redirect": redirect,
+                "scope": scope,
             }
         ),
     )
@@ -276,7 +324,7 @@ def start(name, redirect):
         "code_challenge": challenge,
         "code_challenge_method": "S256",
         "state": nonce,
-        "scope": login.get("scope", ""),
+        "scope": scope,
         "resource": login.get("resource", ""),
     }
     print(
@@ -310,7 +358,11 @@ def finish(name, code, nonce):
     if not (tokens and tokens.get("access_token")):
         error = (tokens or {}).get("error", "")
         sys.exit(f"keeper: {name}: the server refused the code ({status} {error})")
-    keep(login, tokens, pending["client"])
+    keep(login, tokens, pending["client"], scope=pending.get("scope", ""))
+    try:
+        os.unlink(login["step_up_file"])
+    except (FileNotFoundError, KeyError):
+        pass
     log(login, f"authorization_code: provider {status}, tokens kept: True")
 
 
@@ -339,7 +391,20 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         """A server's OAuth metadata, checked: it must not send the agent
         to a token endpoint the proxy does not answer, where the agent
-        would get the real tokens."""
+        would get the real tokens. Or, from Caddy's step_up, a server's 403
+        insufficient_scope (the sandbox cannot reach /step-up/: Caddy sends
+        only metadata and token endpoints here)."""
+        if self.path.startswith("/step-up/"):
+            name = self.path[len("/step-up/") :]
+            login = next(
+                (g for g in SETTINGS["logins"] if g["name"] == name and g.get("proxy")),
+                None,
+            )
+            if login is None:
+                return self.answer(404, b"no such login\n", "text/plain")
+            with LOCK:
+                status, text = step_up(login, self.headers.get("X-Challenge"))
+            return self.answer(status, text.encode(), "text/plain; charset=utf-8")
         host = self.headers.get("Host", "").split(":")[0]
         login = LOGINS.get(host)
         if login is None:

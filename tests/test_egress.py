@@ -1102,8 +1102,11 @@ def test_a_login_alone_on_a_self_managed_host(make_box, self_published):
         "import upstream_host git.example.test 8443 "
         "/etc/caddy/upstream-ca/git.example.test.crt"
     )
-    # The server's path, the rest of the host, the keeper's listener.
-    assert caddyfile.count(upstream) == 3
+    # The rest of the host and the keeper's listener; the server's path
+    # with the step-up rules in its reverse_proxy.
+    assert caddyfile.count(upstream) == 2
+    lan = "import lan_upstream git.example.test 8443 /etc/caddy/upstream-ca/"
+    assert f"{lan}git.example.test.crt\n\t\t\t\timport step_up lab-mcp" in caddyfile
     assert "import upstream git.example.test\n" not in caddyfile
     box.egress.dir.mkdir(parents=True, exist_ok=True)
     box.egress.write_upstream_cas()
@@ -1124,7 +1127,7 @@ def test_a_login_shares_a_self_managed_hosters_site(make_box, self_published):
     ]
     assert order == sorted(order)
     server = site[site.index("handle @login_lab_mcp_server") :]
-    assert "import upstream_host git.example.test 8443" in server.split("\n\t}\n")[0]
+    assert "import lan_upstream git.example.test 8443" in server.split("\n\t}\n")[0]
 
 
 @pytest.mark.parametrize(

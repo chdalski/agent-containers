@@ -390,7 +390,9 @@ registered by hand): the proxy registers its client itself.
 The proxy refreshes the token itself and keeps the login across
 restarts; `box login` again only when its log says `log in again`
 (`journalctl --user -u agent-containers-<box>-egress-proxy`, lines
-`keeper: <login>: …`).
+`keeper: <login>: …`). The same when the server wants rights the login
+lacks: the agent gets `403` "needs more rights (…)", and the next `box
+login` asks for them too.
 
 For a server without published metadata, name its token endpoint and
 hosts (`token_endpoint`, `hosts`) instead of `url`: then the agent logs
