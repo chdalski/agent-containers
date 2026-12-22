@@ -29,12 +29,19 @@ reachable() { # host port
 }
 
 # The SSH proxy's name and port for a git host, from the ssh settings the
-# box mounts (ssh -G resolves them as git's ssh would).
+# box mounts (ssh -G resolves them as git's ssh would). HostName stays the
+# git host and nc carries the connection to the proxy (ProxyCommand nc
+# ssh-proxy %p): the proxy is nc's host. Probing HostName instead waited
+# forever for a host only the proxy reaches (a self-managed one).
 ssh_target() { # url
   local host="${1#ssh://}"
   host="${host#git@}"
   host="${host%%[:/]*}"
-  ssh -G "$host" 2>/dev/null | awk '$1 == "hostname" { h = $2 } $1 == "port" { p = $2 } END { print h, p }'
+  ssh -G "$host" 2>/dev/null | awk '
+    $1 == "hostname" { h = $2 }
+    $1 == "port" { p = $2 }
+    $1 == "proxycommand" && $2 == "nc" { n = $3 }
+    END { print (n != "" ? n : h), p }'
 }
 
 wait_for() { # what host port
