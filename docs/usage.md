@@ -382,8 +382,10 @@ GitLab in the LAN) the url names its port if it has another, and the
 proxy reaches it like the host's repositories: its port, its CA, the
 LAN's DNS; `box up` reads its metadata with that CA. Not supported: a
 login by url for a whole host that `repos.toml` also uses (`box up`
-refuses it), and servers that speak MCP's older SSE transport, whose
-second endpoint the proxy does not know.
+refuses it); servers that speak MCP's older SSE transport, whose
+second endpoint the proxy does not know; and servers without Dynamic
+Client Registration (only Client ID Metadata Documents or a client
+registered by hand): the proxy registers its client itself.
 
 The proxy refreshes the token itself and keeps the login across
 restarts; `box login` again only when its log says `log in again`

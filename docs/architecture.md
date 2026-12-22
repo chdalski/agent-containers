@@ -462,7 +462,11 @@ sequenceDiagram
 ```
 
 - `box up` reads the MCP server's protected-resource metadata, then its
-  authorization server's (no token), and keeps the token, authorization
+  authorization server's (no token). It tries the well-known URLs first;
+  without them it sends the server one request without a token and takes
+  the metadata URL its `401` names (`WWW-Authenticate: resource_metadata`,
+  RFC 9728), on the server's host only. The MCP spec requires one of the
+  two. It keeps the token, authorization
   and registration endpoints in `run/egress-proxy/logins/<name>.json`;
   other commands read only that file. When the server does not answer,
   it uses what it found last; never found, the proxy answers the

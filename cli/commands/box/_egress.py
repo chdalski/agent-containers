@@ -535,6 +535,32 @@ def fetch_json(url: str, ca: Path | None = None) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def fetch_challenge(url: str, ca: Path | None = None) -> str | None:
+    """The resource_metadata URL of an MCP server's 401 (WWW-Authenticate,
+    RFC 9728 5.1), to a request without a token; None without one. The
+    spec lets a server name its metadata this way instead of the
+    well-known URL."""
+    request = urllib.request.Request(
+        url,
+        data=b'{"jsonrpc":"2.0","id":1,"method":"ping"}',
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            "User-Agent": "agent-containers",
+        },
+    )
+    try:
+        context = ssl.create_default_context(cafile=str(ca)) if ca else None
+        with urllib.request.urlopen(request, timeout=10, context=context):
+            return None
+    except urllib.error.HTTPError as e:
+        challenge = e.headers.get("WWW-Authenticate", "") if e.code == 401 else ""
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    found = re.search(r'resource_metadata="([^"]+)"', challenge)
+    return found.group(1) if found else None
+
+
 def discover(url: str, ca: Path | None = None) -> dict:
     """The token endpoint and hosts of an MCP server's login, from its
     published metadata: the protected resource names its authorization
@@ -546,6 +572,15 @@ def discover(url: str, ca: Path | None = None) -> dict:
     def fetch(where: str) -> dict | None:
         return fetch_json(where, ca) if ca else fetch_json(where)
 
+    def challenge() -> list:
+        """The metadata URL of the server's 401, if it is on its host: the
+        proxy serves the login on the server's names only."""
+        named = fetch_challenge(url, ca) if ca else fetch_challenge(url)
+        parts = urlsplit(named or "")
+        if parts.scheme == "https" and parts.netloc == server.netloc:
+            return [named]
+        return []
+
     def https(parts) -> bool:
         """An https URL on a public host, or on the server's own host and
         port (a self-managed host: the proxy reaches no other port)."""
@@ -556,15 +591,28 @@ def discover(url: str, ca: Path | None = None) -> dict:
         return bool(HOST.fullmatch(parts.netloc)) and parts.netloc != server.hostname
 
     path = server.path.rstrip("/")
-    resource = None
-    for candidate in dict.fromkeys(
-        [f"{origin}{METADATA[0]}{path}", f"{origin}{METADATA[0]}"]
-    ):
-        resource = fetch(candidate)
-        if resource and resource.get("authorization_servers"):
-            break
-    else:
-        raise Fail(f"{url}: no metadata of a login at {origin}{METADATA[0]}")
+
+    def resource_metadata() -> dict | None:
+        """The well-known URLs first (RFC 9728: the path's, then the
+        host's), then the one the server's 401 names."""
+        for candidate in dict.fromkeys(
+            [f"{origin}{METADATA[0]}{path}", f"{origin}{METADATA[0]}"]
+        ):
+            found = fetch(candidate)
+            if found and found.get("authorization_servers"):
+                return found
+        for candidate in challenge():
+            found = fetch(candidate)
+            if found and found.get("authorization_servers"):
+                return found
+        return None
+
+    resource = resource_metadata()
+    if resource is None:
+        raise Fail(
+            f"{url}: no metadata of a login, neither at {origin}{METADATA[0]} "
+            "nor named by its 401"
+        )
     issuer = urlsplit(str(resource["authorization_servers"][0]))
     if not https(issuer):
         raise Fail(f"{url}: its authorization server is no https URL")

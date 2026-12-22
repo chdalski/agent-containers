@@ -157,7 +157,9 @@ message. Chat replies may use the user's language.
   locally; whether git works shows in the box. What setting up needs
   from public sources it may fetch, without a token: a gVisor release,
   the git hosts' published SSH host keys, an MCP server's published
-  OAuth metadata (`box up`, for `custom_logins` with `url`).
+  OAuth metadata and the `401` of its endpoint to a request without a
+  token, which names that metadata (`box up`, for `custom_logins` with
+  `url`).
 - Every unit, container, image, volume and network is named
   `agent-containers-…`, so nothing hides a system unit or collides.
 - Nothing box-specific in the platform: box values reach the unit

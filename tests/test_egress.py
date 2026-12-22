@@ -749,7 +749,13 @@ def published(monkeypatch):
         fetch.ca = ca
         return documents.get(url)
 
+    def challenge(url, ca=None):
+        """What the server's 401 names: documents["401 <url>"]."""
+        asked.append(f"401 {url}")
+        return documents.get(f"401 {url}")
+
     monkeypatch.setattr(_egress, "fetch_json", fetch)
+    monkeypatch.setattr(_egress, "fetch_challenge", challenge)
     return documents, asked
 
 
@@ -1142,3 +1148,29 @@ def test_discover_refuses_another_port_of_the_server(self_published):
     )
     with pytest.raises(Fail, match="token endpoint is no https URL"):
         _egress.discover(f"{SM}/api/v4/mcp", config.PATH.parent / "ca.pem")
+
+
+def test_discover_takes_the_metadata_its_401_names(published):
+    documents, asked = published
+    named = "https://mcp.example.com/meta/resource.json"
+    documents[named] = documents.pop(
+        "https://mcp.example.com/.well-known/oauth-protected-resource"
+    )
+    documents["401 https://mcp.example.com/mcp"] = named
+    found = _egress.discover("https://mcp.example.com/mcp")
+    assert found["token_endpoint"] == "auth.example.com/tenant/token"
+    # The well-known URLs first; the request to the server only without them.
+    assert asked.index("401 https://mcp.example.com/mcp") > asked.index(
+        "https://mcp.example.com/.well-known/oauth-protected-resource"
+    )
+
+
+def test_discover_ignores_metadata_on_another_host(published):
+    documents, _ = published
+    named = "https://elsewhere.example.net/resource.json"
+    documents[named] = documents.pop(
+        "https://mcp.example.com/.well-known/oauth-protected-resource"
+    )
+    documents["401 https://mcp.example.com/mcp"] = named
+    with pytest.raises(Fail, match="nor named by its 401"):
+        _egress.discover("https://mcp.example.com/mcp")
