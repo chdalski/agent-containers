@@ -483,6 +483,11 @@ sequenceDiagram
 - On a host of a git hoster (`gitlab.com`, `github.com`) these rules go
   into the hoster's site, before its own (Caddy keeps the order of named
   matchers): one site for the name, as Caddy has one per name.
+- On a self-managed host (`config.toml`) a login takes the host's way:
+  the site on 443 and its port, `upstream_host` with its port and CA, also
+  for the keeper's plain listener. The proxy's aliases and the keeper know
+  names without ports; the endpoints the sandbox must not reach are
+  matched by name.
 - The keeper refreshes the access token itself, 5 minutes before it
   expires and at once when it has none (after a restart). Its refresh
   file holds JSON: the refresh token, the registered client, the expiry.

@@ -847,6 +847,23 @@ A remote MCP server with a login of its own (Miro's,
   With https repositories on gitlab.com the proxy renders one site:
   `caddy adapt` keeps the login's rules before the repositories' and the
   API's.
+- **GitLab's MCP server on the test GitLab** (self-managed, `config.toml`
+  with port 8443 and its own CA; `url =
+  "https://gitlab.169-254-1-2.sslip.io:8443/api/v4/mcp"`, next to https and
+  SSH repositories there with `api = true`): the metadata names every
+  endpoint with the port. `box login` registered a client and logged in
+  through the keeper's listener (`upstream_host`, port 8443, the CA); from
+  the sandbox the MCP server answered on 8443 and 443 (`tools/list`),
+  `/api/v4/user` got the group token (`api`), the metadata, `/oauth/authorize`
+  and `/oauth/register` got `403`; after a restart of the proxy `503`
+  for a second, then `200`. A first version compared the endpoints' host
+  with its port to the site's name and so let `/oauth/authorize` and
+  `/oauth/register` pass: the endpoints are matched by name now. The host
+  cannot reach the test GitLab under its name (`169.254.1.2` exists only in
+  the containers), so `box up` cannot read its metadata; the test put what
+  `discover()` read through the host's address into
+  `run/egress-proxy/logins/<name>.json`. A GitLab in the LAN has no such
+  gap.
 - **Just after a restart of the proxy** the access token is missing until
   the keeper refreshes. A request then went out without one, got `401`,
   and Claude Code tried its own login (metadata `403`, `/register` `404`),

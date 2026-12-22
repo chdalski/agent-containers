@@ -377,10 +377,13 @@ The token goes only to the server's path, the resource it names in its
 metadata (GitLab's: `/api/v4/mcp` on `gitlab.com`); the rest of the host
 passes without it. So a login shares its host with the https
 repositories of `repos.toml` (`gitlab.com`, `github.com`): one site of
-the proxy holds both. Not supported: a login by url for a whole host
-that `repos.toml` also uses (`box up` refuses it), a login by url on a
-self-managed host (`config.toml`), and servers that speak MCP's older
-SSE transport, whose second endpoint the proxy does not know.
+the proxy holds both. On a self-managed host (`config.toml`, such as a
+GitLab in the LAN) the url names its port if it has another, and the
+proxy reaches it like the host's repositories: its port, its CA, the
+LAN's DNS; `box up` reads its metadata with that CA. Not supported: a
+login by url for a whole host that `repos.toml` also uses (`box up`
+refuses it), and servers that speak MCP's older SSE transport, whose
+second endpoint the proxy does not know.
 
 The proxy refreshes the token itself and keeps the login across
 restarts; `box login` again only when its log says `log in again`

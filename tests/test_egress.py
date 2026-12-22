@@ -1,5 +1,6 @@
 """The egress proxy: what repos.toml gives it, and what box up renders."""
 
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -743,8 +744,9 @@ def published(monkeypatch):
     """The servers' published metadata; records what was asked."""
     documents, asked = dict(MIRO_LIKE), []
 
-    def fetch(url):
+    def fetch(url, ca=None):
         asked.append(url)
+        fetch.ca = ca
         return documents.get(url)
 
     monkeypatch.setattr(_egress, "fetch_json", fetch)
@@ -1024,3 +1026,119 @@ def test_a_login_not_found_yet_blocks_only_its_path(make_box, published):
     assert "/api/v4/mcp /api/v4/mcp/*" in site
     assert "has not found the login gitlab-mcp yet" in site
     assert "@repo_0 path /group/project.git" in site
+
+
+# A login by url on a self-managed host (config.toml)
+
+SM = "https://git.example.test:8443"
+SELF_MCP = {
+    f"{SM}/.well-known/oauth-protected-resource/api/v4/mcp": {
+        "resource": f"{SM}/api/v4/mcp",
+        "authorization_servers": [SM],
+        "scopes_supported": ["mcp"],
+    },
+    f"{SM}/.well-known/oauth-authorization-server": {
+        "issuer": SM,
+        "authorization_endpoint": f"{SM}/oauth/authorize",
+        "token_endpoint": f"{SM}/oauth/token",
+        "registration_endpoint": f"{SM}/oauth/register",
+    },
+}
+BY_SELF = (
+    '\n[custom_logins.lab-mcp]\nurl = "https://git.example.test:8443/api/v4/mcp"\n'
+)
+
+
+@pytest.fixture
+def self_published(published):
+    documents, _ = published
+    documents.clear()
+    documents.update(SELF_MCP)
+    return published
+
+
+def self_box(make_box, repos=None):
+    describe()
+    box = login_box(make_box, 'logins = ["lab-mcp"]\n', repos=repos, extra=BY_SELF)
+    box.egress.discover_logins()
+    return box
+
+
+def test_discover_on_a_self_managed_host_takes_its_ca_and_port(
+    make_box, self_published
+):
+    box = self_box(make_box)
+    assert _egress.fetch_json.ca == config.PATH.parent / "ca.pem"
+    [login] = box.egress.logins
+    # Names without the port: the aliases, the keeper's hosts.
+    assert (login.host, login.path, login.hosts) == (
+        "git.example.test",
+        "/oauth/token",
+        ["git.example.test"],
+    )
+    assert login.authorization_endpoint == f"{SM}/oauth/authorize"
+    assert login.server_path == "/api/v4/mcp"
+
+
+def test_a_login_alone_on_a_self_managed_host(make_box, self_published):
+    box = self_box(make_box)
+    caddyfile = box.egress.caddyfile()
+    assert leftovers(caddyfile) == []
+    # Its endpoints name the port; the sandbox reaches none of them.
+    assert "/oauth/token /oauth/authorize /oauth/register\n" in caddyfile
+    assert "git.example.test, git.example.test:8443 {" in caddyfile
+    upstream = (
+        "import upstream_host git.example.test 8443 "
+        "/etc/caddy/upstream-ca/git.example.test.crt"
+    )
+    # The server's path, the rest of the host, the keeper's listener.
+    assert caddyfile.count(upstream) == 3
+    assert "import upstream git.example.test\n" not in caddyfile
+    box.egress.dir.mkdir(parents=True, exist_ok=True)
+    box.egress.write_upstream_cas()
+    assert (box.egress.dir / "upstream-ca" / "git.example.test.crt").read_text() == CA
+
+
+def test_a_login_shares_a_self_managed_hosters_site(make_box, self_published):
+    box = self_box(make_box, repos=SELF)
+    caddyfile = box.egress.caddyfile()
+    assert leftovers(caddyfile) == []
+    assert caddyfile.count("\ngit.example.test, git.example.test:8443 {") == 1
+    site = site_of(caddyfile, "git.example.test, git.example.test:8443")
+    order = [
+        site.index("@login_lab_mcp path"),
+        site.index("@login_lab_mcp_server path /api/v4/mcp /api/v4/mcp/*"),
+        site.index("@repo_0 path /g/p.git"),
+        site.index("@api path /api/v4/*"),
+    ]
+    assert order == sorted(order)
+    server = site[site.index("handle @login_lab_mcp_server") :]
+    assert "import upstream_host git.example.test 8443" in server.split("\n\t}\n")[0]
+
+
+@pytest.mark.parametrize(
+    ("url", "described", "error"),
+    [
+        ("https://git.example.test:8443/api/v4/mcp", False, "describe the host first"),
+        ("https://git.example.test/api/v4/mcp", True, "on port 8443, not 443"),
+        ("https://git.example.test:9443/api/v4/mcp", True, "on port 8443, not 9443"),
+        ("https://user@mcp.example.com/mcp", False, "https://<host>"),
+    ],
+)
+def test_a_url_on_another_port_needs_its_host_described(
+    make_box, url, described, error
+):
+    if described:
+        describe()
+    entry = f'\n[custom_logins.lab-mcp]\nurl = "{url}"\n'
+    with pytest.raises(Fail, match=re.escape(error)):
+        login_box(make_box, 'logins = ["lab-mcp"]\n', extra=entry)
+
+
+def test_discover_refuses_another_port_of_the_server(self_published):
+    documents, _ = self_published
+    documents[f"{SM}/.well-known/oauth-authorization-server"]["token_endpoint"] = (
+        "https://git.example.test:9443/oauth/token"
+    )
+    with pytest.raises(Fail, match="token endpoint is no https URL"):
+        _egress.discover(f"{SM}/api/v4/mcp", config.PATH.parent / "ca.pem")

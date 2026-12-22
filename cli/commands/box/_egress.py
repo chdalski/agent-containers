@@ -27,6 +27,7 @@ import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import tomllib
 import urllib.error
@@ -401,7 +402,7 @@ def check_names(source: Path, hosters: list, keys: list, logins: list) -> None:
     taken = {
         a: f"the host {h.host} of {_repos.FILE}" for h in hosters for a in h.aliases()
     }
-    shared = {h.host for h in hosters if not h.self_managed}
+    shared = {h.host for h in hosters}
     for site, what in [(k, f'api_keys."{k.host}"') for k in keys] + [
         (g, f"the login {g.name}") for g in logins
     ]:
@@ -422,6 +423,22 @@ def login_presets() -> dict:
 
 
 LOGIN_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+
+
+def url_host(url: str) -> tuple | None:
+    """(name, port) of an https URL, or None."""
+    parts = urlsplit(url)
+    try:
+        port = parts.port or 443
+    except ValueError:
+        return None
+    if parts.scheme != "https" or not HOST.fullmatch(parts.hostname or ""):
+        return None
+    if parts.netloc not in (parts.hostname, f"{parts.hostname}:{parts.port}"):
+        return None  # a user, or the name not as written
+    return parts.hostname, port
+
+
 # Placeholders go into the Caddyfile in quotes and into the keeper's JSON.
 LOGIN_PLACEHOLDER = re.compile(r"[A-Za-z0-9._/-]{8,}")
 
@@ -448,9 +465,24 @@ def custom_login(source: Path, name: str, entry) -> dict:
                 2,
             )
         url = entry["url"]
-        parts = urlsplit(url) if isinstance(url, str) else None
-        if not (parts and parts.scheme == "https" and HOST.fullmatch(parts.netloc)):
-            raise Fail(f'{where}: url "https://<host>/…", the MCP server\'s', 2)
+        if not (isinstance(url, str) and url_host(url)):
+            raise Fail(
+                f'{where}: url "https://<host>[:<port>]/…", the MCP server\'s', 2
+            )
+        server, port = url_host(url)
+        hosts = config.git_hosts()
+        if server in hosts and port != hosts[server].port:
+            raise Fail(
+                f"{where}: {config.PATH} has {server} on port {hosts[server].port}, "
+                f"not {port}",
+                2,
+            )
+        if server not in hosts and port != 443:
+            raise Fail(
+                f"{where}: {server} on port {port}: describe the host first "
+                f"({PROG} host add)",
+                2,
+            )
         return {"url": url, "tested": False}
     placeholders = {
         "access": entry.get("access", f"{name}-proxy-managed-access"),
@@ -487,37 +519,54 @@ METADATA = (
 )
 
 
-def fetch_json(url: str) -> dict | None:
-    """A public JSON document, without a token; None if there is none."""
+def fetch_json(url: str, ca: Path | None = None) -> dict | None:
+    """A public JSON document, without a token; None if there is none. ca:
+    the CA of a self-managed host (config.toml), instead of the public
+    ones."""
     request = urllib.request.Request(
         url, headers={"Accept": "application/json", "User-Agent": "agent-containers"}
     )
     try:
-        with urllib.request.urlopen(request, timeout=10) as response:
+        context = ssl.create_default_context(cafile=str(ca)) if ca else None
+        with urllib.request.urlopen(request, timeout=10, context=context) as response:
             data = json.loads(response.read(1 << 20))
     except (urllib.error.URLError, OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
 
 
-def discover(url: str) -> dict:
+def discover(url: str, ca: Path | None = None) -> dict:
     """The token endpoint and hosts of an MCP server's login, from its
     published metadata: the protected resource names its authorization
-    server, whose metadata names the token endpoint. Raises Fail."""
+    server, whose metadata names the token endpoint. ca: the server's
+    host is self-managed (config.toml), with this CA. Raises Fail."""
     server = urlsplit(url)
     origin = f"https://{server.netloc}"
+
+    def fetch(where: str) -> dict | None:
+        return fetch_json(where, ca) if ca else fetch_json(where)
+
+    def https(parts) -> bool:
+        """An https URL on a public host, or on the server's own host and
+        port (a self-managed host: the proxy reaches no other port)."""
+        if parts.scheme != "https":
+            return False
+        if parts.netloc == server.netloc:
+            return True
+        return bool(HOST.fullmatch(parts.netloc)) and parts.netloc != server.hostname
+
     path = server.path.rstrip("/")
     resource = None
     for candidate in dict.fromkeys(
         [f"{origin}{METADATA[0]}{path}", f"{origin}{METADATA[0]}"]
     ):
-        resource = fetch_json(candidate)
+        resource = fetch(candidate)
         if resource and resource.get("authorization_servers"):
             break
     else:
         raise Fail(f"{url}: no metadata of a login at {origin}{METADATA[0]}")
     issuer = urlsplit(str(resource["authorization_servers"][0]))
-    if issuer.scheme != "https" or not HOST.fullmatch(issuer.netloc):
+    if not https(issuer):
         raise Fail(f"{url}: its authorization server is no https URL")
     at = f"https://{issuer.netloc}"
     ipath = issuer.path.rstrip("/")
@@ -528,7 +577,7 @@ def discover(url: str) -> dict:
             f"{at}{ipath}{METADATA[2]}",
         ]
     ):
-        metadata = fetch_json(candidate)
+        metadata = fetch(candidate)
         if metadata and metadata.get("token_endpoint"):
             break
     else:
@@ -539,14 +588,15 @@ def discover(url: str) -> dict:
         if value is None and key == "registration_endpoint":
             continue
         parts = urlsplit(str(value))
-        if parts.scheme != "https" or not HOST.fullmatch(parts.netloc):
+        if not https(parts):
             raise Fail(f"{url}: its {key.replace('_', ' ')} is no https URL")
         endpoints[key] = str(value)
     token = urlsplit(endpoints["token_endpoint"])
     scopes = resource.get("scopes_supported") or metadata.get("scopes_supported") or []
     return {
-        "token_endpoint": token.netloc + (token.path or "/"),
-        "hosts": [server.netloc],
+        # Names without the port: the proxy's aliases and the keeper's.
+        "token_endpoint": token.hostname + (token.path or "/"),
+        "hosts": [server.hostname],
         # What the proxy's keeper needs to log in itself.
         "authorization_endpoint": endpoints["authorization_endpoint"],
         "registration_endpoint": endpoints.get("registration_endpoint", ""),
@@ -588,6 +638,11 @@ class Login:
         )
         # The proxy logs in itself: a login by url.
         self.proxy = bool(self.url)
+        # Its server on a self-managed host (config.toml): reached on its
+        # port, with its CA, through the LAN's DNS, like a hoster there.
+        self.git_host = (
+            config.git_hosts().get(urlsplit(self.url).hostname) if self.url else None
+        )
         self.host = None
         if self.url and self.found and self.found.is_file():
             try:
@@ -619,7 +674,7 @@ class Login:
         """Looks the login up at its MCP server (box up only); keeps what it
         found last when the server does not answer."""
         try:
-            found = discover(self.url)
+            found = discover(self.url, self.git_host.ca if self.git_host else None)
         except Fail as e:
             if self.ready:
                 # Safe: the keeper blocks metadata that has changed since.
@@ -675,8 +730,24 @@ class Login:
 
     def aliases(self) -> list:
         if not self.ready:
-            return [urlsplit(self.url).netloc]
+            return [urlsplit(self.url).hostname]
         return list(dict.fromkeys([self.host, *self.hosts]))
+
+    def self_managed(self, host: str) -> bool:
+        return bool(self.git_host and host == self.git_host.name)
+
+    def upstream(self, host: str) -> str:
+        """The Caddyfile snippet, with its arguments, that reaches a host."""
+        if self.self_managed(host):
+            ca = f"{UPSTREAM_CA}/{host}.crt" if self.git_host.ca else PUBLIC_CAS
+            return f"upstream_host {host} {self.git_host.port} {ca}"
+        return f"upstream {host}"
+
+    def address(self, host: str) -> str:
+        """The proxy's site address: with another https port that port too."""
+        if self.self_managed(host) and self.git_host.port != 443:
+            return f"{host}, {host}:{self.git_host.port}"
+        return host
 
     @property
     def server_path(self) -> str:
@@ -763,7 +834,8 @@ class Login:
         for url in (self.authorization_endpoint, self.registration_endpoint):
             if url:
                 parts = urlsplit(url)
-                found.append((parts.netloc, parts.path or "/"))
+                # The name without a port: the proxy's sites match names.
+                found.append((parts.hostname, parts.path or "/"))
         return found
 
     def ca_names(self) -> list:
@@ -790,7 +862,7 @@ class Login:
                 return ""
             return (
                 f"\n# The {self.name} login ({_settings.FILE}: logins), not found yet.\n"
-                f"{host} {{\n"
+                f"{self.address(host)} {{\n"
                 "\timport proxy_ca\n"
                 f'\trespond "the egress proxy has not found the login {self.name} yet: '
                 'agent-containers box up" 503\n'
@@ -840,15 +912,16 @@ class Login:
         for host in self.aliases():
             if host not in shared:
                 whole = host in self.hosts and not self.server_path
+                upstream = self.upstream(host)
                 site += (
-                    f"{host} {{\n"
+                    f"{self.address(host)} {{\n"
                     "\timport proxy_ca\n"
-                    + self.handles(host, f"upstream {host}")
+                    + self.handles(host, upstream)
                     + "\thandle {\n"
                     + (
-                        self.to_server(f"upstream {host}")
+                        self.to_server(upstream)
                         if whole
-                        else f"\t\timport upstream {host}\n"
+                        else f"\t\timport {upstream}\n"
                     )
                     + "\t}\n"
                     "}\n"
@@ -856,7 +929,7 @@ class Login:
             site += (
                 f"http://:{self.ports[host]} {{\n"
                 "\tbind 127.0.0.1\n"
-                f"\timport upstream {host}\n"
+                f"\timport {self.upstream(host)}\n"
                 "}\n"
             )
         return site
@@ -1060,14 +1133,14 @@ class Egress:
             (PLATFORM / "Caddyfile").read_text(),
         )
         # A login by url on a hoster's host: its rules in the hoster's site.
-        shared = {h.host: h for h in self.hosters if not h.self_managed}
+        shared = {h.host: h for h in self.hosters}
         extra = {
             host: "".join(
-                g.handles(host, f"upstream {host}")
+                g.handles(host, h.upstream)
                 for g in self.all_logins
                 if g.url and host in g.aliases()
             )
-            for host in shared
+            for host, h in shared.items()
         }
         parts = []
         for h in self.sites:
@@ -1125,17 +1198,20 @@ class Egress:
         target = self.dir / "upstream-ca"
         target.mkdir(exist_ok=True)
         wanted = {}
-        for h in self.hosters:
-            if not h.ca:
+        # The hosters' hosts, and those of logins by url (one may be both).
+        cas = {h.host: h.ca for h in self.hosters}
+        cas.update(
+            {g.git_host.name: g.git_host.ca for g in self.all_logins if g.git_host}
+        )
+        for host, ca in cas.items():
+            if not ca:
                 continue
-            if not h.ca.is_file():
-                raise Fail(
-                    f'{config.PATH}: [hosts."{h.host}"] ca: {h.ca} is not a file', 2
-                )
-            text = h.ca.read_text()
+            if not ca.is_file():
+                raise Fail(f'{config.PATH}: [hosts."{host}"] ca: {ca} is not a file', 2)
+            text = ca.read_text()
             if "-----BEGIN CERTIFICATE-----" not in text:
-                raise Fail(f"{h.ca}: no PEM certificate (ca of {h.host})", 2)
-            wanted[f"{h.host}.crt"] = text
+                raise Fail(f"{ca}: no PEM certificate (ca of {host})", 2)
+            wanted[f"{host}.crt"] = text
         for old in target.iterdir():
             if old.name not in wanted:
                 old.unlink()
